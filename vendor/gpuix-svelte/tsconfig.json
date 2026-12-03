@@ -1,0 +1,21 @@
+{
+	"compilerOptions": {
+		"target": "esnext",
+		"lib": ["esnext", "dom", "dom.iterable"],
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"customConditions": ["custom-renderer", "development"],
+		"types": ["node", "bun"],
+		"strict": true,
+		"noEmit": true,
+		"allowImportingTsExtensions": true,
+		"erasableSyntaxOnly": true,
+		"verbatimModuleSyntax": true,
+		"allowJs": true,
+		"checkJs": true,
+		"skipLibCheck": true
+	},
+	"svelteOptions": { "namespace": "gpuixHTML" },
+	"include": ["types", "src", "bin", "scripts", "test", "examples", "playground", "packages"],
+	"exclude": ["**/node_modules", "test/.samples-tmp", "test/.hot-tmp", "test/.bundle-tmp", "test/.dom-tmp", "test/.ui-tmp", "vendor", "dist", "lib", "starter", "packages/*/template", "packages/*/lib", "src/components/dom"]
+}

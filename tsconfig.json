@@ -1,21 +1,24 @@
 {
   "compilerOptions": {
+    "target": "esnext",
+    "lib": ["esnext"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "customConditions": ["custom-renderer", "development"],
+    "types": ["node", "gpuix-svelte/html"],
     "strict": false,
-    "allowJs": true,
-    "target": "ES6",
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "esModuleInterop": true,
     "noImplicitAny": true,
-    "sourceMap": true,
-    "baseUrl": ".",
-    "outDir": "cache/server",
-    "moduleResolution": "node",
-    "resolveJsonModule": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
     "paths": {
-      "*": ["node_modules/*"],
+      "svelte": ["./vendor/gpuix-svelte/node_modules/svelte"],
+      "svelte/*": ["./vendor/gpuix-svelte/node_modules/svelte/*"]
     }
   },
-  "include": ["server/**/*"]
+  "svelteOptions": { "namespace": "gpuixHTML" },
+  "include": ["*.ts", "src/**/*.ts", "src/**/*.d.ts", "src/**/*.svelte", "svelte.d.ts"]
 }

@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["core", "gpui-host", "runtime", "spike", "bytecode", "app"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+futures = "0.3"
+log = "0.4"
+env_logger = "0.11"
+csscolorparser = "0.8.3"
+rustc-hash = "2"
+parking_lot = "0.12"
+rquickjs = { version = "0.12.1", default-features = false, features = ["std", "futures"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+strip = "symbols"

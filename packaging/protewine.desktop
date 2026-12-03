@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ProteWine
+GenericName=Windows games launcher
+Comment=Portable Windows application with Wine technology.
+Comment[ru]=Переносимое приложение для Windows-игр на Wine.
+Exec=protewine
+Icon=protewine
+Terminal=false
+Categories=Game;
+StartupWMClass=com.protewine

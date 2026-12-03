@@ -1,0 +1,20 @@
+[package]
+name = "protewine"
+version = "1.0.25"
+description = "ProteWine: один Linux-бинарь с GPUI и QuickJS"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "protewine"
+path = "src/main.rs"
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dependencies]
+gpui-host = { path = "../gpui-host" }
+runtime = { path = "../runtime" }
+log.workspace = true
+env_logger.workspace = true

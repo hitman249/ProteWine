@@ -1,0 +1,234 @@
+/**
+ * Глобальный `core.*` — типизированный контракт Rust-рантайма.
+ * Node API здесь нет: всё, что приложению нужно от ОС, объявлено явно.
+ */
+
+export type CoreProgress = {
+  success?: boolean,
+  progress?: number,
+  totalBytes?: number,
+  transferredBytes?: number,
+  totalBytesFormatted?: string,
+  transferredBytesFormatted?: string,
+  path?: string,
+  name?: string,
+  itemsCount?: number,
+  itemsComplete?: number,
+  event?: 'copy' | 'extract' | 'packing' | 'download' | 'prefix',
+};
+
+export type CoreStat = {
+  size: number,
+  mtimeMs: number,
+  mode: number,
+  isFile: boolean,
+  isDirectory: boolean,
+  isSymbolicLink: boolean,
+};
+
+export type CoreAnalysis = {files: number, dirs: number, bytes: number};
+export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
+export type CoreFetchResponse = {status: number, headers: {[name: string]: string}, body: string};
+export type CoreFetchOptions = {
+  method?: string,
+  headers?: {[name: string]: string},
+  body?: Uint8Array,
+  ignoreCert?: boolean,
+};
+export type CoreCopyOptions = {
+  overwrite?: boolean,
+  follow?: boolean,
+  link?: boolean,
+  recursive?: boolean,
+};
+
+export type CoreWindowInfo = {
+  id: number,
+  pid: number,
+  title: string,
+  class: string,
+  width: number,
+  height: number,
+};
+
+export type CoreProcessHandle = {
+  pid: number,
+  gid: number,
+  handleId: number,
+  exitCode: number | null,
+  stdout: (callback: (line: string) => void) => CoreProcessHandle,
+  stderr: (callback: (line: string) => void) => CoreProcessHandle,
+  exit: (callback: (code: number | null) => void) => CoreProcessHandle,
+  text: () => Promise<string>,
+  error: () => Promise<string>,
+  wait: () => Promise<void>,
+  kill: (signal?: string) => Promise<boolean>,
+  killTree: () => Promise<boolean>,
+  isFinish: () => boolean,
+};
+
+export type CoreSpawnOptions = {cwd?: string, env?: {[name: string]: string}, shell?: boolean, detached?: boolean};
+
+export type CoreGpuiApi = {
+  create(callback: (payloadJson: string) => void): number,
+  init(id: number, optionsJson: string): void,
+  applyBatch(id: number, json: string): string,
+  tick(id: number): boolean,
+  isInitialized(id: number): boolean,
+  requiresTick(id: number): boolean,
+  setFrameWakeCallback(id: number, callback: (() => void) | null): boolean,
+  getWindowSize(id: number): string,
+  getWindowInsets(id: number): string,
+  setWindowTitle(id: number, title: string): void,
+  setBackgroundShader(id: number, name: string): void,
+  getBackgroundShader(id: number): string,
+  activateWindow(id: number): void,
+  minimizeWindow(id: number): void,
+  zoomWindow(id: number): void,
+  toggleFullscreen(id: number): void,
+  blur(id: number): void,
+  closeWindow(id: number): void,
+  focusElement(id: number, elementId: number): void,
+  focusNext(id: number): void,
+  focusPrevious(id: number): void,
+  getFocusedElementId(id: number): string,
+  setWindowKeyEvents(id: number, keyDown: boolean, keyUp: boolean, eventId: number): void,
+  setWindowSelectionChange(id: number, enabled: boolean, eventId: number): void,
+  getSelectedText(id: number): string,
+  clearSelection(id: number): void,
+  registerFont(id: number, bytesBase64: string): void,
+};
+
+export type CoreApi = {
+  gpui: CoreGpuiApi,
+  quit(code: number): void,
+  /** Встроенные в бинарь ассеты: base64 без data-URI-префикса. */
+  assets: {
+    fontRegular(): string,
+    fontBold(): string,
+    icon(): string,
+  },
+  path: {
+    sep: string,
+    join(...parts: string[]): string,
+    dirname(path: string): string,
+    basename(path: string): string,
+    resolve(...parts: string[]): string,
+    relative(from: string, to: string): string,
+    extname(path: string): string,
+  },
+  folders: {
+    getCwd(): string,
+    getRoot(): string,
+    getHome(): string,
+    getExecPath(): string,
+    getStartFile(): string,
+    getArguments(): string,
+  },
+  env: {
+    get(name: string): string | undefined,
+    exists(name: string): boolean,
+    set(name: string, value: string): void,
+    load(path: string): Promise<void>,
+  },
+  fs: {
+    exists(path: string): Promise<boolean>,
+    stat(path: string): Promise<CoreStat>,
+    isDirectory(path: string): Promise<boolean>,
+    isFile(path: string): Promise<boolean>,
+    isSymbolicLink(path: string): Promise<boolean>,
+    mkdir(path: string): Promise<void>,
+    rm(path: string): Promise<void>,
+    chmod(path: string): Promise<void>,
+    touch(path: string): Promise<void>,
+    mv(from: string, to: string, options?: {overwrite?: boolean}, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    cp(src: string, dest: string, options?: CoreCopyOptions, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    copyTree(src: string, dest: string, options?: CoreCopyOptions, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    glob(pattern: string): Promise<string[]>,
+    readDir(path: string): Promise<string[]>,
+    readFile(path: string): Promise<string>,
+    readFileBytes(path: string): Promise<Uint8Array>,
+    saveFile(path: string, data: string | Uint8Array): Promise<void>,
+    appendFile(path: string, data: string | Uint8Array): Promise<void>,
+    realpath(path: string): Promise<string>,
+    readlink(path: string): Promise<string>,
+    ln(src: string, link: string): Promise<void>,
+    md5(path: string): Promise<string>,
+    analyze(path: string): Promise<CoreAnalysis>,
+    tmpDir(): Promise<string>,
+    size(path: string): Promise<number>,
+    extension(path: string): string,
+    basename(path: string): string,
+    dirname(path: string): string,
+  },
+  archive: {
+    extract(path: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    pack(dir: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    isNative(path: string): Promise<boolean>,
+  },
+  net: {
+    fetch(url: string, options?: CoreFetchOptions): Promise<CoreFetchResponse>,
+    isConnected(): Promise<boolean>,
+    download(url: string, dest: string, options?: {md5?: string, ignoreCert?: boolean}, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    upload(url: string, field: string, path: string, contentType: string): Promise<boolean>,
+    setDownloadLimit(bytesPerSecond: number): Promise<void>,
+    setDnsServers(servers: string[]): void,
+  },
+  image: {
+    decode(bytes: Uint8Array): Promise<CoreDecodedImage>,
+    resize(src: string, dest: string, width?: number | null, height?: number | null): Promise<void>,
+    toJpeg(src: string, dest: string, quality?: number): Promise<void>,
+    encodePng(width: number, height: number, rgba: Uint8Array): Promise<Uint8Array>,
+  },
+  text: {
+    decode(bytes: Uint8Array, encoding?: string): Promise<string>,
+    encode(text: string, encoding?: string): Promise<Uint8Array>,
+    base64Encode(bytes: Uint8Array): Promise<string>,
+    base64Decode(text: string): Promise<Uint8Array>,
+    isUtf16(bytes: Uint8Array): Promise<boolean>,
+  },
+  hash: {
+    md5(data: string | Uint8Array): string,
+    md5Text(text: string): string,
+    md5Bytes(bytes: Uint8Array): string,
+    md5File(path: string): Promise<string>,
+    sha256(data: string | Uint8Array): string | Promise<string>,
+    sha256Text(text: string): string,
+    sha256File(path: string): Promise<string>,
+  },
+  sort: {naturalCompare(a: string, b: string): number},
+  window: {
+    list(): Promise<CoreWindowInfo[]>,
+    forProcessTree(pid: number, executable?: string, ignoredIds?: number[]): Promise<CoreWindowInfo[]>,
+  },
+  os: {
+    getPid(): number,
+    getOSFamily(): 'linux' | 'unknown',
+    getArch(): 'amd64' | 'arm64',
+    getDistId(): string,
+    getMachineId(): Promise<string>,
+    getMemoryTotal(): number,
+    getMemoryUsed(): number,
+    getMemoryProcessUsage(): Promise<number>,
+    getStorageTotal(path?: string): number,
+    getStorageUsed(path?: string): number,
+    getStorageTotalAsync(): Promise<number>,
+    getStorageUsedAsync(): Promise<number>,
+    getArgv(): string[],
+    getExecPath(): string,
+    runGc(): void,
+  },
+  process: {
+    spawn(cmd: string, args?: string[], options?: CoreSpawnOptions): Promise<CoreProcessHandle>,
+    exec(cmd: string): Promise<string>,
+    execBytes(cmd: string): Promise<Uint8Array>,
+    exists(pid: number): Promise<boolean>,
+    which(command: string): Promise<string | undefined>,
+    kill(pid: number, signal?: string): Promise<boolean>,
+    killTree(pid: number): Promise<boolean>,
+  },
+};
+
+declare global {
+  const core: CoreApi;
+}

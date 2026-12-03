@@ -1,0 +1,53 @@
+[package]
+name = "gpuix-native"
+version = "0.11.0"
+edition = "2021"
+description = "GPUI-движок ProteWine: retained tree и мост событий без N-API"
+license = "Apache-2.0"
+license-file = "LICENSE"
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+anyhow = "1"
+base64 = "0.22"
+csscolorparser = "0.8.3"
+log = "0.4"
+memchr = "2"
+env_logger = "0.11"
+parking_lot = "0.12"
+futures = "0.3"
+rustc-hash = "2"
+thiserror = "2"
+unicode-segmentation = "1"
+unicode-properties = { version = "0.1.4", default-features = false, features = ["general-category"] }
+web-time = "1"
+# Проверяет шрифты, которые хост регистрирует из встроенных байтов.
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+# Иконка окна приходит из JS как base64 PNG: декодируется в `RgbaImage`.
+# Версия и крейт те же, что у gpui (`WindowOptions.icon`).
+image = { version = "0.25.1", default-features = false, features = ["png"] }
+# Транспорт для HTTP-картинок GPUI: тот же стек, что в Rust-core.
+ureq = { version = "2", default-features = false, features = ["tls"] }
+
+# GPUI из вендоренного форка zed (ветка gpuix). Только Linux-фичи.
+gpui = { path = "../zed/crates/gpui", default-features = false, features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { path = "../zed/crates/gpui_platform", default-features = false, features = ["font-kit", "wayland", "x11"] }
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3

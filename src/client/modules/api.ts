@@ -1,0 +1,771 @@
+import app from '../../server/app';
+import Utils from '../../server/helpers/utils';
+import {FileType as KernelFileType, KernelOperation, SessionType} from '../../server/modules/kernels/abstract-kernel';
+import {IsoEvents, type IsoData} from '../../server/modules/iso';
+import {ValueLabels, ValueTypes} from './value';
+import Config from '../models/config';
+import File, {type FileInfo, FileType} from '../models/file';
+import type {ItemType} from '../../server/modules/repositories';
+import type {ImageType} from '../../server/modules/gallery';
+import type {LinkInfoData} from '../../server/modules/link-info';
+import type {LayerDatabaseItemType, LayerPresenceItemType, LayerType} from '../../server/modules/layers/layer';
+import type {MenuItemType} from './menu';
+import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
+import type {WineTrickItemType} from '../../server/modules/winetricks';
+import type {SettingsType} from '../../server/modules/settings';
+import type {ConfigType} from '../../server/modules/games/config';
+import type Tasks from '../../server/modules/tasks';
+import type Iso from '../../server/modules/iso';
+import {BusModule} from '../../server/modules/tasks/types.ts';
+
+export type UpdateItem = {
+  code: 'protewine' | 'dxvk' | 'vkd3d-proton' | string,
+  name: string,
+  version: string,
+  remoteVersion: string,
+};
+
+class FileSystemApi {
+  public async init(): Promise<void> {
+  }
+
+  public async ls(path: string): Promise<File[]> {
+    const safePath: string = path.replace(/\/+$/, '')
+      .replaceAll('[', '\\[').replaceAll(']', '\\]')
+      .replaceAll('(', '\\(').replaceAll(')', '\\)');
+
+    const fs = app.getFileSystem();
+    const list: string[] = await fs.glob(`${safePath}/*`);
+    const result: FileInfo[] = [];
+
+    for await (const pathfile of list) {
+      const directory: boolean = await fs.isDirectory(pathfile);
+      const size: number = directory ? 0 : await fs.size(pathfile);
+
+      result.push({
+        path: pathfile,
+        directory,
+        size,
+        sizeFormat: directory ? '' : Utils.convertBytes(size),
+        extension: fs.extension(pathfile).toLowerCase(),
+        basename: fs.basename(pathfile),
+        dirname: fs.dirname(pathfile),
+      });
+    }
+
+    const compare: (x: string, y: string) => number =
+      (x: string, y: string): number => core.sort.naturalCompare(x, y);
+
+    result.sort((a: FileInfo, b: FileInfo): number => {
+      if (b.directory && !a.directory) {
+        return 1;
+      }
+
+      if (a.directory && !b.directory) {
+        return -1;
+      }
+
+      const ext: number = compare(a.extension, b.extension);
+
+      if (-1 === ext || 1 === ext) {
+        return ext;
+      }
+
+      return compare(a.path, b.path);
+    });
+
+    return result.map((file: FileInfo): File => new File(file));
+  }
+
+  public async cp(src: string, dest: string): Promise<void> {
+    return app.getTasks().cp(src, dest);
+  }
+
+  public async mv(src: string, dest: string): Promise<void> {
+    return app.getTasks().mv(src, dest);
+  }
+
+  public async ln(src: string, dest: string): Promise<void> {
+    return app.getTasks().ln(src, dest);
+  }
+
+  public async basename(path: string): Promise<string> {
+    return app.getFileSystem().basename(path);
+  }
+
+  public async dirname(path: string): Promise<string> {
+    return app.getFileSystem().dirname(path);
+  }
+
+  public async getStorages(): Promise<File[]> {
+    const fs = app.getFileSystem();
+    const system = app.getSystem();
+    const storages: string[] = [];
+    const media: string[] = [
+      `/media/${await system.getUserName()}`,
+      '/mnt',
+      '/run/media',
+    ];
+
+    for await (const path of media) {
+      if (await fs.exists(path)) {
+        const entries: string[] = await fs.glob(`${path}/*`);
+        const dirs: string[] = [];
+
+        for await (const entry of entries) {
+          if (await fs.isDirectory(entry)) {
+            dirs.push(entry);
+          }
+        }
+
+        if (dirs.length > 0) {
+          storages.push(path);
+        }
+      }
+    }
+
+    storages.push(await system.getHomeDir());
+    storages.push('/');
+
+    return storages.map((path: string): File => {
+      const storage: File = new File({
+        path,
+        directory: true,
+        size: 0,
+        sizeFormat: '',
+        extension: '',
+        basename: fs.basename(path),
+        dirname: fs.dirname(path),
+      });
+      storage.setStorage(true);
+
+      if ('/' === storage.path) {
+        storage.setType(FileType.ROOT);
+      } else if (0 === storage.path.indexOf('/home/')) {
+        storage.setType(FileType.HOME);
+      } else {
+        storage.setType(FileType.STORAGE);
+      }
+
+      return storage;
+    });
+  }
+}
+
+class KernelApi {
+  public async init(): Promise<void> {
+  }
+
+  public async version(): Promise<string> {
+    return app.getKernels().getKernel().version();
+  }
+
+  public async getLauncherByFileType(type?: KernelFileType | string): Promise<string> {
+    return app.getKernels().getKernel().getLauncherByFileType(type as KernelFileType);
+  }
+
+  public async run(cmd: string): Promise<void> {
+    await app.getTasks().kernel(cmd, KernelOperation.RUN);
+  }
+
+  public async install(cmd: string): Promise<void> {
+    await app.getTasks().kernel(cmd, KernelOperation.INSTALL);
+  }
+
+  public async winetricks(cmd: string): Promise<void> {
+    await app.getTasks().kernel(cmd, KernelOperation.WINETRICKS);
+  }
+
+  public async config(): Promise<void> {
+    await app.getTasks().kernel('winecfg', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
+  }
+
+  public async registry(): Promise<void> {
+    await app.getTasks().kernel('regedit', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
+  }
+
+  public async gamepad(): Promise<void> {
+    await app.getTasks().kernel('control joy.cpl', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
+  }
+}
+
+class GamesApi {
+  public async init(): Promise<void> {
+  }
+
+  public async getList(): Promise<Config[]> {
+    const list: ConfigType[] = await app.getGames().getList();
+    return list.map((config: ConfigType): Config => new Config(config));
+  }
+
+  public async getById(id: number | string): Promise<Config | undefined> {
+    const configs: Config[] = await this.getList();
+    return configs.find((config: Config): boolean => config.id === String(id));
+  }
+
+  public async create(data: ConfigType['game']): Promise<void> {
+    return app.getGames().create(data);
+  }
+
+  public async removeById(id: string | number): Promise<void> {
+    return app.getGames().removeById(id);
+  }
+
+  public async getInfoById(id: string | number): Promise<Config> {
+    const config: ConfigType = await app.getGames().getInfoById(id);
+    return new Config(config);
+  }
+
+  public async runById(id: string | number): Promise<void> {
+    await app.getGames().runById(id);
+  }
+
+  public async debugById(id: string | number): Promise<void> {
+    await app.getGames().debugById(id);
+  }
+
+  public async kill(): Promise<void> {
+    await app.getGames().kill();
+  }
+
+  public async getRunningGame(): Promise<Config | undefined> {
+    const config = app.getGames().getRunningGame();
+
+    if (!config) {
+      return undefined;
+    }
+
+    return new Config(await config.getConfig());
+  }
+
+  public async updateImage(image: ImageType, id: string, type: 'poster' | 'icon'): Promise<void> {
+    return app.getGames().updateImage(image, id, type);
+  }
+
+  public async updateExe(id: string, path: string): Promise<void> {
+    return app.getGames().updateExeById(id, path);
+  }
+
+  public async updateArguments(id: string, cmd: string): Promise<void> {
+    return app.getGames().updateArgumentsById(id, cmd);
+  }
+
+  public async updateTitle(id: string, title: string): Promise<void> {
+    return app.getGames().updateTitleById(id, title);
+  }
+
+  public async createIcon(id: string, menuOrDesktop: boolean = false): Promise<void> {
+    return app.getGames().createIconById(id, menuOrDesktop);
+  }
+
+  public async removeIcon(id: string, menuOrDesktop: boolean = false): Promise<void> {
+    return app.getGames().removeIconsById(id, menuOrDesktop);
+  }
+
+  public async createSteamIcon(id: string): Promise<void> {
+    return app.getGames().createSteamIconById(id);
+  }
+
+  public async removeSteamIcon(id: string): Promise<void> {
+    return app.getGames().removeSteamIconById(id);
+  }
+
+  public async updateConfig(id: string, path: string, value: string | boolean | number): Promise<void> {
+    return app.getGames().updateConfig(id, path, value);
+  }
+
+  public async findLinks(): Promise<LinkInfoData[]> {
+    return app.getLinkInfo().findLinks();
+  }
+}
+
+/** The IPC route kept one mounted ISO alive; in a single process the API owns it. */
+class IsoApi {
+  private iso: Iso | undefined;
+
+  public async init(): Promise<void> {
+  }
+
+  private bind(iso: Iso): void {
+    iso.on(IsoEvents.MOUNT, this.onEvent);
+    iso.on(IsoEvents.UNMOUNT, this.onEvent);
+    iso.on(IsoEvents.ERROR_UNMOUNT, this.onEvent);
+  }
+
+  private unbind(): void {
+    if (!this.iso) {
+      return;
+    }
+
+    this.iso.off(IsoEvents.MOUNT, this.onEvent);
+    this.iso.off(IsoEvents.UNMOUNT, this.onEvent);
+    this.iso.off(IsoEvents.ERROR_UNMOUNT, this.onEvent);
+  }
+
+  private onEvent = (event: IsoEvents, data: IsoData): void => {
+    app.getTasks().sendBus({event, module: BusModule.ISO, value: data});
+  };
+
+  public async mount(path: string): Promise<string> {
+    if (this.iso) {
+      await this.iso.unmount();
+      this.unbind();
+    }
+
+    this.iso = await app.createIso(path);
+    this.bind(this.iso);
+    await this.iso.mount();
+
+    return this.iso.getFolderInPrefix();
+  }
+
+  public async unmount(): Promise<void> {
+    if (this.iso) {
+      await this.iso.unmount();
+      this.unbind();
+      this.iso = undefined;
+    }
+  }
+}
+
+class PrefixApi {
+  public async init(): Promise<void> {
+  }
+
+  public async create(): Promise<void> {
+    return app.getPrefix().create();
+  }
+
+  public async refresh(): Promise<void> {
+    return app.getPrefix().refresh();
+  }
+
+  public async isExist(): Promise<boolean> {
+    return app.getPrefix().isExist();
+  }
+
+  public async isProcessed(): Promise<boolean> {
+    return app.getPrefix().isProcessed();
+  }
+
+  public async sendLastProgress(): Promise<void> {
+    app.getPrefix().sendLastProgress();
+  }
+}
+
+class AppFoldersApi {
+  public async init(): Promise<void> {
+  }
+
+  public async getGamesDir(): Promise<string> {
+    return app.getAppFolders().getGamesDir();
+  }
+}
+
+class GalleryApi {
+  public async init(): Promise<void> {
+  }
+
+  public async findPortraits(name: string): Promise<ImageType[]> {
+    return app.getGallery().findPortraits(name);
+  }
+
+  public async findIcons(name: string): Promise<ImageType[]> {
+    return app.getGallery().findIcons(name);
+  }
+}
+
+class WineTricksApi {
+  public async init(): Promise<void> {
+  }
+
+  public async getList(): Promise<WineTrickItemType[]> {
+    return app.getWineTricks().getList();
+  }
+}
+
+class RepositoriesApi {
+  public async init(): Promise<void> {
+  }
+
+  public async getList(): Promise<ItemType[]> {
+    return app.getRepositories().getList();
+  }
+
+  public async getListByName(name: string): Promise<ItemType[]> {
+    return app.getRepositories().getListByName(name);
+  }
+
+  public async installRunner(url: string): Promise<void> {
+    await app.getTasks().installRunner(url);
+  }
+}
+
+class SettingsApi {
+  public async init(): Promise<void> {
+  }
+
+  public async get(): Promise<SettingsType> {
+    return app.getSettings().toConfig();
+  }
+
+  public async set(path: string, value: string | boolean | number): Promise<void> {
+    return app.getSettings().set(path, value);
+  }
+}
+
+class PluginsApi {
+  public async init(): Promise<void> {
+  }
+
+  public async install(): Promise<void> {
+    const process = await app.getTasks().installPlugins();
+    await process.wait();
+  }
+
+  public async getList(id?: string): Promise<PluginType[]> {
+    return app.getPlugins().getList(id);
+  }
+
+  private async getListByType(type: PluginType['type'], id?: string): Promise<MenuItemType[]> {
+    const items: PluginType[] = await this.getList(id);
+    const result: MenuItemType[] = [];
+
+    for await (const item of items) {
+      if (type === item.type) {
+        result.push({
+          id: item.code,
+          title: item.name,
+          description: item.description,
+          type: item.type,
+          icon: 'settings',
+          value: {
+            value: item.value,
+            labels: item.template as unknown as ValueLabels,
+            type: ValueTypes.SELECT,
+            hidden: false,
+          },
+        });
+      }
+    }
+
+    return result;
+  }
+
+  public async getPlugins(id?: string): Promise<MenuItemType[]> {
+    return this.getListByType('plugin', id);
+  }
+
+  public async getConfigs(id?: string): Promise<MenuItemType[]> {
+    return this.getListByType('config', id);
+  }
+
+  public async getSettings(id?: string): Promise<MenuItemType[]> {
+    return this.getListByType('settings', id);
+  }
+}
+
+class SystemApi {
+  public async init(): Promise<void> {
+  }
+
+  public async appExit(): Promise<void> {
+    await app.getHost().quit();
+  }
+}
+
+class UpdateApi {
+  public async init(): Promise<void> {
+  }
+
+  public async appVersion(): Promise<string> {
+    return app.getUpdate().getVersion();
+  }
+
+  public async getList(): Promise<MenuItemType[]> {
+    const result: UpdateItem[] = [];
+    const update = app.getUpdate();
+    const selfVersion: string = update.getVersion();
+    const selfRemoteVersion: string = await update.getRemoteVersion();
+
+    // Пункт появляется только при строгом старшинстве релиза: 1.0.24 в
+    // репозитории не должен предлагаться как «обновление» для 1.0.25.
+    const selfUpdateAvailable: boolean = await update.isUpdateAvailable()
+      && await update.isSelfUpdateSupported();
+
+    if (selfUpdateAvailable) {
+      result.push({code: 'protewine', name: 'ProteWine', version: selfVersion, remoteVersion: selfRemoteVersion});
+    }
+
+    const plugins = app.getPlugins();
+
+    if (await plugins.getDxvk().isInstalled()) {
+      const version: string = await plugins.getDxvk().getVersion();
+      const remoteVersion: string = await plugins.getDxvk().getRemoteVersion();
+
+      if (version !== remoteVersion && remoteVersion && version) {
+        result.push({code: 'dxvk', name: 'DXVK', version, remoteVersion});
+      }
+    }
+
+    if (await plugins.getVkd3dProton().isInstalled()) {
+      const version: string = await plugins.getVkd3dProton().getVersion();
+      const remoteVersion: string = await plugins.getVkd3dProton().getRemoteVersion();
+
+      if (version !== remoteVersion && remoteVersion && version) {
+        result.push({code: 'vkd3d-proton', name: 'VKD3D Proton', version, remoteVersion});
+      }
+    }
+
+    return result.map((item: UpdateItem): MenuItemType => ({
+      id: item.code,
+      title: item.name,
+      description: `Update ${item.version} -> ${item.remoteVersion}`,
+      type: 'update',
+      icon: 'protewine' === item.code ? 'update-self' : 'update-layer',
+      item: {...item, type: 'update'},
+      value: {
+        value: '',
+        labels: ValueLabels.FILE_MANAGER,
+        type: ValueTypes.SELECT,
+        hidden: false,
+      },
+    }));
+  }
+
+  public async update(code: UpdateItem['code']): Promise<void> {
+    switch (code) {
+      case 'protewine': {
+        const process = await app.getTasks().updateSelf();
+        await process.wait();
+        break;
+      }
+      case 'dxvk': {
+        await (await app.getPlugins().getDxvk().removeMetadata()).clear();
+        const process = await app.getTasks().installPlugins();
+        await process.wait();
+        break;
+      }
+      case 'vkd3d-proton': {
+        await (await app.getPlugins().getVkd3dProton().removeMetadata()).clear();
+        const process = await app.getTasks().installPlugins();
+        await process.wait();
+        break;
+      }
+    }
+  }
+}
+
+class LayersApi {
+  public async init(): Promise<void> {
+  }
+
+  public async layerBefore(): Promise<void> {
+    const process = await app.getTasks().layerBefore();
+    await process.wait();
+  }
+
+  public async layerAfter(): Promise<void> {
+    const process = await app.getTasks().layerAfter();
+    await process.wait();
+  }
+
+  public async cancel(): Promise<void> {
+    return app.getLayers().cancel();
+  }
+
+  public async remove(id: string): Promise<void> {
+    const layer = await app.getLayers().getById(id);
+
+    if (layer) {
+      await layer.remove();
+    }
+  }
+
+  public async updateTitle(id: string, title: string): Promise<void> {
+    const layer = await app.getLayers().getById(id);
+
+    if (layer) {
+      await layer.setTitle(title);
+    }
+  }
+
+  public async updateActive(id: string, value: boolean): Promise<void> {
+    const layer = await app.getLayers().getById(id);
+
+    if (layer) {
+      layer.set('active', value);
+      await layer.save();
+    }
+  }
+
+  public async isProcessed(): Promise<boolean> {
+    return app.getLayers().isProcessed();
+  }
+
+  public async exist(id: string): Promise<boolean> {
+    const layer = await app.getLayers().database.getById(id);
+
+    if (layer) {
+      return app.getLayers().exist(layer);
+    }
+
+    return false;
+  }
+
+  public async dbList(): Promise<LayerDatabaseItemType[]> {
+    return app.getLayers().database.getListWithPresence();
+  }
+
+  public async dbAdd(id: string): Promise<void> {
+    const layer = await app.getLayers().getById(id);
+
+    if (layer) {
+      await app.getLayers().database.addLayer(layer);
+    }
+  }
+
+  public async dbRemove(id: string): Promise<void> {
+    const layer = await app.getLayers().database.getById(id);
+
+    if (layer) {
+      await app.getLayers().database.removeLayer(layer);
+    }
+  }
+
+  public async dbExist(id: string): Promise<boolean> {
+    const layer = await app.getLayers().getById(id);
+
+    if (layer) {
+      return app.getLayers().database.exist(layer);
+    }
+
+    return false;
+  }
+
+  public async layerAdd(id: string): Promise<void> {
+    const layer = await app.getLayers().database.getById(id);
+
+    if (layer) {
+      await app.getLayers().addLayer(layer);
+    }
+  }
+
+  public async layerRemove(id: string): Promise<void> {
+    const layer = await app.getLayers().database.getById(id);
+
+    if (layer) {
+      await app.getLayers().removeLayer(layer);
+    }
+  }
+
+  /**
+   * Список Layers и признак присутствия в БД приезжают вместе.
+   * `database.getDirnames()` — один `glob`, он идёт параллельно обходу активного
+   * каталога, так что загрузка списка не удлиняется. Раньше признак считался
+   * в `dbExist()` на каждое нажатие Right: два обхода каталогов и десятки
+   * `await core.fs.*` задерживали выезд меню действий и разрывали его анимацию.
+   */
+  public async getList(): Promise<MenuItemType[]> {
+    const [items, databaseDirnames] = await Promise.all([
+      app.getLayers().getList(),
+      app.getLayers().database.getDirnames(),
+    ]);
+
+    return items.map((layer): MenuItemType => {
+      const item: LayerType = layer.toObject();
+      const id: string = item.id || `layer-${item.createdAt}`;
+      const layer_item: LayerPresenceItemType = {
+        ...item,
+        present: databaseDirnames.has(layer.getDirname()),
+      };
+
+      return {
+        id,
+        title: item.title,
+        description: item.sizeFormatted,
+        type: 'layers',
+        icon: 'layers-list',
+        item: {...layer_item, type: 'layers'},
+        value: {
+          value: '',
+          labels: ValueLabels.LAYER,
+          type: ValueTypes.SELECT,
+          hidden: true,
+        },
+      };
+    });
+  }
+}
+
+class NativeKeyboardApi {
+  public async init(): Promise<void> {
+  }
+
+  public async open(): Promise<void> {
+    return app.getNativeKeyboard().open();
+  }
+
+  public async close(): Promise<void> {
+    return app.getNativeKeyboard().close();
+  }
+}
+
+export default class Api {
+  private readonly FILE_SYSTEM: FileSystemApi = new FileSystemApi();
+  private readonly KERNEL: KernelApi = new KernelApi();
+  private readonly GAMES: GamesApi = new GamesApi();
+  private readonly ISO: IsoApi = new IsoApi();
+  private readonly PREFIX: PrefixApi = new PrefixApi();
+  private readonly APP_FOLDERS: AppFoldersApi = new AppFoldersApi();
+  private readonly GALLERY: GalleryApi = new GalleryApi();
+  private readonly WINETRICKS: WineTricksApi = new WineTricksApi();
+  private readonly REPOSITORIES: RepositoriesApi = new RepositoriesApi();
+  private readonly SETTINGS: SettingsApi = new SettingsApi();
+  private readonly PLUGINS: PluginsApi = new PluginsApi();
+  private readonly SYSTEM: SystemApi = new SystemApi();
+  private readonly UPDATE: UpdateApi = new UpdateApi();
+  private readonly LAYERS: LayersApi = new LayersApi();
+  private readonly NATIVE_KEYBOARD: NativeKeyboardApi = new NativeKeyboardApi();
+
+  public async init(): Promise<void> {
+    const modules: Array<{init(): Promise<void>}> = [
+      this.FILE_SYSTEM,
+      this.KERNEL,
+      this.GAMES,
+      this.ISO,
+      this.PREFIX,
+      this.APP_FOLDERS,
+      this.GALLERY,
+      this.WINETRICKS,
+      this.REPOSITORIES,
+      this.SETTINGS,
+      this.PLUGINS,
+      this.SYSTEM,
+      this.UPDATE,
+      this.LAYERS,
+      this.NATIVE_KEYBOARD,
+    ];
+
+    for await (const module of modules) {
+      await module.init();
+    }
+  }
+
+  public getFileSystem(): FileSystemApi { return this.FILE_SYSTEM; }
+  public getKernel(): KernelApi { return this.KERNEL; }
+  public getTasks(): Tasks { return app.getTasks(); }
+  public getGames(): GamesApi { return this.GAMES; }
+  public getIso(): IsoApi { return this.ISO; }
+  public getPrefix(): PrefixApi { return this.PREFIX; }
+  public getGallery(): GalleryApi { return this.GALLERY; }
+  public getWineTricks(): WineTricksApi { return this.WINETRICKS; }
+  public getRepositories(): RepositoriesApi { return this.REPOSITORIES; }
+  public getSettings(): SettingsApi { return this.SETTINGS; }
+  public getPlugins(): PluginsApi { return this.PLUGINS; }
+  public getSystem(): SystemApi { return this.SYSTEM; }
+  public getUpdate(): UpdateApi { return this.UPDATE; }
+  public getLayers(): LayersApi { return this.LAYERS; }
+  public getNativeKeyboard(): NativeKeyboardApi { return this.NATIVE_KEYBOARD; }
+  public getAppFolders(): AppFoldersApi { return this.APP_FOLDERS; }
+}

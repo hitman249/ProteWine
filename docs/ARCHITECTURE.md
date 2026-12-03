@@ -1,0 +1,146 @@
+# ProteWine (Rust + QuickJS + GPUI)
+
+Один Linux-бинарь `dist/protewine`: JS + Svelte бизнес-логика исполняется в QuickJS,
+GPUI-окно и тяжёлые операции живут в Rust. Runtime не требует Bun, Node API, Electron
+или `.node`/N-API.
+
+## Сборка
+
+Требования: Rust 1.97.1, Node/esbuild только на этапе сборки, Linux x86_64.
+
+```bash
+npm install
+bash scripts/build-binary.sh
+```
+
+Скрипт делает:
+
+1. `node scripts/build-ui.mjs` — Svelte custom-renderer + esbuild → `dist/ui.js`.
+2. `rust/bytecode` — `dist/ui.js` → QuickJS bytecode `dist/ui.qjs`.
+3. `cargo +1.97.1 build --release -p protewine` → встраивает bytecode, шрифты и иконку.
+4. `strip` и копирование в `dist/protewine`.
+
+Переменные сборки: `CARGO_TARGET_DIR` (по умолчанию `/tmp/pw-target`) и
+`LIBRARY_PATH` (по умолчанию `/tmp/syslibs`). Для X11-линковки нужен
+`libxkbcommon-x11.so`; скрипт создаёт symlink из `.so.0`, если его нет.
+
+Версия приложения берётся только из `package.json`: `scripts/sync-version.mjs`
+переносит её в `rust/app/Cargo.toml` и `package-lock.json`, а
+`rust/app/build.rs` зашивает её в `PROTEWINE_VERSION` (проверка:
+`./dist/protewine --version`).
+
+Быстрая проверка UI без Rust: `npm run build:ui`.
+
+### AppImage: иконка на самом файле
+
+```bash
+npm run build:appimage   # bash scripts/build-appimage.sh
+```
+
+Скрипт собирает бинарь, пакует его копию `upx --best --lzma` (те же флаги,
+что в `npm run upx`) и кладёт в AppDir бинарь, `packaging/protewine.desktop`,
+иконку и `.DirIcon`. Результат — `dist/appimage/protewine-x86_64.AppImage`
+(~9 MB): бинарь, ярлык и иконка внутри одного файла. Dolphin рисует логотип
+на самом файле через KIO-плагин `appimagethumbnail` (пакет `kio-extras`).
+
+`dist/protewine` остаётся несжатым (для запуска и отладки). Нужны `upx`,
+`curl`, `sha256sum`; appimagetool 1.9.1 скачивается один раз в
+`dist/appimage/tools` и сверяется по sha256; сборка только x86_64.
+Проверка: `./dist/appimage/protewine-x86_64.AppImage --version`.
+
+### Self-update из GitHub Releases
+
+`Updates → ProteWine` появляется только когда релиз в
+`https://api.github.com/repos/hitman249/ProteWine/releases` **старше** по
+числовому сравнению версий, чем установленная. Версии сравниваются по
+сегментам (`1.0.25 > 1.0.24`, `v1.0.24 == 1.0.24`), поэтому пока в
+репозитории опубликована 1.0.24, а установлена 1.0.25, пункт обновления
+не показывается: откат не предлагается. Dev-запуск (`bun`/`node`) пункт
+тоже не показывает — подменять исполняемый файл рантайма нельзя.
+
+Обновление берёт ассет релиза с именем `start` (запасной вариант —
+`*.AppImage`), проверяет ELF-сигнатуру, скачивает в `<root>/data/cache/start`
+и запускает отсоединённый `sh`-скрипт (`setsid`, переживает выход
+приложения). Скрипт ждёт PID старого процесса, подменяет сам AppImage
+(`APPIMAGE`) или собранный бинарь (`core.os.getExecPath()`), ставит `chmod +x`
+и запускает новую версию; журнал пишется в `<root>/data/cache/update.log`.
+
+При публикации релиза выкладывайте собранный AppImage под именем `start`,
+как в старом проекте: тогда имя ассета не зависит от версии сборки.
+
+## Запуск
+
+```bash
+./dist/protewine
+env -u WAYLAND_DISPLAY DISPLAY=:0 ./dist/protewine   # X11
+```
+
+Внутри бинаря: `dist/ui.qjs`, QuickJS, GPUI-хост, Rust-core, DejaVu Sans/Bold,
+иконка. Снаружи: wine/proton, prefix, winetricks, игры.
+
+Иконка окна берётся из встроенных байтов (`core.assets.icon()` — base64
+PNG) и попадает в `WindowOptions.icon`: на X11 — в `_NET_WM_ICON`, на
+Wayland — через `xdg-toplevel-icon-v1` (KDE рисует её в титлбаре и списке
+задач). Проверка X11: `xprop -f _NET_WM_ICON 32c -id <window>` → `512, 512, ...`.
+
+## Проверки
+
+```bash
+npm run typecheck    # tsc --noEmit + svelte-check
+cd rust && CARGO_TARGET_DIR=/tmp/pw-target LIBRARY_PATH=/tmp/syslibs \
+  cargo +1.97.1 check --workspace
+```
+
+## Переменные окружения
+
+- `PROTEWINE_ROOT` — корень переносимых данных (`bin`, `data`, `prefix`, `wine`).
+- `APPIMAGE` — путь AppImage, если запуск идёт из него.
+- `GPUI_WGPU_BACKENDS` — `vulkan`, `gl` или пусто (оба бэкенда; Vulkan приоритетнее).
+- `PROTEWINE_BACKGROUND` — фиксирует вариант фона по имени (`breathe`,
+  `5-100`, `chilly waves 2`, `menu_effect`, `noise_sculptor_shape`,
+  `plasma_waves`, `sin_move`, `sinebabe`, `waving_lights`,
+  `glow_sine_waves`, `cool_wave_form`, `cool_wave_shader_2`,
+  `cosmic_strands`, `laser_landscape`, `neon_waves_green`,
+  `signal_first_wave`, `wave_dance`, `lava_sine_and_cosine_waves`,
+  `maxwell_145`, `some_sinus_waves`, `visu_737`, `waves01`). Без переменной
+  вариант выбирается случайно при запуске.
+  Нужен на системах с поломанным Vulkan-драйвером.
+
+Настройка `Prefix → Settings → Background` хранит вариант в
+`data/configs/settings.json` и применяет выбранный шейдер сразу во время
+пролистывания списка; сохранённый вариант применяется при следующем запуске.
+Вариант `Random` возвращает прежнее поведение: случайный фон на каждый запуск.
+Если сохранённый вариант задан, он важнее `PROTEWINE_BACKGROUND`; переменная
+влияет только на случайный выбор.
+
+## Архитектура
+
+- `rust/runtime` — QuickJS на JS-потоке; GPUI и тяжёлые операции на worker-потоках.
+  UI-поток никогда не вызывает JS; события читаются в `core.gpui.tick()`.
+- `rust/gpui-host` — мост над форком `vendor/gpuix-native` без N-API.
+  Фон окна — процедурные WGSL-шейдеры в `vendor/zed/crates/gpui_wgpu/src/background/`
+  (общий `common.wgsl` + `fs_wave` варианта), которые рисует `gpui_wgpu`
+  на Vulkan или OpenGL ES; SVG-фонов больше нет. При запуске применяется
+  сохранённый вариант из `settings.json`, иначе случайно выбирается один из
+  двадцати двух (базовые волны и двадцать один портированный
+  shadertoy-фон), и pipeline
+  компилируется только для него. Настройка Background меняет вариант в
+  рантайме без пересоздания окна.
+  Окно без фокуса не рендерится вообще (один переходный кадр после FocusOut).
+  На программном растеризаторе (llvmpipe/lavapipe) анимация фона выключена:
+  шейдер считается один раз в текстуру, дальше кадры её сэмплируют.
+- `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`.
+- `rust/app` — единственный bin `protewine`.
+- `vendor/gpuix-svelte` — JS-адаптер и vendored custom-renderer Svelte.
+- `src/server` — портирован с Node API на `core.*`; архивы/сеть/изображения/
+  процессы/хеши/кодировки/VDF/CRC реализованы без Node.
+- `src/types/core.d.ts` — глобальный контракт `core.*`.
+
+## Ограничения v1
+
+- macOS исключён; целевые дистрибутивы — Linux x86_64 (SteamDeck, CachyOS, Kubuntu и др.).
+- Automation-тесты не входят в первую версию.
+- rar/7z/exe-архивы требуют внешних `unrar`/`7z`; zip/tar/tar.gz/tar.bz2/tar.xz/tar.zst/pol
+  распаковываются нативно.
+- Первый запуск скачивает bin-файлы в `<root>/bin`; без установленного wine приложение
+  показывает меню, но runner/prefix остаются неинициализированными.

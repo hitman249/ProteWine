@@ -1,0 +1,209 @@
+<script lang="ts">
+  import {onDestroy, onMount} from 'svelte';
+  import Animate from '../../modules/animate.ts';
+  import ListMath, {type ListPosition} from './list-math.ts';
+  import ListView from './ListView.svelte';
+  import {StickerType} from '../stickers/index.ts';
+  import type {GpuixEvent} from 'gpuix-svelte';
+
+  let {
+    items = [],
+    type = StickerType.MENU,
+    horizontal = true,
+    itemSize = 170,
+    itemSpace = 0,
+    headersDummy = 1,
+    paddingIndent = 0,
+    marginIndent = 0,
+    itemCenter = false,
+    extendItemClass = '',
+    style = '',
+    dimInactive = false,
+    fadeInactive = 0,
+    hideInactive = false,
+    hideFooterInactive = false,
+    hideFooter = false,
+    hideValue = false,
+    inside = false,
+    imageVersion = 0,
+    onScroll = undefined,
+  }: {
+    items?: unknown[],
+    type?: StickerType,
+    horizontal?: boolean,
+    itemSize?: number,
+    itemSpace?: number,
+    headersDummy?: number,
+    paddingIndent?: number,
+    marginIndent?: number,
+    itemCenter?: boolean,
+    extendItemClass?: string,
+    style?: string,
+    dimInactive?: boolean,
+    fadeInactive?: number,
+    hideInactive?: boolean,
+    hideFooterInactive?: boolean,
+    hideFooter?: boolean,
+    hideValue?: boolean,
+    inside?: boolean,
+    imageVersion?: number,
+    onScroll?: ((position: number, activeIndex: number) => void) | undefined,
+  } = $props();
+
+  let viewport_width: number = $state(0);
+  let viewport_height: number = $state(0);
+  let scrollIndent: number = $state(0);
+  let current: number = $state(0);
+  let direction: boolean = $state(true);
+
+  const viewport: number = $derived(horizontal ? viewport_width : viewport_height);
+
+  const math: ListMath = $derived(new ListMath({itemSize, itemSpace, headersDummy, paddingIndent, itemCenter}));
+
+  const tween: Animate = new Animate((value: number): void => set_scroll(value));
+
+  function set_scroll(position: number): void {
+    scrollIndent = position;
+    onScroll?.(position, getIndexByPosition(position));
+  }
+
+  function on_layout(event: GpuixEvent): void {
+    viewport_width = event.width || 0;
+    viewport_height = event.height || 0;
+  }
+
+  onMount(() => {
+    tween.setOffset(0);
+  });
+
+  onDestroy(() => {
+    tween.stop();
+  });
+
+  export function scrollTo(position: number): void {
+    tween.setOffset(position);
+  }
+
+  export function getScrollPosition(): number {
+    return scrollIndent;
+  }
+
+  export function setDirection(value: boolean): void {
+    if (direction !== value) {
+      direction = value;
+    }
+  }
+
+  export function changeIndex(index: number, animated: boolean = false): void {
+    current = index;
+    direction = true;
+
+    const position: number = current * itemSize;
+
+    if (animated) {
+      tween.set(position);
+    } else {
+      tween.setOffset(position);
+    }
+  }
+
+  export function getIndex(): number {
+    return current;
+  }
+
+  export function setIndex(index: number): void {
+    current = index;
+  }
+
+  export function hasLeft(): boolean {
+    return current > 0;
+  }
+
+  export function getItem(): unknown {
+    return items[current];
+  }
+
+  export function hasRight(): boolean {
+    return current < items.length - 1;
+  }
+
+  export function hasDown(): boolean {
+    return current < items.length - 1;
+  }
+
+  export function hasUp(): boolean {
+    return current > 0;
+  }
+
+  export function keyRight(): void {
+    if (hasRight()) {
+      direction = true;
+      current++;
+      tween.set(current * itemSize);
+    }
+  }
+
+  export function keyLeft(): void {
+    if (hasLeft()) {
+      direction = false;
+      current--;
+      tween.set(current * itemSize);
+    }
+  }
+
+  export function keyDown(): void {
+    if (hasDown()) {
+      direction = true;
+      current++;
+      tween.set(current * itemSize);
+    }
+  }
+
+  export function keyUp(): void {
+    if (hasUp()) {
+      direction = false;
+      current--;
+      tween.set(current * itemSize);
+    }
+  }
+
+  export function getSize(): {width: number, height: number} {
+    return {width: viewport_width, height: viewport_height};
+  }
+
+  export function getIndexByPosition(position: number = scrollIndent): number {
+    return math.getIndexByPosition(position, direction);
+  }
+
+  export function getPositionByIndex(index: number): ListPosition {
+    return math.getPositionByIndex(index, scrollIndent, direction, viewport);
+  }
+</script>
+
+<div class="list" class:active={current} style="position: relative; width: 100%; height: 100%; overflow: hidden; {style}" onlayout={on_layout}>
+  {#if viewport > 0}
+    <ListView
+      {items}
+      {type}
+      {viewport}
+      scroll={scrollIndent}
+      {direction}
+      {itemSize}
+      {itemSpace}
+      {headersDummy}
+      {paddingIndent}
+      {marginIndent}
+      {itemCenter}
+      {horizontal}
+      {extendItemClass}
+      {dimInactive}
+      {fadeInactive}
+      {hideInactive}
+      {hideFooterInactive}
+      {hideFooter}
+      {hideValue}
+      {inside}
+      {imageVersion}
+    />
+  {/if}
+</div>

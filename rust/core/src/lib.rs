@@ -1,0 +1,20 @@
+//! Rust-core ProteWine: операционные примитивы без Node API.
+//!
+//! Модули синхронные. Runtime оборачивает их в Promise на worker-потоке и
+//! возвращает результат на JS-потоке через очередь завершений.
+
+pub mod archive;
+pub mod fs;
+pub mod hash;
+pub mod image;
+pub mod net;
+pub mod os;
+pub mod path;
+pub mod process;
+pub mod sort;
+pub mod text;
+pub mod window;
+
+mod progress;
+
+pub use progress::{format_bytes, Progress};

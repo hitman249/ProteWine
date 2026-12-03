@@ -1,0 +1,540 @@
+/**
+ * Unknown keys need no allowlist — serde drops them when deserializing
+ * `StyleDesc` on the Rust side. Values are the opposite: a key GPUI *does*
+ * know, handed a string it can't parse, throws out of `applyBatch`.
+ */
+
+import type { LinearGradientBackground, StyleDesc } from './host/host.ts';
+import type { GpuiStyle, ShadowAttrs, StyleRule, StyleValue } from './types.ts';
+
+/** A set that has to name every one of `K`, so a key a native bump adds, or a typo, fails typecheck. */
+export const set_of =
+	<K extends string>() =>
+	<const T extends readonly K[]>(keys: T & ([Exclude<K, T[number]>] extends [never] ? unknown : { missing: Exclude<K, T[number]> })): ReadonlySet<string> =>
+		new Set<string>(keys);
+
+type Value<K extends keyof StyleDesc> = Exclude<StyleDesc[K], undefined>;
+/** `StyleDesc` keys every value of which is a `V`. */
+type Only<V> = { [K in keyof StyleDesc]-?: [Value<K>] extends [V] ? K : never }[keyof StyleDesc];
+/** `StyleDesc` keys some value of which is a `V`. */
+type Takes<V> = { [K in keyof StyleDesc]-?: [Extract<Value<K>, V>] extends [never] ? never : K }[keyof StyleDesc];
+
+/** JS `Number#toString` writes very small and very large values in exponent form (`6.1e-13`). */
+const NUMBER_BODY = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
+const PX = new RegExp(`^${NUMBER_BODY}px$`, 'i');
+const NUM = new RegExp(`^${NUMBER_BODY}$`);
+const PERCENT = new RegExp(`^${NUMBER_BODY}%$`);
+const REM = new RegExp(`^${NUMBER_BODY}rem$`, 'i');
+const NUMERIC_ISH = /^[-+.\d]/;
+
+/** No declaration but a `:root` variable has a cascade to outrank, and left on a value it fails every check below. */
+export const IMPORTANT = /\s*!\s*important$/i;
+
+/** No GPUI sizing mode matches these, and `auto` is the nearest a `DimensionValue` can say. */
+const INTRINSIC = /^(?:max-content|min-content|fit-content)(?:\(.*\))?$/;
+
+/** Native matches only `scroll` and `hidden`, so `auto` would be accepted and then ignored. */
+const OVERFLOW = new Set(['overflow', 'overflowX', 'overflowY']);
+
+/** GPUI reads these as a bare `f64`, so any string at all fails to deserialize. */
+const NUMBER_ONLY = set_of<Only<number>>()([
+	'flexGrow',
+	'flexShrink',
+	'flexBasis',
+	'gap',
+	'rowGap',
+	'columnGap',
+	'gridTemplateColumns',
+	'gridTemplateRows',
+	'padding',
+	'paddingTop',
+	'paddingRight',
+	'paddingBottom',
+	'paddingLeft',
+	'margin',
+	'marginTop',
+	'marginRight',
+	'marginBottom',
+	'marginLeft',
+	'top',
+	'right',
+	'bottom',
+	'left',
+	'opacity',
+	'borderWidth',
+	'borderTopWidth',
+	'borderRightWidth',
+	'borderBottomWidth',
+	'borderLeftWidth',
+	'borderRadius',
+	'borderTopLeftRadius',
+	'borderTopRightRadius',
+	'borderBottomLeftRadius',
+	'borderBottomRightRadius',
+	'fontSize',
+	'lineHeight',
+	'lineClamp',
+	'aspectRatio',
+	'outlineWidth',
+	'outlineOffset',
+	'scrollbarWidth'
+]);
+
+/** Rust `String`s (`background` an enum of one or a gradient), so `color: 123456` must not coerce into a number. */
+const TEXT_ONLY = set_of<Exclude<Takes<string>, Takes<number>>>()([
+	'display',
+	'visibility',
+	'flexDirection',
+	'flexWrap',
+	'alignItems',
+	'alignSelf',
+	'alignContent',
+	'justifyContent',
+	'gridColumnMin',
+	'gridRowMin',
+	'position',
+	'background',
+	'backgroundColor',
+	'color',
+	'borderColor',
+	'borderStyle',
+	'outlineColor',
+	'fontFamily',
+	'textAlign',
+	'whiteSpace',
+	'textOverflow',
+	'textDecoration',
+	'textShadow',
+	'overflow',
+	'overflowX',
+	'overflowY',
+	'scrollbarColor',
+	'cursor',
+	'pointerEvents',
+	'userSelect',
+	'selectionColor'
+]);
+
+/** Rust `bool`s: the string CSS text hands over would fail to deserialize. */
+const BOOLEAN = set_of<Only<boolean>>()(['keyboardFocusDim']);
+
+/** A unitless `aspect-ratio`, `1.5` or `16 / 9`; a length is no ratio, so it must not coerce like one. */
+const RATIO = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*\/\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+)))?$/;
+
+/** GPUI paints a thumb and no track, so only the first colour of `scrollbar-color: thumb track` applies. */
+const FIRST_COLOR = /^(?:[^\s(]+\([^)]*\)|\S+)/;
+
+/** The only keys GPUI reads as a `DimensionValue`, so the only ones `%` and `auto` survive; `fontWeight` is typed the same, but for weight names. */
+const DIMENSION = set_of<Exclude<Extract<Takes<string>, Takes<number>>, 'fontWeight'>>()(['width', 'height', 'minWidth', 'minHeight', 'maxWidth', 'maxHeight']);
+
+const PSEUDO_ATTRS = [
+	['hover', 'hover'],
+	['active', 'active'],
+	['focusVisible', 'focus-visible']
+] as const;
+
+/** A struct on the Rust side — CSS text can never produce one. */
+const NEVER = set_of<Exclude<keyof StyleDesc, Takes<string | number | boolean>>>()(['boxShadow', 'hover', 'active', 'focusVisible']);
+
+/** GPUI has no `inset` field, so that one expands even when it holds one value. */
+const BOX: Record<string, string[] | undefined> = {
+	padding: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'],
+	margin: ['marginTop', 'marginRight', 'marginBottom', 'marginLeft'],
+	borderWidth: ['borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth'],
+	borderRadius: [
+		'borderTopLeftRadius',
+		'borderTopRightRadius',
+		'borderBottomRightRadius',
+		'borderBottomLeftRadius'
+	],
+	inset: ['top', 'right', 'bottom', 'left']
+};
+
+/**
+ * GPUI reads a longhand over its shorthand whatever the order, so a later
+ * `padding: 20px` has to clear the longhands an earlier `padding: 12px 24px` left.
+ */
+const SUPERSEDES: Record<string, string[] | undefined> = { ...BOX, gap: ['rowGap', 'columnGap'] };
+
+function put(out: GpuiStyle, key: string, value: GpuiStyle[string]) {
+	const longhands = SUPERSEDES[key];
+	if (longhands) for (const l of longhands) delete out[l];
+	out[key] = value;
+}
+
+function merge(target: GpuiStyle, source: GpuiStyle): GpuiStyle {
+	for (const key in source) put(target, key, source[key]);
+	return target;
+}
+
+// The CSS 1-4 value rules; corners happen to fill in the same order as sides.
+const FILL = [
+	[0, 0, 0, 0],
+	[0, 1, 0, 1],
+	[0, 1, 2, 1],
+	[0, 1, 2, 3]
+];
+
+const warned = new Set<string>();
+
+/** The docs' playground recompiles one source on every edit and has to hear a dropped value each time. */
+export const forget_style_warnings = () => warned.clear();
+
+/**
+ * `var(--name)` values in the three layers a browser's cascade ranks them in: `:root` rules, over them what
+ * `set_css_vars()` set (the DOM build writes those on `<html>`'s inline style), and over both the `:root`
+ * declarations marked `!important`. Every rule or inline style that reads one re-resolves on change.
+ */
+let sheet_vars: ReadonlyMap<string, string> = new Map();
+const css_vars = new Map<string, string>();
+let important_vars: ReadonlyMap<string, string> = new Map();
+let vars_generation = 0;
+let vars_read = false;
+const warned_vars = new Set<string>();
+const pending_vars = new Set<string>();
+
+const declared = (name: string) => important_vars.get(name) ?? css_vars.get(name) ?? sheet_vars.get(name);
+
+/** Keys with or without the `--`; false when nothing moved, so an identical palette costs no restyle. */
+export function define_css_vars(vars: Record<string, string | number | null>): boolean {
+	let changed = false;
+
+	for (const [key, value] of Object.entries(vars)) {
+		const name = key.startsWith('--') ? key.slice(2) : key;
+		// The DOM build's `style.setProperty` removes the property for an empty string too.
+		if (value == null || value === '') {
+			if (css_vars.delete(name)) changed = true;
+		} else if (css_vars.get(name) !== String(value)) {
+			css_vars.set(name, String(value));
+			changed = true;
+		}
+	}
+
+	if (changed) vars_generation++;
+	return changed;
+}
+
+const same_vars = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>) => a.size === b.size && [...a].every(([name, value]) => b.get(name) === value);
+
+export function define_sheet_vars(vars: ReadonlyMap<string, string>, important: ReadonlyMap<string, string>): boolean {
+	if (same_vars(vars, sheet_vars) && same_vars(important, important_vars)) return false;
+	sheet_vars = vars;
+	important_vars = important;
+	vars_generation++;
+	return true;
+}
+
+/** Deferred to the commit, since Svelte styles the tree before the root's `$effect` can set the palette. */
+export function flush_var_warnings() {
+	for (const name of pending_vars) {
+		if (declared(name) !== undefined) continue;
+		warned_vars.add(name);
+		console.warn(`[gpuix-svelte] \`var(--${name})\` is not defined — declare it in a \`:root\` rule, set it with set_css_vars() or give it a fallback`);
+	}
+	pending_vars.clear();
+}
+
+/** Whether the last `build_style` read a variable, so the renderer knows what to restyle. */
+export const used_css_vars = () => vars_read;
+
+const resolving: string[] = [];
+const cyclic = new Set<string>();
+
+/** As CSS has it, a variable that reads an unset one with no fallback is unset itself, and so is every member of a cycle. */
+function resolve_var(name: string): string | undefined {
+	const value = declared(name);
+	if (value === undefined || !value.includes('var(')) return value;
+
+	const at = resolving.indexOf(name);
+	if (at !== -1) {
+		for (const member of resolving.slice(at)) cyclic.add(member);
+		return undefined;
+	}
+
+	resolving.push(name);
+	const resolved = substitute_vars(value);
+	resolving.pop();
+	return cyclic.delete(name) || resolved === null ? undefined : resolved;
+}
+
+/**
+ * Replaces each `var(--name[, fallback])` in a value. Null means a variable was
+ * undefined with no fallback, and the declaration has to be dropped.
+ */
+function substitute_vars(value: string): string | null {
+	let out = '';
+	let at = 0;
+
+	for (;;) {
+		const start = value.indexOf('var(', at);
+		if (start === -1) return out + value.slice(at);
+
+		// Balanced parens, since a fallback may be `rgba(...)`.
+		let depth = 0;
+		let end = -1;
+		for (let i = start + 3; i < value.length; i++) {
+			if (value[i] === '(') depth++;
+			else if (value[i] === ')' && --depth === 0) {
+				end = i;
+				break;
+			}
+		}
+		if (end === -1) return out + value.slice(at);
+
+		const inner = value.slice(start + 4, end);
+		const comma = inner.indexOf(',');
+		const name = (comma === -1 ? inner : inner.slice(0, comma)).trim().replace(/^--/, '');
+		vars_read = true;
+
+		let resolved: string | null | undefined = resolve_var(name);
+		if (resolved === undefined) {
+			if (comma === -1) {
+				if (!warned_vars.has(name)) pending_vars.add(name);
+				return null;
+			}
+			resolved = substitute_vars(inner.slice(comma + 1).trim());
+			if (resolved === null) return null;
+		}
+
+		out += value.slice(at, start) + resolved;
+		at = end + 1;
+	}
+}
+
+function camel(key: string) {
+	return key.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
+}
+
+/** `12px` must become `12`, while `50%`, `auto` and `#1e1e2e` stay strings. */
+function coerce(value: string): StyleValue {
+	if (PX.test(value) || NUM.test(value)) return parseFloat(value);
+	// GPUI's rem size is 16 px and gpuix never changes it.
+	if (REM.test(value)) return parseFloat(value) * 16;
+	return value;
+}
+
+function accepts(key: string, value: StyleValue) {
+	if (NEVER.has(key)) return false;
+	if (NUMBER_ONLY.has(key)) return typeof value === 'number';
+	if (BOOLEAN.has(key)) return typeof value === 'boolean';
+	// A string-typed key accepts any string, including one that starts with a
+	// digit (`text-shadow: 4px 4px 2px ...`); only a coerced number is wrong.
+	if (TEXT_ONLY.has(key)) return typeof value === 'string';
+	if (DIMENSION.has(key)) {
+		return typeof value === 'number' || value === 'auto' || (typeof value === 'string' && PERCENT.test(value));
+	}
+	// Not a key we have typed: serde drops it if GPUI doesn't know it either, but
+	// a length-shaped string on one it does know would throw, so keep those out.
+	return typeof value !== 'string' || !NUMERIC_ISH.test(value);
+}
+
+/** Comma-splits one declaration's arguments, keeping commas inside `rgba(...)` groups. */
+function split_top_level(text: string): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+
+		if (c === '(') depth++;
+		else if (c === ')') depth--;
+		else if (c === ',' && depth === 0) {
+			parts.push(text.slice(start, i));
+			start = i + 1;
+		}
+	}
+
+	parts.push(text.slice(start));
+	return parts;
+}
+
+const LINEAR_GRADIENT = /^linear-gradient\(/i;
+
+/**
+ * GPUI paints a two-stop `linear-gradient(angle, colour position, colour position)`
+ * as a `Background` struct; CSS text could only carry one colour. The angle follows
+ * CSS: 0 points up and values increase clockwise.
+ */
+function parse_linear_gradient(value: string): LinearGradientBackground | undefined {
+	const body = /^linear-gradient\(([\s\S]*)\)$/i.exec(value.trim())?.[1];
+	if (body === undefined) return undefined;
+
+	const args = split_top_level(body);
+	if (args.length !== 3) return undefined;
+
+	const angle = /^\s*(-?\d+(?:\.\d+)?)deg\s*$/.exec(args[0]);
+	if (!angle) return undefined;
+
+	const stops: { color: string; position: number }[] = [];
+
+	for (const arg of args.slice(1)) {
+		const stop = /^\s*(.+?)\s+(-?\d+(?:\.\d+)?)%\s*$/.exec(arg);
+		if (!stop) return undefined;
+
+		const position = parseFloat(stop[2]) / 100;
+		if (!(position >= 0 && position <= 1)) return undefined;
+
+		stops.push({ color: stop[1].trim(), position });
+	}
+
+	return {
+		type: 'linear-gradient',
+		angle: parseFloat(angle[1]),
+		stops: [stops[0], stops[1]],
+	};
+}
+
+/**
+ * A value GPUI's deserializer would reject (`1em`, `12px 24px`, `50%` on a
+ * pixel-only key) throws out of `applyBatch` and takes the whole frame with it,
+ * so drop it and say so once per property.
+ */
+function assign(out: GpuiStyle, key: string, value: string) {
+	if (key === 'background' && LINEAR_GRADIENT.test(value)) {
+		const gradient = parse_linear_gradient(value);
+
+		if (gradient) {
+			put(out, key, gradient);
+			return;
+		}
+
+		if (!warned.has(key)) {
+			warned.add(key);
+			console.warn(`[gpuix-svelte] dropped unsupported style value \`${key}: ${value}\``);
+		}
+
+		return;
+	}
+
+	let coerced = coerce(value);
+	if (key === 'aspectRatio') {
+		const ratio = RATIO.exec(value);
+		coerced = ratio ? parseFloat(ratio[1]) / (ratio[2] ? parseFloat(ratio[2]) : 1) : value;
+	} else if (key === 'scrollbarColor') coerced = FIRST_COLOR.exec(value)?.[0] ?? value;
+	else if (BOOLEAN.has(key) && (value === 'true' || value === 'false')) coerced = value === 'true';
+	else if (coerced === 'auto' && OVERFLOW.has(key)) coerced = 'scroll';
+	else if (typeof coerced === 'string' && DIMENSION.has(key) && INTRINSIC.test(coerced)) coerced = 'auto';
+
+	if (!accepts(key, coerced)) {
+		if (!warned.has(key)) {
+			warned.add(key);
+			console.warn(`[gpuix-svelte] dropped unsupported style value \`${key}: ${value}\``);
+		}
+		return;
+	}
+
+	put(out, key, coerced);
+}
+
+function expand(out: GpuiStyle, key: string, value: string) {
+	const parts = value.split(/\s+/);
+
+	if (key === 'gap' && parts.length === 2) {
+		assign(out, 'rowGap', parts[0]);
+		assign(out, 'columnGap', parts[1]);
+		return true;
+	}
+
+	const targets = BOX[key];
+	if (!targets || parts.length > 4 || (parts.length === 1 && key !== 'inset')) return false;
+
+	const fill = FILL[parts.length - 1];
+	for (let i = 0; i < 4; i++) assign(out, targets[i], parts[fill[i]]);
+	return true;
+}
+
+// Splits the way Svelte's `style:` read-modify-write does, so a `;` inside quotes, `(...)` or a comment stays in its value.
+function split_declarations(css: string): string[] {
+	const out: string[] = [];
+	let quote = '';
+	let depth = 0;
+	let comment = false;
+	let start = 0;
+
+	for (let i = 0; i < css.length; i++) {
+		const c = css[i];
+		if (comment) {
+			if (c === '/' && css[i - 1] === '*') comment = false;
+		} else if (c === '\\') {
+			i++;
+		} else if (quote) {
+			if (c === quote) quote = '';
+		} else if (c === '/' && css[i + 1] === '*') {
+			comment = true;
+		} else if (c === '"' || c === "'") {
+			quote = c;
+		} else if (c === '(') {
+			depth++;
+		} else if (c === ')') {
+			if (depth > 0) depth--;
+		} else if (c === ';' && depth === 0) {
+			out.push(css.slice(start, i));
+			start = i + 1;
+		}
+	}
+	out.push(css.slice(start));
+	return out;
+}
+
+export function parse_css_text(css: string | null | undefined): GpuiStyle {
+	const out: GpuiStyle = {};
+	if (!css) return out;
+
+	for (const decl of split_declarations(css)) {
+		const colon = decl.indexOf(':');
+		if (colon === -1) continue;
+
+		const key = camel(decl.slice(0, colon).trim());
+		const raw = decl.slice(colon + 1).trim().replace(IMPORTANT, '');
+		if (key === '' || raw === '') continue;
+
+		const value = raw.includes('var(') ? substitute_vars(raw) : raw;
+		if (value === null) continue;
+
+		if (!expand(out, key, value)) assign(out, key, value);
+	}
+
+	return out;
+}
+
+/** A rule that reads a variable ships as CSS text and is parsed here, once per change. */
+function rule_style(rule: StyleRule): GpuiStyle {
+	if (rule.css === undefined) return rule.style;
+
+	if (rule.generation !== vars_generation) {
+		rule.generation = vars_generation;
+		rule.resolved = parse_css_text(rule.css);
+	}
+	vars_read = true;
+	return rule.resolved!;
+}
+
+/**
+ * `hover`, `active` and `focusVisible` are GPUI's natively-handled pseudo styles —
+ * nested objects, which CSS text can't express, so they arrive as their own
+ * attributes (or as `:hover`/`:active`/`:focus-visible` rules) and get folded back in here.
+ *
+ * `attrs` are the raw attribute strings off the shadow node; `rules` the element's
+ * matching `<style>` rules, weakest first.
+ */
+export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = []): GpuiStyle {
+	vars_read = false;
+	const style: GpuiStyle = {};
+	const pseudo: Partial<Record<'hover' | 'active' | 'focusVisible', GpuiStyle>> = {};
+
+	for (const rule of rules) {
+		const declared = rule_style(rule);
+		if (rule.pseudo) pseudo[rule.pseudo] = merge(pseudo[rule.pseudo] ?? {}, declared);
+		else merge(style, declared);
+	}
+
+	// Inline wins over a class, as in CSS.
+	merge(style, parse_css_text(attrs.style as string | undefined));
+	for (const [key, attr] of PSEUDO_ATTRS) {
+		const inline = attrs[attr] as string | undefined;
+		if (pseudo[key] || inline) style[key] = merge(pseudo[key] ?? {}, parse_css_text(inline));
+	}
+
+	return style;
+}

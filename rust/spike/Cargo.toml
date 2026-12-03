@@ -1,0 +1,17 @@
+[package]
+name = "spike"
+version = "0.1.0"
+description = "Спайк: GPUI worker + QuickJS main thread"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "spike"
+path = "src/main.rs"
+
+[dependencies]
+gpui-host = { path = "../gpui-host" }
+runtime = { path = "../runtime" }
+log.workspace = true
+env_logger.workspace = true

@@ -1,0 +1,590 @@
+import _ from 'lodash';
+import {AbstractModule} from '../abstract-module';
+import type AppFolders from '../app-folders';
+import type FileSystem from '../file-system';
+import type Settings from '../settings';
+import type Network from '../network';
+import type Monitor from '../monitor';
+import type Tasks from '../tasks';
+import type WatchProcess from '../../helpers/watch-process';
+import type {ImageType} from '../gallery';
+import Config, {type ConfigType} from './config';
+import Resizer from '../../helpers/resizer';
+import {KernelOperation} from '../kernels/abstract-kernel';
+import Utils from '../../helpers/utils';
+import Time from '../../helpers/time';
+import type {App} from '../../app';
+import type Icon from '../icon';
+import type Steam from '../steam';
+import Timer from '../../helpers/timer';
+
+export enum GamesEvent {
+  RUN = 'run',
+  EXIT = 'exit',
+}
+
+/** Через сколько повторять проверку появления окна игры. Wine открывает окно
+ * за первые сотни миллисекунд; опрос не должен ждать фиксированные 30 s. */
+const GAME_WINDOW_POLL_DELAY: number = 250;
+/** Fallback для платформ без доступного X11 (нативная Wayland-игра). */
+const GAME_HIDE_WINDOW_DELAY: number = 30000;
+
+export default class Games extends AbstractModule {
+  private readonly appFolders: AppFolders;
+  private readonly fs: FileSystem;
+  private readonly settings: Settings;
+  private readonly network: Network;
+  private readonly tasks: Tasks;
+  private readonly monitor: Monitor;
+  private readonly app: App;
+
+  private configs: Config[];
+  private runningGame: {config: Config, process: WatchProcess};
+  /** `kill()` до того, как `tasks.kernel()` вернул процесс. */
+  private launchCanceled: boolean = false;
+  private windowWatchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(appFolders: AppFolders, fs: FileSystem, settings: Settings, network: Network, tasks: Tasks, monitor: Monitor, app: App) {
+    super();
+    this.appFolders = appFolders;
+    this.fs = fs;
+    this.settings = settings;
+    this.network = network;
+    this.tasks = tasks;
+    this.monitor = monitor;
+    this.app = app;
+  }
+
+  public async init(): Promise<any> {
+    await this.load();
+  }
+
+  public async load(): Promise<void> {
+    if (undefined !== this.configs) {
+      return;
+    }
+
+    const files: string[] = await this.fs.glob(await this.appFolders.getConfigsGamesDir() + '/*/link.json');
+    const configs: Config[] = [];
+
+    for await (const file of files) {
+      const config: Config = new Config(file, this.appFolders, this.fs, this.settings, this.app);
+      await config.init();
+      configs.push(config);
+    }
+
+    this.configs = _.sortBy(
+      configs,
+      'sort',
+    );
+  }
+
+  /**
+   * Свернуть ProteWine, как только игра открыла своё окно.
+   *
+   * Иначе окно ProteWine иногда остаётся активным и перехватывает Esc у игры.
+   * Окно ищется через X11/XWayland по `_NET_WM_PID` дерева процессов игры.
+   */
+  private watchForGameWindow(
+    pid: number,
+    executable: string,
+    baseline: number[],
+    onFound: () => void,
+  ): void {
+    this.stopWindowWatch();
+    console.log(
+      '[ProteWine] watching game window:',
+      `pid=${pid}`,
+      `exe=${executable}`,
+      `baseline=${baseline.length}`,
+    );
+
+    const poll = async (): Promise<void> => {
+      if (!this.runningGame || this.runningGame.process?.getPID() !== pid) {
+        this.stopWindowWatch();
+        return;
+      }
+
+      try {
+        const windows = await core.window.forProcessTree(pid, executable, baseline);
+
+        if (windows.length > 0) {
+          console.log(
+            '[ProteWine] game window appeared:',
+            windows[0].title || windows[0].class || `0x${windows[0].id.toString(16)}`,
+            `${windows[0].width}x${windows[0].height}`,
+          );
+          onFound();
+          return;
+        }
+      } catch (error: unknown) {
+        // Нет DISPLAY/XWayland — окно не найти; ниже сработает fallback-таймер.
+        console.error('[ProteWine] game window watch failed:', Utils.formatError(error));
+      }
+
+      this.windowWatchTimer = setTimeout(poll, GAME_WINDOW_POLL_DELAY);
+    };
+
+    this.windowWatchTimer = setTimeout(poll, GAME_WINDOW_POLL_DELAY);
+  }
+
+  private stopWindowWatch(): void {
+    if (undefined !== this.windowWatchTimer) {
+      clearTimeout(this.windowWatchTimer);
+      this.windowWatchTimer = undefined;
+    }
+  }
+
+  private async restoreMonitor(context: string): Promise<void> {
+    try {
+      await this.monitor.restore();
+    } catch (error: unknown) {
+      console.error(`[ProteWine] ${context}:`, Utils.formatError(error));
+    }
+  }
+
+  /**
+   * Baseline окон до запуска. Окно игры получает новый X11 id; сравнение с
+   * baseline ловит его даже в PID namespace контейнера, где `_NET_WM_PID`
+   * не совпадает с host PID, а `WM_CLASS` может быть от launcher'а.
+   */
+  private async captureWindowBaseline(): Promise<number[]> {
+    try {
+      const windows = await core.window.list();
+      return windows.map((window): number => window.id);
+    } catch (error: unknown) {
+      // Без DISPLAY baseline пуст: останутся совпадения по PID/class и
+      // fallback-таймер скрытия окна.
+      console.error('[ProteWine] window baseline failed:', Utils.formatError(error));
+      return [];
+    }
+  }
+
+  /** Отмена запуска до появления процесса: снять таймеры, вернуть монитор. */
+  private async cancelLaunch(
+    timer: Timer,
+    hideWindowTimer: ReturnType<typeof setTimeout> | undefined,
+  ): Promise<boolean> {
+    timer.stop();
+    this.runningGame = undefined;
+    this.launchCanceled = false;
+
+    if (undefined !== hideWindowTimer) {
+      clearTimeout(hideWindowTimer);
+    }
+
+    await this.restoreMonitor('monitor restore failed');
+
+    return false;
+  }
+
+  /**
+   * Убить wine-сессию prefix'а через `wineserver -k`.
+   *
+   * Дерево PID не всегда видно: pressure-vessel может запускать wine в
+   * отдельном PID namespace, а wineserver может быть создан ещё на этапе
+   * создания prefix и не быть потомком шелла игры. `wineserver -k`
+   * останавливает все клиенты этого prefix'а независимо от дерева.
+   */
+  private async stopWineSession(): Promise<void> {
+    try {
+      const kernel = this.app.getKernels().getKernel();
+      const prefix: string = await kernel.getPrefixDir();
+      const wineDir: string = await kernel.findWineDir();
+      const wineserver: string = `${wineDir}/bin/wineserver`;
+
+      if (!await this.fs.exists(wineserver)) {
+        return;
+      }
+
+      const process = await core.process.spawn(wineserver, ['-k'], {
+        env: {WINEPREFIX: prefix, WINESERVER: wineserver},
+      });
+
+      await process.wait();
+      console.log('[ProteWine] wineserver -k:', prefix);
+    } catch (error: unknown) {
+      console.error('[ProteWine] wineserver kill failed:', Utils.formatError(error));
+    }
+  }
+
+  public async runById(id: string | number, operation: KernelOperation = KernelOperation.RUN): Promise<boolean> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return false;
+    }
+
+    this.fireEvent(GamesEvent.RUN);
+
+    const headless: boolean = this.app.getHost().isHeadless();
+    const watchWindow: boolean = !headless && KernelOperation.INSTALL !== operation;
+    let hideWindowTimer: ReturnType<typeof setTimeout> | undefined;
+    let visibleWindow: boolean = !headless;
+
+    // `runningGame` выставляется до `monitor.save()`: иначе Esc сразу после
+    // открытия попапа не найдёт запуск и игра всё равно стартует.
+    this.launchCanceled = false;
+    this.runningGame = {config, process: undefined};
+
+    if (watchWindow) {
+      hideWindowTimer = setTimeout(() => {
+        visibleWindow = false;
+        this.app.getHost().minimize();
+      }, GAME_HIDE_WINDOW_DELAY);
+    }
+
+    try {
+      await this.monitor.save();
+      this.app.getPlugins().setConfig(config);
+    } catch (error: unknown) {
+      // Подготовка запуска сорвалась до появления процесса: снимаем
+      // runningGame, иначе UI навсегда считает игру запущенной.
+      this.runningGame = undefined;
+
+      if (undefined !== hideWindowTimer) {
+        clearTimeout(hideWindowTimer);
+      }
+
+      await this.restoreMonitor('monitor restore failed');
+
+      throw error;
+    }
+
+    const timer: Timer = new Timer();
+    timer.setCallback(config.appendTime);
+    timer.start();
+
+    if (this.launchCanceled) {
+      return await this.cancelLaunch(timer, hideWindowTimer);
+    }
+
+    const windowBaseline: number[] = watchWindow ? await this.captureWindowBaseline() : [];
+
+    // Baseline — тоже асинхронная операция: Esc мог прийти, пока её читали.
+    if (this.launchCanceled) {
+      return await this.cancelLaunch(timer, hideWindowTimer);
+    }
+
+    let process: WatchProcess;
+
+    try {
+      process = await this.tasks.kernel(config.getCmd(), operation);
+    } catch (error: unknown) {
+      // Запуск сорвался до появления процесса: нельзя оставлять runningGame,
+      // иначе UI навсегда считает игру запущенной, а таймер продолжает
+      // накручивать время. Таймер скрытия окна тоже снимаем.
+      timer.stop();
+      this.runningGame = undefined;
+
+      if (undefined !== hideWindowTimer) {
+        clearTimeout(hideWindowTimer);
+      }
+
+      await this.restoreMonitor('monitor restore failed');
+
+      throw error;
+    }
+
+    if (this.launchCanceled) {
+      await this.stopWineSession();
+      await process.kill();
+      return await this.cancelLaunch(timer, hideWindowTimer);
+    }
+
+    this.runningGame.process = process;
+
+    if (watchWindow) {
+      const executable: string = this.fs.basename(config.getGamePath());
+
+      this.watchForGameWindow(process.getPID(), executable, windowBaseline, (): void => {
+        if (!visibleWindow) {
+          return;
+        }
+
+        visibleWindow = false;
+
+        if (undefined !== hideWindowTimer) {
+          clearTimeout(hideWindowTimer);
+          hideWindowTimer = undefined;
+        }
+
+        this.app.getHost().minimize();
+      });
+    }
+
+    process.wait().then(async () => {
+      this.stopWindowWatch();
+      timer.stop();
+      this.runningGame = undefined;
+
+      // `EXIT` обязателен даже при сбое восстановления монитора: иначе попап
+      // остаётся открытым, а окно не возвращается из minimize.
+      await this.restoreMonitor('monitor restore failed');
+
+      this.fireEvent(GamesEvent.EXIT);
+
+      if (!headless) {
+        if (undefined !== hideWindowTimer) {
+          clearTimeout(hideWindowTimer);
+        }
+
+        if (!visibleWindow) {
+          this.app.getHost().activate();
+          visibleWindow = true;
+        }
+      }
+    });
+
+    return true;
+  }
+
+  public async debugById(id: string | number): Promise<boolean> {
+    return await this.runById(id, KernelOperation.INSTALL);
+  }
+
+  public getRunningGame(): Config | undefined {
+    return this.runningGame?.config;
+  }
+
+  public async kill(): Promise<void> {
+    const runningGame: {config: Config, process: WatchProcess} | undefined = this.runningGame;
+
+    this.runningGame = undefined;
+    this.stopWindowWatch();
+
+    if (!runningGame) {
+      return;
+    }
+
+    if (runningGame.process) {
+      // Сначала `wineserver -k` (prefix), затем дерево shell → bwrap →
+      // pv-adverb. `killTree` убивает всё дерево wine/proton: группы процессов
+      // `pv-adverb` и игры живут в отдельных сессиях и не входят в группу шелла.
+      await this.stopWineSession();
+      await runningGame.process.kill();
+      return;
+    }
+
+    // Процесс ещё не создан: `runById` увидит флаг и не оставит игру работать.
+    this.launchCanceled = true;
+  }
+
+  public async create(data: ConfigType['game']): Promise<void> {
+    const createAt: number = new Date().getTime();
+    const configsGamesDir: string = await this.appFolders.getConfigsGamesDir();
+    let fileName: string = `${configsGamesDir}/${data.name}/link.json`;
+
+    if (await this.fs.exists(fileName)) {
+      fileName = `${configsGamesDir}/${data.name}-${createAt}/link.json`;
+    }
+
+    const config: Config = new Config(fileName, this.appFolders, this.fs, this.settings, this.app);
+    await config.init();
+
+    config.set('createAt', createAt);
+    config.set('game.sort', 500);
+    config.set('game.name', data.name);
+    config.set('game.arguments', data.arguments);
+    await config.setPath(data.path);
+
+    await config.save();
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async getList(): Promise<ConfigType[]> {
+    const result: ConfigType[] = [];
+
+    for await (const config of this.configs) {
+      const clone: ConfigType = _.cloneDeep(await config.getConfig());
+
+      const icon: Icon = await this.app.createIcon(config);
+      clone.menuIcons = await icon.findIcons(true);
+      clone.desktopIcons = await icon.findIcons(false);
+
+      const steam: Steam = await this.app.createSteamIcon(config);
+      clone.steamIcons = await steam.exist();
+
+      result.push(clone);
+    }
+
+    return result;
+  }
+
+  public async getById(id: string | number): Promise<Config> {
+    id = String(id);
+    return this.configs.find((item: Config): boolean => id === item.id);
+  }
+
+  public async removeById(id: string | number): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (config) {
+      await config.remove();
+    }
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async updateExeById(id: string | number, path: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.setPath(path);
+    await config.save();
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async updateArgumentsById(id: string | number, cmd: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.setArguments(cmd);
+    await config.save();
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async updateTitleById(id: string | number, cmd: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.setTitle(cmd);
+    await config.save();
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async getInfoById(id: string | number): Promise<ConfigType> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.loadSize();
+
+    const clone: ConfigType = _.cloneDeep(await config.getConfig());
+
+    clone.sizeFormatted = Utils.convertBytes(clone.size || 0);
+    clone.game.timeFormatted = Time.secondPrint(clone.game.time || 0);
+
+    return clone;
+  }
+
+  public async updateImage(image: ImageType, id: string, type: 'poster' | 'icon'): Promise<void> {
+    if (!image || !image.url || !type) {
+      return;
+    }
+
+    const url: string = image.thumb || image.url;
+
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    const basename: string = this.fs.basename(url);
+    let cache: string = `${await this.appFolders.getCacheDir()}/${basename}`;
+    const dest: string = `${config.getFolder()}/${type}.png`;
+
+    if (await this.fs.exists(cache)) {
+      await this.fs.rm(cache);
+    }
+
+    if ('file' === image.type) {
+      if (!await this.fs.exists(url)) {
+        return;
+      }
+
+      await this.fs.cp(url, cache);
+    } else {
+      cache = await this.app.getGallery().getLocalPathByUrl(url.split('?')[0]);
+    }
+
+    if (!(await this.fs.exists(cache)) || 0 === (await this.fs.size(cache))) {
+      return;
+    }
+
+    if ('poster' === type) {
+      await config.removePoster();
+    } else {
+      await config.removeIcon();
+    }
+
+    await Resizer.create(this.fs, cache, dest).resize(400);
+  }
+
+  public async updateConfig(id: string, path: string, value: string | boolean | number): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    config.set(path, value);
+
+    await config.save();
+  }
+
+  public async createIconById(id: string, menuOrDesktop: boolean = false): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    const icon: Icon = await this.app.createIcon(config);
+    await icon.create(menuOrDesktop);
+  }
+
+  public async removeIconsById(id: string, menuOrDesktop: boolean = false): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    const icon: Icon = await this.app.createIcon(config);
+    await icon.remove(menuOrDesktop);
+  }
+
+  public async createSteamIconById(id: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    const steam: Steam = await this.app.createSteamIcon(config);
+    await steam.create();
+  }
+
+  public async removeSteamIconById(id: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    const steam: Steam = await this.app.createSteamIcon(config);
+    await steam.remove();
+  }
+}

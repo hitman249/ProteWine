@@ -1,0 +1,4 @@
+[toolchain]
+# GPUI из remorses/zed (ветка gpuix) требует закреплённую версию Rust.
+channel = "1.97.1"
+profile = "minimal"

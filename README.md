@@ -1,69 +1,209 @@
-# ProteWine
+<p align="center">
+  <b>English (EN)</b> · <a href="docs/README_RU.md">Русский (RU)</a>
+</p>
 
-<img src="icons/512.png" width="128">
+<p align="center">
+  <img src="assets/icon.png" width="128" alt="ProteWine logo">
+</p>
 
-[Donate](https://boosty.to/protewine/donate) | [Boosty](https://boosty.to/protewine) |  [Discord](https://discord.gg/X3S5xR46zm) |  [Telegram](https://t.me/protewine)  
+<h1 align="center">ProteWine</h1>
 
-Easy porting of Windows applications using Wine and Proton technologies to Linux systems and Steam Deck.
+<p align="center">
+  Run Windows games and programs on Linux — without setting up Wine by hand.<br>
+  Linux x86_64 (including Steam Deck) · Rust + JavaScript/Svelte · MIT License
+</p>
 
-https://github.com/hitman249/ProteWine/assets/1325326/066bb40c-5192-4c03-b5c6-2c87eb366c22
+<p align="center">
+  <a href="https://github.com/hitman249/ProteWine/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/hitman249/ProteWine/issues">Report a problem</a> ·
+  <a href="https://t.me/protewine">Telegram</a> ·
+  <a href="https://boosty.to/protewine">Boosty</a>
+</p>
 
+## What is ProteWine?
 
-## Requirments
+ProteWine is a portable program that helps you run Windows games and programs on Linux.
 
-1) Installed **Steam** client.
-2) **SteamLinuxRuntime Sniper** must be installed inside the **Steam** client.  
-   Manual installation command `steam steam://install/1628350`
-3) Linux x86_64 arch.
-4) All games must be installed in the `C:/Games` folder.
+It takes care of the boring part: downloads a Wine or Proton build, creates a separate Windows-like environment, and launches your games from one simple menu. You do not need to be a Linux expert.
+
+- ProteWine does not include games. You add your own games and programs.
+- Steam is optional. ProteWine can use Proton builds already installed by Steam and create Steam shortcuts, but it works without Steam too.
+- The program, settings, saves, installed games and the Windows environment live together in one folder next to the program. To move ProteWine to another computer, copy the whole folder.
+
+## Requirements
+
+- 64-bit Linux (`x86_64`). Steam Deck is supported.
+- An internet connection on the first launch: ProteWine downloads the components it needs.
+- A working graphics driver. Vulkan is recommended; OpenGL also works.
+- A few gigabytes of free disk space for the Windows environment and games.
+
+ProteWine is for Linux only. It does not run on Windows or macOS.
 
 ## Installation
-1) Download [start](https://github.com/hitman249/ProteWine/releases/latest/download/start) file.
-2) Create an empty directory and move the downloaded file there.
-3) Run the file with the command: `chmod +x ./start && ./start`
 
-### Quick command:
+1. Open the [latest release](https://github.com/hitman249/ProteWine/releases/latest).
+2. Download the file named `start`. This is the whole application in one file (an AppImage).
+3. Put it in a new empty folder, for example `~/ProteWine`.
+4. Make the file executable and run it.
+
 ```bash
-curl -L https://github.com/hitman249/ProteWine/releases/latest/download/start --output start; chmod +x ./start; ./start
+chmod +x start
+./start
 ```
 
-### Troubleshooting
+`chmod +x` simply tells Linux that this file is a program.
 
-1) When this error occurs:
-   ```
-   pressure-vessel-wrap[278991]: E: Child process exited with code 1: bwrap: setting up uid map: Permission denied
-   ```
-   
-   Run the command:
-   ```bash
-   sudo chmod u+s /usr/bin/bwrap
-   ```
+### Quick command
 
-### Environment
-
-Env paths: `data/configs/games/*/.env`  
-
-Example:  
-```dotenv
-WINE_FULLSCREEN_INTEGER_SCALING=1
-PROTON_USE_WINED3D=0
-```
-
-### Arguments
-
-Run in full screen mode
 ```bash
-./start fullscreen
+mkdir -p ~/ProteWine && cd ~/ProteWine
+curl -L https://github.com/hitman249/ProteWine/releases/latest/download/start -o start
+chmod +x start
+./start
 ```
 
-# For developers
+On a Steam Deck, do this in Desktop Mode.
 
-### Debugging
+### First launch
+
+On the first launch, ProteWine creates its folders and downloads what it needs: helper tools, a Wine build, and the files for the Windows environment. For Proton it may also download the additional Steam runtime that Proton needs. This can take several minutes, so keep the window open until the progress popup finishes.
+
+After that, the main menu appears. Later launches are much faster and do not need to download everything again.
+
+## How to add and run a game
+
+1. In the main menu, open **Storage → Add game → Install file**.
+2. Choose the game's installer (usually an `.exe` file).
+3. When the installer asks where to install the game, choose `C:\Games`.
+4. After installation, open **Storage → Add game → Import game link**. ProteWine will find the game's executable; choose it and press Enter to add the game to the list.
+5. Open **Storage → Games**, select the game and press **Play**.
+
+### Other ways to add games
+
+- **Already have the game folder?** Use **Storage → Add game → Copy / Move / Symlink to existing game folder**, then **Import game link**. `Symlink` is best when you want to keep the game in its original location.
+- **Installing from a disc image?** Use **Install file from disk image**. ProteWine supports `.iso`, `.nrg`, `.mdf` and `.img` images.
+- **Game creates a Windows shortcut (`.lnk`)?** Use **Import game link**: ProteWine finds shortcuts and executables automatically.
+- **Need Windows components for a game?** Use **Storage → Add game → Winetricks** to install things such as Visual C++ runtimes or other libraries into the Windows environment.
+
+## What you can do in the menu
+
+| Section | What it is for |
+|---|---|
+| **Storage** | Your games: play them, manage them, add new ones, exit the program |
+| **Prefix** | Change the Wine/Proton build, install plugins, change settings, open Windows tools, reset the Windows environment |
+| **Layers** | Save a prepared Windows environment and reuse it for other games |
+| **Updates** | Update ProteWine itself and the graphics components DXVK and VKD3D Proton |
+
+### Prefix
+
+The `Prefix` section is where the Windows environment is configured:
+
+- **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris and Bottles. Proton builds already installed by Steam also appear in the list.
+- **Plugins** — graphics translation (DXVK, VKD3D Proton), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
+- **Settings** — Windows version, background style, and common fixes.
+- **Config** — opens `winecfg` to change Windows settings.
+- **Registry** — opens `regedit` to edit the Windows registry.
+- **Gamepad** — opens `joy.cpl` to set up controllers.
+- **Prefix reset** — deletes and recreates the Windows environment. Your games in `data/games` and your saves in `data/saves` stay in place.
+
+Each game can also have its own settings, arguments, poster, icon and title. The **Storage → Manage** section changes these and creates desktop, menu or Steam shortcuts.
+
+### Layers
+
+Layers are useful when several games need the same Windows components. Install them once, save a layer, enable it, and reset the prefix: the new Windows environment will already include them. **Database** keeps saved layers so you can reuse them later.
+
+## What ProteWine can do
+
+- Run Windows games and programs through Wine or Proton.
+- Install games from `.exe` installers, disk images, shortcuts or existing folders.
+- Find game executables automatically and add them to the game list.
+- Use many different Wine/Proton builds and switch between them.
+- Translate DirectX graphics to Vulkan with DXVK and VKD3D Proton.
+- Improve speed and compatibility with FSR upscaling, Esync/Fsync/NTSync, and fixes for focus, mouse, sound and crash dialogs.
+- Install Windows components such as .NET (Mono), Gecko, GStreamer, Media Foundation and Visual C++ libraries through Winetricks.
+- Keep separate settings for every game, including its own arguments and graphics options.
+- Create desktop, application-menu and Steam shortcuts.
+- Save reusable layers of a prepared Windows environment.
+- Keep game saves in a separate folder, so resetting the Windows environment does not delete them.
+- Update ProteWine itself and the graphics components from the `Updates` section.
+- Choose one of 22 animated backgrounds for the main window, or let ProteWine pick a random one on every launch.
+
+## Where your files are
+
+Everything lives in the same folder as the program:
+
+| Folder or file | What it is |
+|---|---|
+| `start` | The program itself |
+| `bin` | Small helper tools used by ProteWine |
+| `data/games` | Your games. Inside the Windows environment this folder looks like `C:\Games` |
+| `data/configs` | App settings and per-game settings |
+| `data/saves` | Game saves and the Windows user profile |
+| `prefix` | The Windows environment |
+| `wine` | The installed Wine or Proton build |
+| `data/cache` | Temporary downloads and the update log |
+| `data/logs` | Logs that help find out why something failed |
+| `~/.local/share/ProteWine/layers` | Saved layers database. It lives outside the app folder |
+
+## Troubleshooting
+
+**The app shows an error with `bwrap: setting up uid map: Permission denied`.**
+
+This comes from the sandbox used by the Steam runtime. Run:
+
 ```bash
-./start debug
+sudo chmod u+s /usr/bin/bwrap
 ```
 
-### Building the project
+**The window does not open, or graphics look broken.**
+
+Try forcing OpenGL instead of Vulkan:
+
 ```bash
-yarn run client-build && yarn run server-build && yarn run electron-builder
+GPUI_WGPU_BACKENDS=gl ./start
 ```
+
+**A game does not start.**
+
+Check `data/logs`. Per-game environment settings are in `data/configs/games/<game folder>/.env`; you can edit that file if a game needs special options.
+
+**A self-update did not finish.**
+
+Check `data/cache/update.log`. ProteWine only offers an update when the release on GitHub is newer than the installed version.
+
+**You chose a Proton build that needs a Steam runtime Valve distributes only through Steam.**
+
+Install the Steam client and the runtime it asks for, or choose a Wine/Proton build that ProteWine can set up by itself.
+
+## What it is written in
+
+ProteWine uses two languages:
+
+- **Rust** — the core: the window, rendering, files, network, archives, processes and other heavy work. It is compiled into one small executable.
+- **JavaScript with Svelte** — the interface and the game-setup logic. It runs inside QuickJS, a small JavaScript engine built into the program.
+
+The window is drawn by GPUI, a Rust UI engine. There is no Electron and no Node.js at runtime: Node.js is only used while building the interface. That is why ProteWine is a single portable file of about 9 MB instead of a large framework installation.
+
+Technical notes for developers are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (currently in Russian).
+
+## For developers
+
+Requirements: Rust 1.97.1, Node.js/npm, and Linux `x86_64`. Node.js is only needed for the build.
+
+```bash
+npm install
+bash scripts/build-binary.sh     # builds dist/protewine
+npm run build:appimage           # builds dist/appimage/protewine-x86_64.AppImage
+npm run typecheck                # checks TypeScript and Svelte
+```
+
+## Community and support
+
+- [GitHub Releases](https://github.com/hitman249/ProteWine/releases) — downloads and version history
+- [GitHub Issues](https://github.com/hitman249/ProteWine/issues) — bug reports and questions
+- [Telegram](https://t.me/protewine) — chat with other users
+- [Boosty](https://boosty.to/protewine) and [donations](https://boosty.to/protewine/donate) — support the project
+
+## License
+
+MIT License.

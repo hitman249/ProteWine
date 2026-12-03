@@ -1,0 +1,15 @@
+[package]
+name = "bytecode"
+version = "0.1.0"
+description = "Build-time QuickJS bytecode для dist/ui.js"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "bytecode"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+rquickjs.workspace = true

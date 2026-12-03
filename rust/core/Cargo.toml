@@ -1,0 +1,29 @@
+[package]
+name = "protewine-core"
+version = "0.1.0"
+description = "Rust-core ProteWine: fs/path/process/net/archive/hash/text/os/image/sort"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+libc = "0.2"
+md-5 = "0.10"
+sha2 = "0.10"
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+glob = "0.3"
+walkdir = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+bzip2 = "0.6"
+zstd = "0.13"
+xz2 = "0.1"
+ureq = { version = "2", default-features = false, features = ["tls"] }
+base64 = "0.22"
+x11rb = "0.13"
