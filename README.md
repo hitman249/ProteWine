@@ -39,6 +39,24 @@ It takes care of the boring part: downloads a Wine or Proton build, creates a se
 
 ProteWine is for Linux only. It does not run on Windows or macOS.
 
+## Size and memory use
+
+These figures are for the Rust build of ProteWine.
+
+| What | Approximate size or memory |
+|---|---|
+| Download file (`start`, AppImage) | **about 9 MB** |
+| Unpacked executable inside it | about 26 MB |
+| Wine runner after unpacking | about 280 MB |
+| Proton runner after unpacking | 1–2 GB |
+| Steam runtime, if Proton needs it | about 700 MB |
+| Windows environment after first setup | about 250–300 MB |
+| ProteWine in the main menu | **about 200 MB of RAM** |
+
+A typical Wine setup takes about 1 GB before games. A Proton setup with the Steam runtime can take about 3 GB. Games, saves and downloaded installers are extra.
+
+The memory figure is for ProteWine itself. Wine, the game and the graphics driver add their own memory. The exact figure depends on the GPU driver and the animated background: on a software-rendered test system it was about 190–205 MB. Plan for at least 250 MB of free RAM to be comfortable.
+
 ## Installation
 
 1. Open the [latest release](https://github.com/hitman249/ProteWine/releases/latest).
