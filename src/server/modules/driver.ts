@@ -21,6 +21,55 @@ export type VulkanInfo = {
   driverVersion: string,
 };
 
+/** Поля `vulkaninfo --summary` внутри блока `GPU0:`. */
+enum VulkaninfoField {
+  API_VERSION = 'apiVersion',
+  DEVICE_NAME = 'deviceName',
+  DRIVER_NAME = 'driverName',
+  DRIVER_INFO = 'driverInfo',
+}
+
+/**
+ * Семейство ICD по имени библиотеки и манифеста: нужно, чтобы выбрать версию
+ * основного GPU, а не lavapipe или проброшенного GPU виртуальной машины.
+ */
+export enum VulkanIcdVendor {
+  NVIDIA = 'nvidia',
+  AMD = 'amd',
+  INTEL = 'intel',
+  ARM = 'arm',
+  /** lavapipe: программный рендер без видеокарты. */
+  SOFTWARE = 'software',
+  /** virtio/venus и gfxstream: GPU хоста, проброшенный в виртуальную машину. */
+  VIRTUAL = 'virtual',
+  UNKNOWN = 'unknown',
+}
+
+/** Один ICD-манифест Vulkan: кто его реализует и до какой версии API. */
+export type VulkanIcd = {
+  vendor: VulkanIcdVendor,
+  apiVersion: string,
+};
+
+/** Формат `icd.d/*.json`: `api_version` и `library_path` живут в секции `ICD`. */
+type VulkanIcdManifest = {
+  ICD?: {api_version?: string, library_path?: string},
+  api_version?: string,
+  library_path?: string,
+};
+
+const VULKAN_ICD_DEFAULT_DATA_DIRS = '/usr/local/share:/usr/share';
+
+/** Порядок важен: программный и проброшенный ICD проверяются раньше вендоров. */
+const VULKAN_ICD_VENDOR_RULES: {vendor: VulkanIcdVendor, pattern: RegExp}[] = [
+  {vendor: VulkanIcdVendor.SOFTWARE, pattern: /(^|[^a-z0-9])(lvp|lavapipe|llvmpipe)([^a-z0-9]|$)/},
+  {vendor: VulkanIcdVendor.VIRTUAL, pattern: /(^|[^a-z0-9])(virtio|venus|gfxstream)([^a-z0-9]|$)/},
+  {vendor: VulkanIcdVendor.NVIDIA, pattern: /nvidia|nouveau|nv_icd|nvoglv/},
+  {vendor: VulkanIcdVendor.AMD, pattern: /radeon|amdvlk|amdgpu|amd_icd|libvulkan_amd/},
+  {vendor: VulkanIcdVendor.INTEL, pattern: /intel|hasvk/},
+  {vendor: VulkanIcdVendor.ARM, pattern: /asahi|panfrost|v3dv|mali|kirin/},
+];
+
 export default class Driver extends AbstractModule {
   private memory: Memory = new Memory();
   private declare nvidia: GPU | false;
@@ -286,21 +335,233 @@ export default class Driver extends AbstractModule {
     return Utils.findVersion(value.split(' ')[0]) || '';
   }
 
+  /**
+   * Версия Vulkan — из ICD-манифестов драйверов (`icd.d/*.json`), без внешних
+   * утилит вроде `vulkaninfo`: `api_version` в манифесте — версия API, которую
+   * реализует драйвер. Версия loader'а берётся из имени
+   * `libvulkan.so.1.<версия>` и ограничивает сверху: instanceVersion не может
+   * быть выше loader'а. Если манифестов нет, остаётся версия loader'а.
+   */
   public async getVulkanVersion(): Promise<string> {
     if (undefined !== this.vulkan) {
       return this.vulkan;
     }
 
-    let version: string = await this.command.exec("(ldconfig -v | grep libvulkan | grep -s -Po '\\.so\\.\\K([0-9]+\\.)*[0-9]+' | sed '/^1./!d' ) 2>/dev/null | sed '$ d'");
+    const icds: VulkanIcd[] = await this.findVulkanIcds();
+    const loaderVersion: string = await this.getVulkanLoaderVersion();
 
-    if (!version) {
-      this.vulkan = '';
-      return this.vulkan;
-    }
-
-    this.vulkan = version;
+    this.vulkan = await this.selectVulkanVersion(icds, loaderVersion);
 
     return this.vulkan;
+  }
+
+  /**
+   * Манифесты ICD по правилам Vulkan Loader: `VK_DRIVER_FILES` (или устаревший
+   * `VK_ICD_FILENAMES`) заменяет стандартный поиск, `VK_ADD_DRIVER_FILES`
+   * добавляет свои пути перед ним. Записи env — это файлы манифестов или
+   * каталоги с ними.
+   */
+  private async findVulkanIcdManifests(): Promise<string[]> {
+    const driverFiles: string = core.env.get('VK_DRIVER_FILES') || core.env.get('VK_ICD_FILENAMES') || '';
+
+    if (driverFiles) {
+      return await this.expandVulkanManifestSources(driverFiles);
+    }
+
+    const additional: string = core.env.get('VK_ADD_DRIVER_FILES') || '';
+    const extra: string[] = additional ? await this.expandVulkanManifestSources(additional) : [];
+
+    return _.uniq([...extra, ...(await this.findStandardVulkanManifests())]);
+  }
+
+  /** Запись env — каталог (`*.json` внутри) или готовый файл манифеста. */
+  private async expandVulkanManifestSources(value: string): Promise<string[]> {
+    const manifests: string[][] = await Promise.all(
+      value
+        .split(/[;:]/)
+        .map((path: string): string => path.trim())
+        .filter((path: string): boolean => '' !== path)
+        .map(async (path: string): Promise<string[]> =>
+          await this.fs.isDirectory(path) ? await this.fs.glob(`${_.trimEnd(path, '/')}/*.json`) : [path]
+        )
+    );
+
+    return _.uniq(manifests.flat());
+  }
+
+  /**
+   * Стандартный поиск Linux по таблице Loader'а: `$XDG_CONFIG_HOME`
+   * (`~/.config`), `$XDG_CONFIG_DIRS` (`/etc/xdg`), `/etc`, `/usr/local/etc`,
+   * `$XDG_DATA_HOME` (`~/.local/share`), `$XDG_DATA_DIRS`
+   * (`/usr/local/share:/usr/share`). Относительные и пустые записи XDG loader
+   * игнорирует — здесь так же.
+   */
+  private async findStandardVulkanManifests(): Promise<string[]> {
+    const lists: string[][] = await Promise.all(
+      this.getVulkanIcdDirs().map((dir: string): Promise<string[]> => this.fs.glob(`${dir}/*.json`))
+    );
+
+    return _.uniq(lists.flat());
+  }
+
+  private getVulkanIcdDirs(): string[] {
+    const home: string | undefined = core.env.get('HOME');
+    const bases: string[] = [
+      core.env.get('XDG_CONFIG_HOME') || (home ? `${home}/.config` : ''),
+      core.env.get('XDG_CONFIG_DIRS') || '/etc/xdg',
+      '/etc',
+      '/usr/local/etc',
+      core.env.get('XDG_DATA_HOME') || (home ? `${home}/.local/share` : ''),
+      core.env.get('XDG_DATA_DIRS') || VULKAN_ICD_DEFAULT_DATA_DIRS,
+    ];
+
+    return _.uniq(
+      bases
+        .flatMap((value: string): string[] => this.splitVulkanDirs(value))
+        .map((base: string): string => `${base}/vulkan/icd.d`)
+    );
+  }
+
+  /** Список каталогов из env с разделителем `:`; только абсолютные пути. */
+  private splitVulkanDirs(value: string): string[] {
+    return value
+      .split(':')
+      .map((dir: string): string => _.trimEnd(dir, '/'))
+      .filter((dir: string): boolean => dir.startsWith('/'));
+  }
+
+  private async findVulkanIcds(): Promise<VulkanIcd[]> {
+    const icds: VulkanIcd[] = [];
+
+    for (const manifest of await this.findVulkanIcdManifests()) {
+      const icd: VulkanIcd | undefined = await this.readVulkanIcd(manifest);
+
+      if (icd) {
+        icds.push(icd);
+      }
+    }
+
+    return icds;
+  }
+
+  /**
+   * Нечитаемый или битый манифест не должен ломать карточку: причина уходит в
+   * лог, а манифест пропускается.
+   */
+  private async readVulkanIcd(manifest: string): Promise<VulkanIcd | undefined> {
+    let text: string;
+
+    try {
+      text = await this.fs.fileGetContents(manifest);
+    } catch (error: unknown) {
+      console.error(`[ProteWine] vulkan ICD "${manifest}" is unreadable:`, error);
+      return undefined;
+    }
+
+    let data: VulkanIcdManifest;
+
+    try {
+      data = JSON.parse(text) as VulkanIcdManifest;
+    } catch (error: unknown) {
+      console.error(`[ProteWine] vulkan ICD "${manifest}" is malformed:`, error);
+      return undefined;
+    }
+
+    const apiVersion: string = Utils.findVersion(String(data?.ICD?.api_version ?? data?.api_version ?? '')) || '';
+
+    if (!apiVersion) {
+      return undefined;
+    }
+
+    const library: string = String(data?.ICD?.library_path ?? data?.library_path ?? this.fs.basename(manifest));
+
+    return {vendor: this.getVulkanIcdVendor(library, manifest), apiVersion};
+  }
+
+  private getVulkanIcdVendor(library: string, manifest: string): VulkanIcdVendor {
+    const name: string = `${library} ${this.fs.basename(manifest)}`.toLowerCase();
+
+    for (const rule of VULKAN_ICD_VENDOR_RULES) {
+      if (rule.pattern.test(name)) {
+        return rule.vendor;
+      }
+    }
+
+    return VulkanIcdVendor.UNKNOWN;
+  }
+
+  /**
+   * Версия loader'а из имени `libvulkan.so.1.<версия>` (Debian ставит этот
+   * транзитный симлинк, остальные дистрибутивы используют тот же шаблон).
+   * `''` — версия неизвестна, и тогда она ничего не ограничивает.
+   */
+  private async getVulkanLoaderVersion(): Promise<string> {
+    const patterns: string[] = [
+      '/usr/lib/libvulkan.so.1',
+      '/usr/lib64/libvulkan.so.1',
+      '/usr/lib/*/libvulkan.so.1',
+      '/usr/local/lib/libvulkan.so.1',
+      '/usr/local/lib/*/libvulkan.so.1',
+    ];
+
+    const lists: string[][] = await Promise.all(
+      patterns.map((pattern: string): Promise<string[]> => this.fs.glob(pattern))
+    );
+
+    for (const path of _.uniq(lists.flat())) {
+      const target: string | undefined = await this.fs.readSymbolicLink(path);
+      const version: string = Utils.findVersion(target || this.fs.basename(path)) || '';
+
+      if (version) {
+        return version;
+      }
+    }
+
+    return '';
+  }
+
+  /**
+   * Версия основного GPU: сначала ICD его семейства (`getVersion()`), затем
+   * любой аппаратный ICD, затем любой вообще — на VM без видеокарты остаётся
+   * только lavapipe, и приложение рендерит через него.
+   */
+  private selectVulkanIcds(icds: VulkanIcd[], vendor: string): VulkanIcd[] {
+    if (vendor) {
+      const matching: VulkanIcd[] = icds.filter((icd: VulkanIcd): boolean => icd.vendor === vendor);
+
+      if (matching.length > 0) {
+        return matching;
+      }
+    }
+
+    const hardware: VulkanIcd[] = icds.filter(
+      (icd: VulkanIcd): boolean => VulkanIcdVendor.SOFTWARE !== icd.vendor && VulkanIcdVendor.VIRTUAL !== icd.vendor
+    );
+
+    return hardware.length > 0 ? hardware : icds;
+  }
+
+  /**
+   * Максимум по выбранным ICD, но не выше loader'а. Если ICD не найдены,
+   * остаётся версия loader'а — единственный оставшийся факт о Vulkan.
+   */
+  private async selectVulkanVersion(icds: VulkanIcd[], loaderVersion: string): Promise<string> {
+    const gpu: GPU | false = await this.getVersion();
+    const candidates: VulkanIcd[] = this.selectVulkanIcds(icds, gpu ? gpu.vendor : '');
+
+    let version: string = '';
+
+    for (const icd of candidates) {
+      if ('' === version || (version_compare(icd.apiVersion, version) as number) > 0) {
+        version = icd.apiVersion;
+      }
+    }
+
+    if (version && loaderVersion && (version_compare(version, loaderVersion) as number) > 0) {
+      return loaderVersion;
+    }
+
+    return version || loaderVersion;
   }
 
   /**
@@ -382,10 +643,11 @@ export default class Driver extends AbstractModule {
   }
 
   /**
-   * `vulkaninfo --summary` даёт версию Vulkan, имя устройства и версию
-   * драйвера одной командой. Без него собираем те же поля по старым
-   * источникам: загрузчик из `ldconfig`, имя из `glxinfo`/`lspci`, драйвер из
-   * `getVersion()`.
+   * Версия Vulkan не зависит от того, установлен ли `vulkaninfo`: она берётся
+   * из ICD-манифестов (`getVulkanVersion()`). Сам `vulkaninfo --summary`, если
+   * он есть, остаётся источником имени устройства и версии драйвера. Без него
+   * те же поля собираются по старым источникам: имя из `glxinfo`/`lspci`,
+   * драйвер из `getVersion()`.
    */
   public async getVulkanInfo(): Promise<VulkanInfo> {
     if (undefined !== this.vulkanInfo) {
@@ -396,6 +658,7 @@ export default class Driver extends AbstractModule {
     const info: VulkanInfo = {version: '', device: '', driver: '', driverVersion: ''};
 
     let instanceVersion: string = '';
+    let deviceVersion: string = '';
     let firstGpu: boolean = false;
 
     for (const rawLine of summary.split('\n')) {
@@ -434,30 +697,26 @@ export default class Driver extends AbstractModule {
       const value: string = line.slice(separator + 1).trim();
 
       switch (field) {
-        case 'apiVersion':
-          if (!info.version) {
-            info.version = value;
+        case VulkaninfoField.API_VERSION:
+          if (!deviceVersion) {
+            deviceVersion = value;
           }
           break;
-        case 'deviceName':
+        case VulkaninfoField.DEVICE_NAME:
           info.device = value;
           break;
-        case 'driverName':
+        case VulkaninfoField.DRIVER_NAME:
           info.driver = value;
           break;
-        case 'driverInfo':
+        case VulkaninfoField.DRIVER_INFO:
           info.driverVersion = value;
           break;
       }
     }
 
-    if (instanceVersion) {
-      info.version = instanceVersion;
-    }
-
-    if (!info.version) {
-      info.version = await this.getVulkanVersion();
-    }
+    // ICD-манифесты — основной источник версии; вывод `vulkaninfo` нужен, только
+    // если драйвер не оставил манифестов в каталогах loader'а.
+    info.version = (await this.getVulkanVersion()) || deviceVersion || instanceVersion;
 
     if (!info.device) {
       info.device = await this.getName();

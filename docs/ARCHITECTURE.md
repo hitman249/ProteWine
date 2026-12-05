@@ -118,7 +118,9 @@ cd rust && CARGO_TARGET_DIR=/tmp/pw-target LIBRARY_PATH=/tmp/syslibs \
 потоки, текущая частота), RAM, GPU, VRAM, драйвером GPU, Vulkan, OpenGL,
 DXVK, VKD3D и версией Wine/Proton. Данные собирает
 `src/server/modules/system-info.ts` параллельно: `System.getCpuInfo()`,
-`System.getRam()`, `Driver.getVulkanInfo()` (из `vulkaninfo --summary`),
+`System.getRam()`, `Driver.getVulkanInfo()` (версия — из ICD-манифестов драйверов
+`icd.d/*.json`, имя устройства и версия драйвера — из `vulkaninfo --summary`,
+если он установлен),
 `Driver.getOpenGLVersion()` (из `glxinfo`: core profile, при его отсутствии —
 compatibility; на Wayland — `eglinfo`),
 `Driver.getVram()` (`nvidia-smi`, `mem_info_vram_total`, затем `lspci -v`),
