@@ -13,6 +13,7 @@ import type {MenuItemType} from './menu';
 import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
 import type {WineTrickItemType} from '../../server/modules/winetricks';
 import type {SettingsType} from '../../server/modules/settings';
+import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ConfigType} from '../../server/modules/games/config';
 import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
@@ -474,6 +475,16 @@ class SystemApi {
   }
 }
 
+/** Снимок для карточки `Settings → Info`: CPU, RAM, GPU, Vulkan/OpenGL, DXVK/VKD3D и раннер. */
+class SystemInfoApi {
+  public async init(): Promise<void> {
+  }
+
+  public async get(): Promise<SystemInfoType> {
+    return app.getSystemInfo().get();
+  }
+}
+
 class UpdateApi {
   public async init(): Promise<void> {
   }
@@ -724,6 +735,7 @@ export default class Api {
   private readonly SETTINGS: SettingsApi = new SettingsApi();
   private readonly PLUGINS: PluginsApi = new PluginsApi();
   private readonly SYSTEM: SystemApi = new SystemApi();
+  private readonly SYSTEM_INFO: SystemInfoApi = new SystemInfoApi();
   private readonly UPDATE: UpdateApi = new UpdateApi();
   private readonly LAYERS: LayersApi = new LayersApi();
   private readonly NATIVE_KEYBOARD: NativeKeyboardApi = new NativeKeyboardApi();
@@ -742,6 +754,7 @@ export default class Api {
       this.SETTINGS,
       this.PLUGINS,
       this.SYSTEM,
+      this.SYSTEM_INFO,
       this.UPDATE,
       this.LAYERS,
       this.NATIVE_KEYBOARD,
@@ -764,6 +777,7 @@ export default class Api {
   public getSettings(): SettingsApi { return this.SETTINGS; }
   public getPlugins(): PluginsApi { return this.PLUGINS; }
   public getSystem(): SystemApi { return this.SYSTEM; }
+  public getSystemInfo(): SystemInfoApi { return this.SYSTEM_INFO; }
   public getUpdate(): UpdateApi { return this.UPDATE; }
   public getLayers(): LayersApi { return this.LAYERS; }
   public getNativeKeyboard(): NativeKeyboardApi { return this.NATIVE_KEYBOARD; }

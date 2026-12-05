@@ -63,4 +63,5 @@ export enum Backgrounds {
 /** Настройки, которые живут только в UI и не участвуют в подготовке prefix. */
 export enum SettingsCode {
   BACKGROUND = 'background',
+  INFO = 'info',
 }

@@ -118,7 +118,7 @@ The `Prefix` section is where the Windows environment is configured:
 
 - **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris and Bottles. Proton builds already installed by Steam also appear in the list.
 - **Plugins** — graphics translation (DXVK, VKD3D Proton), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
-- **Settings** — Windows version, background style, and common fixes.
+- **Settings** — Windows version, background style, a system-information card in the top-right corner, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
 - **Registry** — opens `regedit` to edit the Windows registry.
 - **Gamepad** — opens `joy.cpl` to set up controllers.

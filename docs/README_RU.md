@@ -118,7 +118,7 @@ chmod +x start
 
 - **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris и Bottles. Сборки Proton, уже установленные в Steam, тоже появляются в этом списке.
 - **Plugins** — перевод графики (DXVK, VKD3D Proton), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое.
-- **Settings** — версия Windows, оформление фона и общие исправления.
+- **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.
 - **Registry** — открывает `regedit` для редактирования реестра Windows.
 - **Gamepad** — открывает `joy.cpl` для настройки геймпадов.

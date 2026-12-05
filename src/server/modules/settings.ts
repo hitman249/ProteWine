@@ -10,6 +10,11 @@ import {Backgrounds} from './plugins/types';
 export type SettingsType = {
   windowsVersion: 'winxp' | 'win7' | 'win10'| 'win11',
   background: Backgrounds,
+  /**
+   * Информация о системе в правом верхнем углу окна. Ключ живёт только в UI
+   * и в подготовке prefix не участвует.
+   */
+  info: boolean,
   plugins: {
     dxvk: boolean,
     vkd3dProton: boolean,
@@ -54,6 +59,10 @@ export default class Settings extends AbstractModule {
 
   public async init(): Promise<any> {
     await this.load();
+  }
+
+  public isInfo(): boolean {
+    return this.get('info', true) as boolean;
   }
 
   private async load(): Promise<void> {
@@ -153,6 +162,7 @@ export default class Settings extends AbstractModule {
     return {
       windowsVersion: 'win10',  // Windows version (win11, win10, win7, winxp, win2k),
       background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
+      info: true,              // Блок информации о системе в правом верхнем углу
       plugins: {
         dxvk: true,
         vkd3dProton: true,

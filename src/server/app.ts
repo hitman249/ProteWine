@@ -31,6 +31,7 @@ import Replaces from './modules/replaces';
 import Snapshot from './modules/snapshot';
 import Layers from './modules/layers';
 import WineAddons from './modules/wine-addons';
+import SystemInfo from './modules/system-info';
 import type {Resolution} from './modules/monitor';
 
 export interface AppHost {
@@ -74,6 +75,7 @@ export class App {
   private readonly WINETRICKS: WineTricks;
   private readonly REPOSITORIES: Repositories;
   private readonly PLUGINS: Plugins;
+  private readonly SYSTEM_INFO: SystemInfo;
   private readonly NATIVE_KEYBOARD: NativeKeyboard;
   private readonly REPLACES: Replaces;
   private readonly SNAPSHOT: Snapshot;
@@ -104,6 +106,7 @@ export class App {
     this.WINETRICKS = new WineTricks(this.APP_FOLDERS, this.FILE_SYSTEM, this.UPDATE, this.NETWORK);
     this.REPOSITORIES = new Repositories(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this);
     this.PLUGINS = new Plugins(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this, this.SETTINGS);
+    this.SYSTEM_INFO = new SystemInfo(this.SYSTEM, this.DRIVER, this.KERNELS, this.PLUGINS);
     this.REPLACES = new Replaces(this.APP_FOLDERS, this.SYSTEM, this.FILE_SYSTEM, this.MONITOR, this.KERNELS);
     this.SNAPSHOT = new Snapshot(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this.REPLACES, this.COMMAND);
     this.LAYERS = new Layers(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this.SNAPSHOT, this.COMMAND, this.SYSTEM, this.REPLACES);
@@ -129,6 +132,7 @@ export class App {
       this.WINETRICKS,
       this.REPOSITORIES,
       this.PLUGINS,
+      this.SYSTEM_INFO,
       this.NATIVE_KEYBOARD,
       this.REPLACES,
       this.SNAPSHOT,
@@ -381,6 +385,10 @@ export class App {
 
   public getPlugins(): Plugins {
     return this.PLUGINS;
+  }
+
+  public getSystemInfo(): SystemInfo {
+    return this.SYSTEM_INFO;
   }
 
   public getWineAddons(): WineAddons {

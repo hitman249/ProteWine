@@ -7,8 +7,16 @@ import Memory from '../helpers/memory';
 import GlobalCache from './global-cache';
 import {AbstractModule} from './abstract-module';
 
+/** Сводка по процессору: модель, физические ядра, потоки и текущая частота. */
+export type CpuInfo = {
+  name: string,
+  cores: number,
+  threads: number,
+  frequencyMHz: number,
+};
+
 type CpuFreq = {id: string, name: string, freq: string, mode: string};
-type Ram = {busy: number, free: number, percent: number, full: number};
+export type Ram = {busy: number, free: number, percent: number, full: number};
 type MidiPorts = {[port: string]: string};
 
 export default class System extends AbstractModule {
@@ -19,6 +27,9 @@ export default class System extends AbstractModule {
   private declare desktopPath: string;
   private declare glibc: string;
   private declare cpu: string;
+  private declare cpuInfo: CpuInfo;
+  /** Разобранный один раз `/proc/cpuinfo`: `getCpuInfo()` и `getCpuFreq()` читают один файл. */
+  private declare cpuInfoText: string;
   private declare hostname: string;
   private declare linux: string;
   private declare futex: boolean;
@@ -56,6 +67,8 @@ export default class System extends AbstractModule {
         'desktopPath',
         'glibc',
         'cpu',
+        'cpuInfo',
+        'cpuInfoText',
         'hostname',
         'linux',
         'futex',
@@ -204,26 +217,88 @@ export default class System extends AbstractModule {
     return this.glibc;
   }
 
-  public async getCPU(): Promise<string> {
-    if (undefined !== this.cpu) {
-      return this.cpu;
+  /**
+   * `/proc/cpuinfo` читается один раз и кешируется: модель, число потоков,
+   * физических ядер (сумма `cpu cores` по всем `physical id`) и максимальная
+   * текущая частота (`cpu MHz`). На ARM поля `cpu cores`/`physical id` могут
+   * отсутствовать — тогда ядрами считаются потоки.
+   */
+  private async getCpuInfoText(): Promise<string> {
+    if (undefined !== this.cpuInfoText) {
+      return this.cpuInfoText;
     }
 
-    const cpuInfo: string = (await this.command.exec('cat /proc/cpuinfo'))
-      .split('\n')
-      .filter((line: string): boolean => {
-        const [field]: string[] = line.split(':');
+    this.cpuInfoText = await this.command.exec('cat /proc/cpuinfo');
 
-        if (field.includes('model name')) {
-          return true;
+    return this.cpuInfoText;
+  }
+
+  public async getCpuInfo(): Promise<CpuInfo> {
+    if (undefined !== this.cpuInfo) {
+      return this.cpuInfo;
+    }
+
+    const lines: string[] = (await this.getCpuInfoText()).split('\n');
+    const coresBySocket: {[socket: string]: number} = {};
+
+    let socket: string = '0';
+    let name: string = '';
+    let threads: number = 0;
+    let frequencyMHz: number = 0;
+
+    for (const line of lines) {
+      const separator: number = line.indexOf(':');
+
+      if (-1 === separator) {
+        continue;
+      }
+
+      const field: string = line.slice(0, separator).trim();
+      const value: string = line.slice(separator + 1).trim();
+
+      switch (field) {
+        case 'model name':
+          if (!name) {
+            name = value;
+          }
+          break;
+        case 'processor':
+          threads += 1;
+          socket = '0';
+          break;
+        case 'physical id':
+          socket = value;
+          break;
+        case 'cpu cores':
+          coresBySocket[socket] = Utils.toInt(value);
+          break;
+        case 'cpu MHz': {
+          const mhz: number = Number(value);
+
+          if (Number.isFinite(mhz) && mhz > frequencyMHz) {
+            frequencyMHz = mhz;
+          }
+          break;
         }
-      })[0];
+      }
+    }
 
-    const [, value]: string[] = cpuInfo.split(':').map((s: string) => s.trim());
+    const cores: number = Object.values(coresBySocket)
+      .reduce((sum: number, value: number): number => sum + value, 0);
 
-    this.cpu = value;
+    this.cpuInfo = {
+      name,
+      cores: cores > 0 ? cores : threads,
+      threads,
+      frequencyMHz,
+    };
+    this.cpu = name;
 
-    return this.cpu;
+    return this.cpuInfo;
+  }
+
+  public async getCPU(): Promise<string> {
+    return (await this.getCpuInfo()).name;
   }
 
   public async getLinuxVersion(): Promise<string> {
@@ -431,7 +506,7 @@ export default class System extends AbstractModule {
   }
 
   public async getCpuFreq(): Promise<CpuFreq[]> {
-    const cpus: string[] = (await this.command.exec('cat /proc/cpuinfo'))
+    const cpus: string[] = (await this.getCpuInfoText())
       .split('\n')
       .map((s: string) => s.trim());
 
@@ -493,9 +568,9 @@ export default class System extends AbstractModule {
     return this.isLocked;
   }
 
-  public async getRam(): Promise<Ram> {
+  public async getRam(): Promise<Ram | undefined> {
     if (!await this.existsCommand('free')) {
-      return;
+      return undefined;
     }
 
     const [full, busy]: number[] = (await this.command.exec('free -m'))

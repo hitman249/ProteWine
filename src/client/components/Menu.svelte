@@ -17,7 +17,9 @@
   import type {GpuixEvent} from 'gpuix-svelte';
   import {get_background, set_background, commit} from 'gpuix-svelte';
   import {SettingsCode} from '../../server/modules/plugins/types.ts';
-  import type {ListPosition} from './list/list-math.ts';
+  import ListMath, {type ListPosition} from './list/list-math.ts';
+  import {set_zone, ZoneName, type Rect} from '../modules/overlap.svelte.ts';
+  import {set_info_enabled, invalidate_system_info} from '../modules/system-info.svelte.ts';
   import {PhaseName, phases, set_phase} from '../modules/phases.svelte.ts';
 
   type ListHandle = {
@@ -54,6 +56,18 @@
 
   /** Флаги строки Layer, которые кладёт в `item.item` `LayersApi.getList()`. */
   type LayerItemState = {active?: boolean, present?: boolean};
+
+  /**
+   * Геометрия меню, которую читают и зоны перекрытия: те же числа стоят в
+   * `style` и в пропсах `List`, поэтому они вынесены в константы.
+   */
+  const ROOT_ITEM_SPACE: number = 50;
+  const ROOT_PADDING_INDENT: number = -50;
+  const ROOT_HEADERS_DUMMY: number = 1;
+  const ROOT_LIST_TOP: number = 110;
+  /** Сдвиг горизонтального и вертикальных списков при открытии дочернего. */
+  const ROOT_LIST_SHIFT: number = 160;
+  const SELECT_LIST_WIDTH: number = 300;
 
   let {popup, style = ''}: {popup: Popup, style?: string} = $props();
 
@@ -143,12 +157,72 @@
     verticalList[index]?.getItem()?.updateFocusedItem();
   }
 
+  /**
+   * Версия раннера, которую меню уже показывало. Первый замер не считается
+   * сменой: карточка Info в этот момент собирает тот же снимок сама, и лишний
+   * пересбор не должен гасить её на старте.
+   */
+  let displayed_runner_version: string | undefined;
+
   export async function updateWineVersion(): Promise<void> {
     const version: string = await client.getApi().getKernel().version();
+    const changed: boolean = undefined !== displayed_runner_version && displayed_runner_version !== version;
+
+    displayed_runner_version = version;
     menu.setWineVersion(version);
+
+    if (changed) {
+      // Установлен другой Wine/Proton: снимок карточки Info должен собраться заново.
+      invalidate_system_info();
+    }
+
     await tick();
     verticalList[1]?.update();
   }
+
+  /**
+   * Правый край горизонтальной полосы корневых пунктов. При прокрутке вправо
+   * пункты уезжают влево, поэтому край считается по `scroll = 0`: у последнего
+   * из четырёх пунктов он равен 900 px.
+   */
+  const ROOT_ITEMS_MATH: ListMath = new ListMath({
+    itemSize: Menu.ROOT_ITEM_WIDTH,
+    itemSpace: ROOT_ITEM_SPACE,
+    headersDummy: ROOT_HEADERS_DUMMY,
+    paddingIndent: ROOT_PADDING_INDENT,
+    itemCenter: true,
+  });
+
+  const root_items_zone: Rect = $derived({
+    x: 0,
+    y: ROOT_LIST_TOP,
+    width: Math.max(0, Math.min(
+      viewport_width,
+      ROOT_ITEMS_MATH.getPositionByIndex(items.length, 0, true, viewport_width).position
+        + Menu.ROOT_ITEM_WIDTH
+        - ROOT_LIST_SHIFT * phases[PhaseName.SLIDE],
+    )),
+    height: Menu.ROOT_ITEM_HEIGHT,
+  });
+
+  /** Панель выбора выезжает из-за правой кромки; пока она в кадре, угол занят. */
+  const select_list_zone: Rect | undefined = $derived.by((): Rect | undefined => {
+    if (!isSelectList && 0 >= phases[PhaseName.SELECT]) {
+      return undefined;
+    }
+
+    return {
+      x: Math.max(0, viewport_width - SELECT_LIST_WIDTH),
+      y: 0,
+      width: SELECT_LIST_WIDTH,
+      height: viewport_height,
+    };
+  });
+
+  $effect((): void => {
+    set_zone(ZoneName.MENU_ROOT_ITEMS, root_items_zone);
+    set_zone(ZoneName.SELECT_LIST, select_list_zone);
+  });
 
   export async function updateLayerCount(): Promise<void> {
     await menu.updateLayerCount();
@@ -492,6 +566,16 @@
             apply_background(String(value.value));
             await api.getSettings().set(item.id, value.value);
             background_preview_stop(false);
+            menu.clearPrefixPlugins();
+            await refresh_inner_list();
+            closeSelect();
+            return;
+          }
+
+          if (SettingsCode.INFO === item.id) {
+            // UI-настройка: не переустанавливает плагины и не трогает prefix.
+            await api.getSettings().set(item.id, value.value);
+            set_info_enabled(Boolean(value.value));
             menu.clearPrefixPlugins();
             await refresh_inner_list();
             closeSelect();
@@ -867,16 +951,16 @@
 >
   <div
     class="horizontal-list"
-    style="position: absolute; top: 110px; left: {-160 * phases.slide}px; width: 100%; height: 170px;"
+    style="position: absolute; top: {ROOT_LIST_TOP}px; left: {-ROOT_LIST_SHIFT * phases.slide}px; width: 100%; height: {Menu.ROOT_ITEM_HEIGHT}px;"
   >
     <List
       bind:this={horizontalList}
       {items}
       horizontal={true}
       itemSize={Menu.ROOT_ITEM_WIDTH}
-      itemSpace={50}
+      itemSpace={ROOT_ITEM_SPACE}
       itemCenter={true}
-      paddingIndent={-50}
+      paddingIndent={ROOT_PADDING_INDENT}
       extendItemClass="horizontal-item"
       type={StickerType.MENU}
       fadeInactive={phases.hide}
@@ -885,7 +969,7 @@
 
   <div
     class="vertical-lists"
-    style="position: absolute; top: 0; left: {-160 * phases.slide}px; width: 100%; height: 100%; overflow: hidden;"
+    style="position: absolute; top: 0; left: {-ROOT_LIST_SHIFT * phases.slide}px; width: 100%; height: 100%; overflow: hidden;"
   >
     {#if horizontalList}
       {#each items as item, index (item.id)}
@@ -897,7 +981,7 @@
           style="opacity: {state.percent / 100};"
           current={state.active}
           delta={-50}
-          headersDummy={1}
+          headersDummy={ROOT_HEADERS_DUMMY}
           paddingIndent={0}
           itemCenter={false}
           horizontal={false}
@@ -922,7 +1006,7 @@
 
     <div
       class="inner-list"
-      style="position: absolute; top: 0; left: 200px; right: {300 * phases.select}px; height: 100%; overflow: hidden;"
+      style="position: absolute; top: 0; left: 200px; right: {SELECT_LIST_WIDTH * phases.select}px; height: 100%; overflow: hidden;"
     >
       <ListPreloader
         bind:this={innerList}

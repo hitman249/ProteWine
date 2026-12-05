@@ -65,11 +65,14 @@ function step(): void {
 
   for (const [name, animation] of running) {
     const progress: number = Math.min(1, (now - animation.startedAt) / DURATIONS[name]);
-    phases[name] = animation.from + (animation.to - animation.from) * css_ease(progress);
 
     if (progress < 1) {
+      phases[name] = animation.from + (animation.to - animation.from) * css_ease(progress);
       alive = true;
     } else {
+      // Последний кадр ставит точную цель: `css_ease(1)` в двоичном поиске
+      // оставляет остаток ~1e-13, а зоны перекрытия проверяют фазу на ноль.
+      phases[name] = animation.to;
       running.delete(name);
     }
   }

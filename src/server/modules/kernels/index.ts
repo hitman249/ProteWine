@@ -11,6 +11,13 @@ import type {App} from '../../app';
 
 export type Kernel = Proton | Wine;
 
+/**
+ * Wine/Proton, установленный в `wine/`: `name` — вид раннера, `version` —
+ * строка из `wine/runner` (уже содержит вид, если его записал репозиторий,
+ * например `Proton GE-Proton11-13`).
+ */
+export type RunnerInfo = {name: string, version: string};
+
 export default class Kernels extends AbstractModule {
   protected system: System;
   protected fs: FileSystem;
@@ -50,5 +57,17 @@ export default class Kernels extends AbstractModule {
 
   public getKernel(): Kernel {
     return this.kernel as Kernel;
+  }
+
+  public async getRunnerInfo(): Promise<RunnerInfo> {
+    const kernel: Kernel = this.getKernel();
+    const name: string = (kernel instanceof Proton) ? 'Proton' : 'Wine';
+    const version: string = ((await kernel.version()) || '').trim();
+
+    // У `wine/runner` вид раннера обычно уже в строке версии; префикс нужен
+    // только если пришла голая версия (`9.0`).
+    const hasName: boolean = /^(proton|wine)\b/i.test(version);
+
+    return {name, version: (!version || hasName) ? version : `${name} ${version}`};
   }
 }

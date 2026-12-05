@@ -45,6 +45,7 @@ import BiasMode from './bias-mode';
 import Window from './window';
 import Ntsync from './ntsync';
 import Background from './background';
+import Info from './info';
 
 export default class Plugins extends AbstractModule {
   private readonly DXVK: Dxvk;
@@ -74,6 +75,7 @@ export default class Plugins extends AbstractModule {
   private readonly FSR_STRENGTH: FsrStrength;
   private readonly BIAS_MODE: BiasMode;
   private readonly BACKGROUND: Background;
+  private readonly INFO: Info;
 
   private readonly modules: AbstractPlugin[] = [];
 
@@ -127,6 +129,7 @@ export default class Plugins extends AbstractModule {
     this.FSR_STRENGTH = new FsrStrength(this);
     this.BIAS_MODE = new BiasMode(this);
     this.BACKGROUND = new Background(this);
+    this.INFO = new Info(this);
 
     this.modules.push(
       // plugin
@@ -138,6 +141,7 @@ export default class Plugins extends AbstractModule {
 
       // settings
       this.BACKGROUND,
+      this.INFO,
       this.WINDOWS_VERSION,
       this.SOUND,
       this.NO_CRASH_DIALOG,

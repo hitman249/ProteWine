@@ -13,7 +13,11 @@
   import PopupRunners from './components/popups/PopupRunners.svelte';
   import PopupConfig from './components/popups/PopupConfig.svelte';
   import PopupDatabase from './components/popups/PopupDatabase.svelte';
+  import SystemInfo from './components/SystemInfo.svelte';
   import {client} from './modules/runtime.ts';
+  import {set_full_zone, ZoneName} from './modules/overlap.svelte.ts';
+  import {set_info_enabled} from './modules/system-info.svelte.ts';
+  import type {SettingsType} from '../server/modules/settings';
   import {PopupEvents, PopupNames} from './modules/popup.ts';
   import FormData, {GameOperation} from './models/form-data.ts';
   import type Config from './models/config.ts';
@@ -40,6 +44,9 @@
     show_menu = false;
     name_popup = name;
     show_popup = true;
+    // Зона ставится сразу в обработчике, а не только в эффекте: карточка
+    // должна начать гаснуть в том же кадре, где появился попап.
+    set_full_zone(ZoneName.POPUP, true);
 
     if (PopupNames.FIND_LINKS === name) {
       menu?.getMenu().clearGames();
@@ -50,12 +57,28 @@
     menu?.bindEvents();
     show_popup = false;
     show_menu = true;
+    set_full_zone(ZoneName.POPUP, false);
   };
 
   popup.on(PopupEvents.OPEN, on_open);
   popup.on(PopupEvents.CLOSE, on_close);
 
+  /**
+   * Зеркало зоны попапа для переходов, которые не идут через обработчики
+   * `Popup`: держит зону в согласии с `show_popup` на каждом кадре.
+   */
+  $effect((): void => {
+    set_full_zone(ZoneName.POPUP, show_popup);
+  });
+
   onMount(() => {
+    api.getSettings().get().then((config: SettingsType): void => {
+      // В settings.json старых версий ключа `info` нет: значение по умолчанию — включено.
+      set_info_enabled(Boolean(config.info ?? true));
+    }).catch((error: unknown): void => {
+      console.error('[ProteWine] info setting failed:', error);
+    });
+
     api.getPrefix().isProcessed().then((processed: boolean): void => {
       if (!processed) {
         return;
@@ -124,4 +147,7 @@
       <PopupDatabase />
     {/if}
   {/if}
+
+  <!-- Последний узел красится поверх всех остальных: карточка не может быть перекрыта ничем. -->
+  <SystemInfo />
 </div>
