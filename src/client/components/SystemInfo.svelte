@@ -13,11 +13,17 @@
   const PANEL_RIGHT: number = 24;
   const PANEL_WIDTH: number = 320;
   /**
-   * Высота карточки при полном наборе полей (~232px): 24 + 232 = 256, а
-   * колонки меню начинаются с 280 (`headersDummy * 110 + itemSpace`), поэтому
-   * карточка не задевает список даже до точного `onlayout`.
+   * Высота строки карточки. 16px вместо прежних 17px: с D7VK и GXVK полный
+   * набор достигает 13 строк, и карточка обязана остаться выше колонок меню.
    */
-  const PANEL_GUESS_HEIGHT: number = 232;
+  const ROW_HEIGHT: number = 16;
+  /**
+   * Высота карточки при полном наборе полей (13 строк по 16px ≈ 253px):
+   * 24 + 253 = 277, а колонки меню начинаются с 280
+   * (`headersDummy * 110 + itemSpace`), поэтому карточка не задевает список
+   * даже до точного `onlayout`.
+   */
+  const PANEL_GUESS_HEIGHT: number = 253;
 
   /**
    * Карточка привязана к правому краю окна, поэтому `onlayout` самой карточки
@@ -169,13 +175,21 @@
       {label: 'OpenGL', value: data.opengl || 'n/a'},
     ];
 
-    // DXVK/VKD3D показываются только когда действительно установлены.
+    // Графические компоненты показываются только когда действительно установлены.
     if (data.dxvk) {
       result.push({label: 'DXVK', value: data.dxvk});
     }
 
     if (data.vkd3d) {
       result.push({label: 'VKD3D', value: data.vkd3d});
+    }
+
+    if (data.d7vk) {
+      result.push({label: 'D7VK', value: data.d7vk});
+    }
+
+    if (data.gxvk) {
+      result.push({label: 'GXVK', value: data.gxvk});
     }
 
     result.push({label: 'Runner', value: runner_label(data.runner)});
@@ -204,9 +218,9 @@
       <div style="height: 1px; margin-bottom: 6px; background: linear-gradient(90deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 100%);"></div>
 
       {#each rows as row (row.label)}
-        <div style="display: flex; flex-direction: row; align-items: center; height: 17px;">
-          <text style="width: 58px; flex-shrink: 0; font-size: 10px; line-height: 17px; color: rgba(178, 214, 255, 0.55);">{row.label}</text>
-          <text style="flex-grow: 1; flex-basis: 0; min-width: 0; font-size: 12px; line-height: 17px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{row.value}</text>
+        <div style="display: flex; flex-direction: row; align-items: center; height: {ROW_HEIGHT}px;">
+          <text style="width: 58px; flex-shrink: 0; font-size: 10px; line-height: {ROW_HEIGHT}px; color: rgba(178, 214, 255, 0.55);">{row.label}</text>
+          <text style="flex-grow: 1; flex-basis: 0; min-width: 0; font-size: 12px; line-height: {ROW_HEIGHT}px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{row.value}</text>
         </div>
       {/each}
     </div>

@@ -110,14 +110,14 @@ chmod +x start
 | **Storage** | Ваши игры: запуск, управление, добавление новых игр, выход из программы |
 | **Prefix** | Смена сборки Wine/Proton, установка плагинов, настройки, инструменты Windows, сброс окружения Windows |
 | **Layers** | Сохранение подготовленного окружения Windows и его повторное использование для других игр |
-| **Updates** | Обновление самого ProteWine и графических компонентов DXVK и VKD3D Proton |
+| **Updates** | Обновление самого ProteWine и графических компонентов DXVK, VKD3D Proton, D7VK и GXVK |
 
 ### Prefix
 
 В разделе `Prefix` настраивается окружение Windows:
 
 - **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris и Bottles. Сборки Proton, уже установленные в Steam, тоже появляются в этом списке.
-- **Plugins** — перевод графики (DXVK, VKD3D Proton), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое.
+- **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое.
 - **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.
 - **Registry** — открывает `regedit` для редактирования реестра Windows.
@@ -136,7 +136,7 @@ Layers полезны, когда нескольким играм нужны о�
 - Устанавливать игры из установщиков `.exe`, дисковых образов, ярлыков или готовых папок.
 - Автоматически находить исполняемые файлы игр и добавлять их в список.
 - Использовать разные сборки Wine/Proton и переключаться между ними.
-- Переводить графику DirectX в Vulkan с помощью DXVK и VKD3D Proton.
+- Переводить графику DirectX и 3Dfx Glide в Vulkan с помощью DXVK, VKD3D Proton, D7VK и GXVK.
 - Повышать скорость и совместимость: увеличение через FSR, Esync/Fsync/NTSync, исправления фокуса, мыши, звука и диалогов падения.
 - Устанавливать компоненты Windows: .NET (Mono), Gecko, GStreamer, Media Foundation и библиотеки Visual C++ через Winetricks.
 - Хранить отдельные настройки для каждой игры, включая её аргументы запуска и параметры графики.

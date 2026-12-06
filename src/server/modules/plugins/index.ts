@@ -15,6 +15,8 @@ import Utils from '../../helpers/utils';
 import Dxvk from './dxvk';
 import {KernelOperation, SessionType} from '../kernels/abstract-kernel';
 import Vkd3dProton from './vkd3d-proton';
+import D7vk from './d7vk';
+import Gxvk from './gxvk';
 import Isskin from './isskin';
 import MediaFoundation from './media-foundation';
 import CncDdraw from './chc-ddraw';
@@ -50,6 +52,8 @@ import Info from './info';
 export default class Plugins extends AbstractModule {
   private readonly DXVK: Dxvk;
   private readonly VKD3D_PROTON: Vkd3dProton;
+  private readonly D7VK: D7vk;
+  private readonly GXVK: Gxvk;
   private readonly ISSKIN: Isskin;
   private readonly MEDIA_FOUNDATION: MediaFoundation;
   private readonly CNC_DDRAW: CncDdraw;
@@ -104,6 +108,8 @@ export default class Plugins extends AbstractModule {
 
     this.DXVK = new Dxvk(this);
     this.VKD3D_PROTON = new Vkd3dProton(this);
+    this.D7VK = new D7vk(this);
+    this.GXVK = new Gxvk(this);
     this.ISSKIN = new Isskin(this);
     this.MEDIA_FOUNDATION = new MediaFoundation(this);
     this.CNC_DDRAW = new CncDdraw(this);
@@ -135,6 +141,8 @@ export default class Plugins extends AbstractModule {
       // plugin
       this.DXVK,
       this.VKD3D_PROTON,
+      this.D7VK,
+      this.GXVK,
       this.ISSKIN,
       this.MEDIA_FOUNDATION,
       this.CNC_DDRAW,
@@ -345,5 +353,13 @@ export default class Plugins extends AbstractModule {
 
   public getVkd3dProton(): Vkd3dProton {
     return this.VKD3D_PROTON;
+  }
+
+  public getD7vk(): D7vk {
+    return this.D7VK;
+  }
+
+  public getGxvk(): Gxvk {
+    return this.GXVK;
   }
 }

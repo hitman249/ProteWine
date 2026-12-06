@@ -10,6 +10,7 @@ import type {ImageType} from '../../server/modules/gallery';
 import type {LinkInfoData} from '../../server/modules/link-info';
 import type {LayerDatabaseItemType, LayerPresenceItemType, LayerType} from '../../server/modules/layers/layer';
 import type {MenuItemType} from './menu';
+import type AbstractPlugin from '../../server/modules/plugins/abstract-plugin';
 import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
 import type {WineTrickItemType} from '../../server/modules/winetricks';
 import type {SettingsType} from '../../server/modules/settings';
@@ -19,11 +20,26 @@ import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
 import {BusModule} from '../../server/modules/tasks/types.ts';
 
+export enum UpdateCode {
+  PROTEWINE = 'protewine',
+  DXVK = 'dxvk',
+  VKD3D_PROTON = 'vkd3d-proton',
+  D7VK = 'd7vk',
+  GXVK = 'gxvk',
+}
+
 export type UpdateItem = {
-  code: 'protewine' | 'dxvk' | 'vkd3d-proton' | string,
+  code: UpdateCode,
   name: string,
   version: string,
   remoteVersion: string,
+};
+
+/** Контракт плагина, который умеет сообщить установленную и последнюю версию. */
+type UpdatePlugin = {
+  isInstalled(): Promise<boolean>,
+  getVersion(): Promise<string>,
+  getRemoteVersion(): Promise<string>,
 };
 
 class FileSystemApi {
@@ -505,35 +521,31 @@ class UpdateApi {
       && await update.isSelfUpdateSupported();
 
     if (selfUpdateAvailable) {
-      result.push({code: 'protewine', name: 'ProteWine', version: selfVersion, remoteVersion: selfRemoteVersion});
+      result.push({
+        code: UpdateCode.PROTEWINE,
+        name: 'ProteWine',
+        version: selfVersion,
+        remoteVersion: selfRemoteVersion,
+      });
     }
 
     const plugins = app.getPlugins();
+    const settings = app.getSettings();
+    const pluginUpdates: Array<UpdateItem | undefined> = await Promise.all([
+      this.getPluginUpdate(UpdateCode.DXVK, 'DXVK', plugins.getDxvk(), settings.isDxvk()),
+      this.getPluginUpdate(UpdateCode.VKD3D_PROTON, 'VKD3D Proton', plugins.getVkd3dProton(), settings.isVkd3dProton()),
+      this.getPluginUpdate(UpdateCode.D7VK, 'D7VK', plugins.getD7vk(), settings.isD7vk()),
+      this.getPluginUpdate(UpdateCode.GXVK, 'GXVK', plugins.getGxvk(), settings.isGxvk()),
+    ]);
 
-    if (await plugins.getDxvk().isInstalled()) {
-      const version: string = await plugins.getDxvk().getVersion();
-      const remoteVersion: string = await plugins.getDxvk().getRemoteVersion();
-
-      if (version !== remoteVersion && remoteVersion && version) {
-        result.push({code: 'dxvk', name: 'DXVK', version, remoteVersion});
-      }
-    }
-
-    if (await plugins.getVkd3dProton().isInstalled()) {
-      const version: string = await plugins.getVkd3dProton().getVersion();
-      const remoteVersion: string = await plugins.getVkd3dProton().getRemoteVersion();
-
-      if (version !== remoteVersion && remoteVersion && version) {
-        result.push({code: 'vkd3d-proton', name: 'VKD3D Proton', version, remoteVersion});
-      }
-    }
+    result.push(...pluginUpdates.filter((item: UpdateItem | undefined): item is UpdateItem => Boolean(item)));
 
     return result.map((item: UpdateItem): MenuItemType => ({
       id: item.code,
       title: item.name,
       description: `Update ${item.version} -> ${item.remoteVersion}`,
       type: 'update',
-      icon: 'protewine' === item.code ? 'update-self' : 'update-layer',
+      icon: UpdateCode.PROTEWINE === item.code ? 'update-self' : 'update-layer',
       item: {...item, type: 'update'},
       value: {
         value: '',
@@ -544,26 +556,67 @@ class UpdateApi {
     }));
   }
 
-  public async update(code: UpdateItem['code']): Promise<void> {
-    switch (code) {
-      case 'protewine': {
-        const process = await app.getTasks().updateSelf();
-        await process.wait();
-        break;
-      }
-      case 'dxvk': {
-        await (await app.getPlugins().getDxvk().removeMetadata()).clear();
-        const process = await app.getTasks().installPlugins();
-        await process.wait();
-        break;
-      }
-      case 'vkd3d-proton': {
-        await (await app.getPlugins().getVkd3dProton().removeMetadata()).clear();
-        const process = await app.getTasks().installPlugins();
-        await process.wait();
-        break;
-      }
+  /**
+   * Пункт обновления общий для всех графических плагинов: удалить метаданные
+   * версии, сбросить кэш модуля и запустить установку, которая скачает
+   * последний релиз заново.
+   */
+  private async getPluginUpdate(
+    code: UpdateCode,
+    name: string,
+    plugin: UpdatePlugin,
+    enabled: boolean,
+  ): Promise<UpdateItem | undefined> {
+    // Выключенный плагин не переустанавливается (`isRequired()` = false),
+    // поэтому `Updates` не должен предлагать пункт и тем более удалять его
+    // метаданные без установки новой версии.
+    if (!enabled || !await plugin.isInstalled()) {
+      return undefined;
     }
+
+    const version: string = await plugin.getVersion();
+    const remoteVersion: string = await plugin.getRemoteVersion();
+
+    if (!version || !remoteVersion || version === remoteVersion) {
+      return undefined;
+    }
+
+    return {code, name, version, remoteVersion};
+  }
+
+  private getPluginByUpdateCode(code: string): AbstractPlugin | undefined {
+    const plugins = app.getPlugins();
+
+    switch (code) {
+      case UpdateCode.DXVK:
+        return plugins.getDxvk();
+      case UpdateCode.VKD3D_PROTON:
+        return plugins.getVkd3dProton();
+      case UpdateCode.D7VK:
+        return plugins.getD7vk();
+      case UpdateCode.GXVK:
+        return plugins.getGxvk();
+      default:
+        return undefined;
+    }
+  }
+
+  public async update(code: string): Promise<void> {
+    if (UpdateCode.PROTEWINE === code) {
+      const process = await app.getTasks().updateSelf();
+      await process.wait();
+      return;
+    }
+
+    const plugin: AbstractPlugin | undefined = this.getPluginByUpdateCode(code);
+
+    if (!plugin) {
+      return;
+    }
+
+    await (await plugin.removeMetadata()).clear();
+    const process = await app.getTasks().installPlugins();
+    await process.wait();
   }
 }
 

@@ -1,0 +1,333 @@
+import Utils from '../../helpers/utils';
+import Archiver, {ArchiverEvent, type Progress} from '../archiver';
+import {TaskEvent} from '../tasks/types.ts';
+import type {EnvType} from '../kernels/environment';
+import {KernelEvent} from '../kernels/abstract-kernel';
+import AbstractPlugin, {PluginType, ValueTemplate} from './abstract-plugin';
+import {DllOverrides} from '../kernels/wine-dll-overrides';
+
+const RELEASES_API: string = 'https://api.github.com/repos';
+
+/**
+ * Ассеты D7VK и GXVK упакованы в zip. Остальные расширения оставлены на
+ * случай, если проект сменит упаковку релиза на tar-архив.
+ */
+const RELEASE_ARCHIVE_EXTENSIONS: string[] = ['.zip', '.tar.gz', '.tgz', '.tar.xz', '.tar.zst'];
+
+/** Разрядность каталога внутри релизного архива. */
+export enum DllArchitecture {
+  X32 = 'x32',
+  X64 = 'x64',
+  ARM64X = 'arm64x',
+}
+
+type GitHubAsset = {
+  name?: string,
+  browser_download_url?: string,
+};
+
+type GitHubRelease = {
+  tag_name?: string,
+  assets?: GitHubAsset[],
+};
+
+export type PluginRelease = {
+  version: string,
+  assetUrl: string,
+  filename: string,
+};
+
+export type PluginDllGroup = {
+  architecture: DllArchitecture,
+  paths: string[],
+};
+
+/**
+ * Плагины, которые ProteWine ставит не через winetricks, а копированием DLL
+ * из последнего GitHub-релиза: D7VK и GXVK.
+ *
+ * Установка повторяет ручную инструкцию DXVK: DLL из `x64/` идут в
+ * `drive_c/windows/system32` (64-битная часть prefix), DLL из `x32/` — в
+ * `drive_c/windows/syswow64`. В 32-битном prefix каталога syswow64 нет —
+ * тогда 32-битные DLL кладутся прямо в system32.
+ */
+export default abstract class GitHubDllPlugin extends AbstractPlugin {
+  protected readonly template: ValueTemplate = ValueTemplate.BOOLEAN;
+
+  /** Репозиторий в формате `owner/repo`, откуда берётся последний релиз. */
+  protected abstract readonly repository: string;
+  /** Имена DLL без `.dll`, которым нужен native override. */
+  protected abstract readonly libraries: string[];
+  /** Отдельный подкаталог кэша, чтобы архивы плагинов не смешивались. */
+  protected abstract readonly cacheDirName: string;
+
+  private version: string;
+  private remoteVersion: string;
+  private release: PluginRelease;
+
+  public async init(): Promise<void> {
+  }
+
+  /** Включён ли пункт в настройках; реализация читает свой ключ `settings`. */
+  protected abstract isEnabled(): boolean;
+
+  public async isRequired(): Promise<boolean> {
+    return !(!this.isEnabled() || await this.getVersion());
+  }
+
+  public async toObject(): Promise<PluginType> {
+    return {
+      code: this.code,
+      name: this.name,
+      type: this.type,
+      description: this.description,
+      value: this.isEnabled(),
+      template: this.template,
+    };
+  }
+
+  /**
+   * D7VK и GXVK — форки DXVK и читают общий `dxvk.conf`, поэтому каталоги
+   * логов и кэша шейдеров те же, что у DXVK.
+   */
+  public async getEnv(): Promise<EnvType> {
+    return {
+      DXVK_CONFIG_FILE: await this.kernels.getKernel().getDxvkFile(),
+      DXVK_STATE_CACHE_PATH: await this.kernels.getKernel().getCacheDir(),
+      DXVK_LOG_PATH: await this.kernels.getKernel().getLogsDir(),
+    };
+  }
+
+  public async setDllOverrides(): Promise<void> {
+    for (const library of this.libraries) {
+      this.wineDllOverrides.add(library, DllOverrides.NATIVE_BUILT_IN);
+    }
+  }
+
+  public async getRegistry(): Promise<string[]> {
+    return [];
+  }
+
+  public async install(): Promise<void> {
+    if (!await this.isRequired()) {
+      return;
+    }
+
+    this.events = this.kernels.getKernel();
+    this.bindEvents();
+
+    try {
+      const release: PluginRelease = await this.getRelease();
+      this.onLog(KernelEvent.LOG, `Install "${this.name}" ${release.version}.`);
+
+      const tmpDir: string = await this.downloadRelease(release);
+
+      try {
+        const groups: PluginDllGroup[] = await this.collectDlls(tmpDir);
+        await this.copyDlls(groups);
+      } finally {
+        await this.fs.rm(tmpDir);
+      }
+
+      await this.setMetadata(this.code, release.version);
+      this.version = release.version;
+    } finally {
+      this.unbindEvents();
+    }
+  }
+
+  public async getRemoteVersion(): Promise<string> {
+    if (undefined !== this.remoteVersion) {
+      return this.remoteVersion;
+    }
+
+    this.remoteVersion = (await this.getRelease()).version;
+
+    return this.remoteVersion;
+  }
+
+  public async getVersion(): Promise<string> {
+    if (undefined !== this.version) {
+      return this.version;
+    }
+
+    this.version = await this.getMetadata(this.code) as string;
+
+    return this.version;
+  }
+
+  public async isInstalled(): Promise<boolean> {
+    return Boolean(await this.getVersion());
+  }
+
+  /**
+   * `clear()` вызывается перед каждой установкой плагинов. Кэш релиза тоже
+   * сбрасывается: после удаления метаданных (Updates → плагин) версия должна
+   * запрашиваться заново, а не браться из ответа, полученного до обновления.
+   */
+  public async clear(): Promise<void> {
+    this.version = undefined;
+    this.remoteVersion = undefined;
+    this.release = undefined;
+  }
+
+  /**
+   * Последний опубликованный релиз GitHub: тег и первый архивный ассет.
+   * `/releases/latest` не возвращает черновики и prerelease-сборки.
+   */
+  private async getRelease(): Promise<PluginRelease> {
+    if (undefined !== this.release) {
+      return this.release;
+    }
+
+    const release: GitHubRelease = await this.network.getJSON(
+      `${RELEASES_API}/${this.repository}/releases/latest`,
+    ) as GitHubRelease;
+
+    const tag: string = String(release?.tag_name ?? '').trim();
+    const assets: GitHubAsset[] = Array.isArray(release?.assets) ? release.assets : [];
+    const asset: GitHubAsset | undefined = assets.find(
+      (item: GitHubAsset): boolean => this.isArchiveAsset(item),
+    );
+
+    if (!tag || !asset?.browser_download_url) {
+      throw new Error(`Latest release of "${this.repository}" has no installable DLL archive.`);
+    }
+
+    this.release = {
+      version: Utils.findVersion(tag) || tag.replace(/^v/i, ''),
+      assetUrl: asset.browser_download_url,
+      filename: asset.name || this.fs.basename(asset.browser_download_url),
+    };
+
+    return this.release;
+  }
+
+  private isArchiveAsset(asset: GitHubAsset): boolean {
+    const name: string = String(asset?.name ?? asset?.browser_download_url ?? '').toLowerCase();
+
+    return RELEASE_ARCHIVE_EXTENSIONS.some((extension: string): boolean => name.endsWith(extension));
+  }
+
+  /**
+   * Скачивает архив в кэш и распаковывает во временный каталог. Временный
+   * каталог удаляет вызывающий `install()` после копирования DLL.
+   */
+  private async downloadRelease(release: PluginRelease): Promise<string> {
+    const cacheDir: string = `${await this.appFolders.getCacheDir()}/plugins/${this.cacheDirName}`;
+    await this.fs.mkdir(cacheDir);
+
+    const archivePath: string = `${cacheDir}/${release.filename}`;
+
+    if (await this.fs.exists(archivePath)) {
+      await this.fs.rm(archivePath);
+    }
+
+    await this.network.download(release.assetUrl, archivePath, (progress: Progress): void => {
+      this.fireEvent(TaskEvent.PROGRESS, progress);
+    });
+
+    if (!await this.fs.exists(archivePath)) {
+      throw new Error(`Downloaded archive is missing: ${archivePath}`);
+    }
+
+    const tmpDir: string = await this.fs.createTmpDir();
+    const archiver: Archiver = new Archiver(this.fs, archivePath, tmpDir);
+    archiver.on(ArchiverEvent.PROGRESS, (event: ArchiverEvent.PROGRESS, progress: Progress): void => {
+      this.fireEvent(TaskEvent.PROGRESS, progress);
+    });
+
+    try {
+      await (await archiver.unpack()).getProcess()?.wait();
+    } catch (error: unknown) {
+      await this.fs.rm(tmpDir);
+      throw error;
+    } finally {
+      archiver.removeAllListeners();
+    }
+
+    if (await this.fs.exists(archivePath)) {
+      await this.fs.rm(archivePath);
+    }
+
+    return tmpDir;
+  }
+
+  /**
+   * Раскладывает DLL по разрядности. Каталог над файлом (`x32/`, `x64/`)
+   * задаёт архитектуру; DLL из корня архива считаем 32-битными — так
+   * упаковывались самые ранние сборки.
+   */
+  private async collectDlls(tmpDir: string): Promise<PluginDllGroup[]> {
+    // `**` покрывает `x32/` и вложенный `d7vk-v2.5/x32/`; отдельный шаблон
+    // нужен для архивов, где DLL лежат в корне без каталога разрядности.
+    const files: Set<string> = new Set([
+      ...await this.fs.glob(`${tmpDir}/**/*.dll`),
+      ...await this.fs.glob(`${tmpDir}/*.dll`),
+    ]);
+
+    const groups: Map<DllArchitecture, string[]> = new Map();
+
+    for (const path of files) {
+      const architecture: DllArchitecture | undefined = this.getArchitecture(path);
+
+      // ARM64X не устанавливаем: ProteWine работает только на Linux x86_64.
+      if (undefined === architecture) {
+        continue;
+      }
+
+      const paths: string[] = groups.get(architecture) ?? [];
+      paths.push(path);
+      groups.set(architecture, paths);
+    }
+
+    if (0 === groups.size) {
+      throw new Error(`No usable DLL files found in "${this.name}" archive.`);
+    }
+
+    return [...groups.entries()].map(
+      ([architecture, paths]: [DllArchitecture, string[]]): PluginDllGroup => ({architecture, paths}),
+    );
+  }
+
+  private getArchitecture(path: string): DllArchitecture | undefined {
+    const folder: string = this.fs.basename(this.fs.dirname(path)).toLowerCase();
+
+    if (DllArchitecture.X64 === folder) {
+      return DllArchitecture.X64;
+    }
+
+    if (DllArchitecture.X32 === folder) {
+      return DllArchitecture.X32;
+    }
+
+    if (DllArchitecture.ARM64X === folder) {
+      return undefined;
+    }
+
+    // DLL из корня архива (или из незнакомого каталога) — 32-битные.
+    return DllArchitecture.X32;
+  }
+
+  private async copyDlls(groups: PluginDllGroup[]): Promise<void> {
+    const system32Dir: string = await this.kernels.getKernel().getSystem64Dir();
+    const syswow64Dir: string = await this.kernels.getKernel().getSystem32Dir();
+    const hasWow64Dir: boolean = await this.fs.isDirectory(syswow64Dir);
+
+    for (const group of groups) {
+      const targetDir: string = DllArchitecture.X32 === group.architecture && hasWow64Dir
+        ? syswow64Dir
+        : system32Dir;
+
+      await this.fs.mkdir(targetDir);
+
+      for (const path of group.paths) {
+        const dest: string = `${targetDir}/${this.fs.basename(path)}`;
+
+        await this.fs.cp(path, dest, {overwrite: true, follow: true}, (progress: Progress): void => {
+          this.fireEvent(TaskEvent.PROGRESS, progress);
+        });
+      }
+    }
+  }
+}

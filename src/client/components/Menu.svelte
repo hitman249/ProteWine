@@ -592,6 +592,10 @@
             popup.open(PopupNames.EXECUTING, formData);
 
             api.getPlugins().install().then((): void => {
+              // Установка могла добавить DXVK/VKD3D/D7VK/GXVK: карточка Info
+              // должна показать их версии, а не снимок до установки.
+              invalidate_system_info();
+
               if (popup.isOpen(PopupNames.EXECUTING)) {
                 popup.back();
               }
@@ -607,6 +611,14 @@
                 console.error('[ProteWine] prefix refresh failed:', error);
               });
               formData.setOperation(GameOperation.PREFIX);
+              // Новый prefix ставит включённые плагины заново: после создания
+              // карточка Info должна пересобраться, даже если раннер тот же.
+              formData.setCallback((): void => {
+                updateWineVersion().catch((error: unknown): void => {
+                  console.error('[ProteWine] runner version failed:', error);
+                });
+                invalidate_system_info();
+              });
               popup.open(PopupNames.EXECUTING, formData);
             } else {
               closeSelect();
@@ -692,6 +704,8 @@
             popup.open(PopupNames.EXECUTING, formData);
             api.getUpdate().update(item.id).then(async (): Promise<void> => {
               menu.clearUpdates();
+              // Обновлённый графический компонент должен попасть в карточку Info.
+              invalidate_system_info();
 
               const model: MenuItem | undefined = items[horizontalList?.getIndex() || 0];
 

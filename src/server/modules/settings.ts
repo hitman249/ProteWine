@@ -17,6 +17,8 @@ export type SettingsType = {
   info: boolean,
   plugins: {
     dxvk: boolean,
+    d7vk: boolean,
+    gxvk: boolean,
     vkd3dProton: boolean,
     isskin: boolean,
     d8vk: boolean,
@@ -126,6 +128,14 @@ export default class Settings extends AbstractModule {
     return this.get('plugins.dxvk', true) as boolean;
   }
 
+  public isD7vk(): boolean {
+    return this.get('plugins.d7vk', false) as boolean;
+  }
+
+  public isGxvk(): boolean {
+    return this.get('plugins.gxvk', false) as boolean;
+  }
+
   public isIsskin(): boolean {
     return this.get('plugins.isskin', true) as boolean;
   }
@@ -165,6 +175,8 @@ export default class Settings extends AbstractModule {
       info: true,              // Блок информации о системе в правом верхнем углу
       plugins: {
         dxvk: true,
+        d7vk: false,
+        gxvk: false,
         vkd3dProton: true,
         isskin: true,
         d8vk: false,

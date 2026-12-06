@@ -110,14 +110,14 @@ After that, the main menu appears. Later launches are much faster and do not nee
 | **Storage** | Your games: play them, manage them, add new ones, exit the program |
 | **Prefix** | Change the Wine/Proton build, install plugins, change settings, open Windows tools, reset the Windows environment |
 | **Layers** | Save a prepared Windows environment and reuse it for other games |
-| **Updates** | Update ProteWine itself and the graphics components DXVK and VKD3D Proton |
+| **Updates** | Update ProteWine itself and the graphics components DXVK, VKD3D Proton, D7VK and GXVK |
 
 ### Prefix
 
 The `Prefix` section is where the Windows environment is configured:
 
 - **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris and Bottles. Proton builds already installed by Steam also appear in the list.
-- **Plugins** — graphics translation (DXVK, VKD3D Proton), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
+- **Plugins** — graphics translation (DXVK, VKD3D Proton, D7VK for Direct3D 3/5/6/7, GXVK for 3Dfx Glide), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
 - **Registry** — opens `regedit` to edit the Windows registry.
@@ -136,7 +136,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Install games from `.exe` installers, disk images, shortcuts or existing folders.
 - Find game executables automatically and add them to the game list.
 - Use many different Wine/Proton builds and switch between them.
-- Translate DirectX graphics to Vulkan with DXVK and VKD3D Proton.
+- Translate DirectX graphics and 3Dfx Glide to Vulkan with DXVK, VKD3D Proton, D7VK and GXVK.
 - Improve speed and compatibility with FSR upscaling, Esync/Fsync/NTSync, and fixes for focus, mouse, sound and crash dialogs.
 - Install Windows components such as .NET (Mono), Gecko, GStreamer, Media Foundation and Visual C++ libraries through Winetricks.
 - Keep separate settings for every game, including its own arguments and graphics options.

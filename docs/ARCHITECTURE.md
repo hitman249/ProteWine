@@ -116,7 +116,7 @@ cd rust && CARGO_TARGET_DIR=/tmp/pw-target LIBRARY_PATH=/tmp/syslibs \
 Настройка `Prefix → Settings → Info` (`info` в `settings.json`, по умолчанию
 включена) показывает в правом верхнем углу карточку с CPU (модель, ядра,
 потоки, текущая частота), RAM, GPU, VRAM, драйвером GPU, Vulkan, OpenGL,
-DXVK, VKD3D и версией Wine/Proton. Данные собирает
+DXVK, VKD3D, D7VK, GXVK и версией Wine/Proton. Данные собирает
 `src/server/modules/system-info.ts` параллельно: `System.getCpuInfo()`,
 `System.getRam()`, `Driver.getVulkanInfo()` (версия — из ICD-манифестов драйверов
 `icd.d/*.json`, имя устройства и версия драйвера — из `vulkaninfo --summary`,
@@ -124,7 +124,11 @@ DXVK, VKD3D и версией Wine/Proton. Данные собирает
 `Driver.getOpenGLVersion()` (из `glxinfo`: core profile, при его отсутствии —
 compatibility; на Wayland — `eglinfo`),
 `Driver.getVram()` (`nvidia-smi`, `mem_info_vram_total`, затем `lspci -v`),
-метаданные установленных DXVK/VKD3D и `Kernels.getRunnerInfo()`.
+метаданные установленных DXVK/VKD3D/D7VK/GXVK и `Kernels.getRunnerInfo()`.
+Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) ставит
+`github-dll-plugin.ts`: он берёт последний релиз GitHub (`/releases/latest`),
+распаковывает zip и копирует DLL из `x32/` в `syswow64`, из `x64/` — в
+`system32`; версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
 Карточка красится последней, поэтому её нельзя перекрыть. Зоны занятого
 пространства (`src/client/modules/overlap.svelte.ts`) — полоса корневых
 пунктов меню (`top: 110`, высота 170), выехавшая панель выбора (300 px справа)

@@ -16,7 +16,7 @@
   import SystemInfo from './components/SystemInfo.svelte';
   import {client} from './modules/runtime.ts';
   import {set_full_zone, ZoneName} from './modules/overlap.svelte.ts';
-  import {set_info_enabled} from './modules/system-info.svelte.ts';
+  import {set_info_enabled, invalidate_system_info} from './modules/system-info.svelte.ts';
   import type {SettingsType} from '../server/modules/settings';
   import {PopupEvents, PopupNames} from './modules/popup.ts';
   import FormData, {GameOperation} from './models/form-data.ts';
@@ -88,6 +88,10 @@
       data.setOperation(GameOperation.PREFIX);
       data.setCallback((): void => {
         menu?.updateWineVersion();
+        // При первом запуске prefix создаётся после того, как карточка уже
+        // успела снять данные: плагины (DXVK/VKD3D/D7VK/GXVK) установлены
+        // позже, поэтому снимок обязан пересобраться.
+        invalidate_system_info();
 
         if (popup.isOpen(PopupNames.EXECUTING)) {
           popup.clearHistory().back();
