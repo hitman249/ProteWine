@@ -100,13 +100,43 @@ export default class System extends AbstractModule {
     }
   }
 
+  /**
+   * Полный путь к команде: PATH рабочего стола, затем собственный `<root>/bin`.
+   *
+   * Утилиты (wrestool, icotool, unzip, lnkinfo) приложение носит рядом с собой
+   * и кладёт в `<root>/bin`, но этот каталог не попадает в PATH хоста. Без
+   * второго шага `existsCommand('wrestool')` возвращал false, извлечение иконки
+   * из exe молча пропускалось, и ярлык игры не создавался.
+   */
+  public async resolveCommand(command: string): Promise<string | undefined> {
+    if (command.includes('/')) {
+      return ((await this.fs.exists(command)) && (await this.fs.isFile(command)))
+        ? command
+        : undefined;
+    }
+
+    const systemPath: string = await this.command.exec(`command -v "${command}"`);
+
+    if (systemPath) {
+      return systemPath;
+    }
+
+    const bundled: string = `${await this.appFolders.getBinDir()}/${command}`;
+
+    if ((await this.fs.exists(bundled)) && (await this.fs.isFile(bundled))) {
+      return bundled;
+    }
+
+    return undefined;
+  }
+
   public async existsCommand(command: string): Promise<boolean> {
     if (undefined === this.commands) {
       this.commands = {};
     }
 
     if (undefined === this.commands[command]) {
-      this.commands[command] = Boolean(await this.command.exec(`command -v "${command}"`));
+      this.commands[command] = undefined !== await this.resolveCommand(command);
     }
 
     return this.commands[command];
@@ -430,10 +460,6 @@ export default class System extends AbstractModule {
     this.xz = (await this.isTar()) && Boolean(await this.existsCommand('xz'));
 
     return this.xz;
-  }
-
-  public async isIcoSupport(): Promise<boolean> {
-    return (await this.existsCommand('wrestool')) && (await this.existsCommand('icotool'));
   }
 
   public async isAppImageLauncher(): Promise<boolean> {

@@ -17,6 +17,7 @@
   import type {GpuixEvent} from 'gpuix-svelte';
   import {get_background, set_background, commit} from 'gpuix-svelte';
   import {SettingsCode} from '../../server/modules/plugins/types.ts';
+  import {TaskEvent, TaskType, type TaskExitEvent} from '../../server/modules/tasks/types.ts';
   import ListMath, {type ListPosition} from './list/list-math.ts';
   import {set_zone, ZoneName, type Rect} from '../modules/overlap.svelte.ts';
   import {set_info_enabled, invalidate_system_info} from '../modules/system-info.svelte.ts';
@@ -169,6 +170,21 @@
     const changed: boolean = undefined !== displayed_runner_version && displayed_runner_version !== version;
 
     displayed_runner_version = version;
+
+    /**
+     * `MenuItem.description` — обычное поле класса, не `$state`. Svelte видит
+     * новые значения только когда меняется идентичность объекта пункта,
+     * поэтому одного `setDescription()` + `update()` (тот же объект в массиве)
+     * недостаточно: подпись «Runner change» оставалась старой до пересоздания
+     * списка. Перезагрузка раздела Prefix дёшева (пункты статические) и даёт
+     * новые `MenuItem`, после чего версия действительно перерисовывается.
+     */
+    const prefix: MenuItem | undefined = menu.getItems()[1];
+
+    if (prefix) {
+      await prefix.reload();
+    }
+
     menu.setWineVersion(version);
 
     if (changed) {
@@ -179,6 +195,25 @@
     await tick();
     verticalList[1]?.update();
   }
+
+  const tasks = client.getApi().getTasks();
+
+  /**
+   * Завершение задачи `repositories` — это установка или смена Wine/Proton.
+   * Событие приходит независимо от попапа выполнения: пользователь может
+   * закрыть прогресс раньше окончания распаковки, и единственный колбэк формы
+   * прочитал бы прежнюю версию. Слушатель в меню обновляет строку
+   * `Runner change` сразу после фактического завершения установки.
+   */
+  const on_task_exit = (event: TaskEvent.EXIT, data: TaskExitEvent): void => {
+    if (TaskType.REPOSITORIES !== data.type) {
+      return;
+    }
+
+    updateWineVersion().catch((error: unknown): void => {
+      console.error('[ProteWine] runner version failed:', error);
+    });
+  };
 
   /**
    * Правый край горизонтальной полосы корневых пунктов. При прокрутке вправо
@@ -936,6 +971,7 @@
 
   onMount(() => {
     bindEvents();
+    tasks.on(TaskEvent.EXIT, on_task_exit);
     animate.setOffset(0);
     updateWineVersion().catch((error: unknown): void => console.error('[ProteWine] runner version failed:', error));
     updateLayerCount().catch((error: unknown): void => console.error('[ProteWine] layer count failed:', error));
@@ -950,6 +986,7 @@
 
   onDestroy(() => {
     unbindEvents();
+    tasks.off(TaskEvent.EXIT, on_task_exit);
     animate.stop();
 
     if (timeout) {

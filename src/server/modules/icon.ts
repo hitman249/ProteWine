@@ -8,6 +8,8 @@ import type Command from './command';
 
 export default class Icon extends AbstractModule {
   private local: string;
+  /** Каталог рабочего стола, который нужно создать, если его ещё нет. */
+  private desktopDir: string;
   private folders: string[];
 
   private readonly config: Config;
@@ -31,6 +33,9 @@ export default class Icon extends AbstractModule {
     const desktop: string = await this.system.getDesktopDir();
 
     this.local = `${home}/.local/share/applications`;
+    // `xdg-user-dir DESKTOP` может вернуть пустую строку: тогда ориентируемся
+    // на английское имя, как делал эталонный ярлык.
+    this.desktopDir = desktop || `${home}/Desktop`;
     this.folders = [
       '/Рабочий стол/Games',
       '/Рабочий стол/games',
@@ -56,9 +61,12 @@ export default class Icon extends AbstractModule {
   }
 
   private async getTemplate(): Promise<string> {
+    // `Exec` — командная строка по спецификации Desktop Entry: путь
+    // программы с пробелами (а имя каталога с кириллицей часто содержит
+    // пробел) обязан быть в кавычках, иначе ярлык создаётся, но не запускается.
     return `[Desktop Entry]
 Version=1.0
-Exec=${await this.appFolders.getStartFile()} headless game=${this.config.id}
+Exec="${await this.appFolders.getStartFile()}" headless game=${this.config.id}
 Path=${await this.appFolders.getRootDir()}
 Icon=${await this.config.getIcon()}
 Name=${this.config.title}
@@ -74,14 +82,23 @@ Categories=Game`;
         return path;
       }
     }
+
+    // Ни один из известных каталогов рабочего стола не существует: создаём
+    // тот, который указала система. Раньше возвращался `undefined`, и ярлык
+    // писался в относительный `undefined/<имя>.desktop` рядом с процессом.
+    await this.fs.mkdir(this.desktopDir);
+
+    return (await this.fs.exists(this.desktopDir)) ? this.desktopDir : undefined;
   }
 
   private async findApplicationsDir(): Promise<string>  {
+    // Каталог меню может отсутствовать на минимальной системе: `undefined`
+    // в пути давал ярлык в каталоге `undefined` вместо меню приложений.
     if (!await this.fs.exists(this.local)) {
-      return;
+      await this.fs.mkdir(this.local);
     }
 
-    return this.local;
+    return (await this.fs.exists(this.local)) ? this.local : undefined;
   }
 
   public async findIcons(menuOrDesktop: boolean = false): Promise<string[]> {
@@ -113,15 +130,30 @@ Categories=Game`;
     let image: string = await this.config.getIcon();
 
     if (!image) {
-      await this.fetchNativeIcon();
-      image = await this.config.getIcon();
-
-      if (!image) {
-        return false;
+      try {
+        await this.fetchNativeIcon();
+      } catch (error: unknown) {
+        // Битая PE-иконка не должна валить создание ярлыка.
+        console.error('[ProteWine] native icon extraction failed:', error);
       }
+
+      image = await this.config.getIcon();
+    }
+
+    if (!image) {
+      image = await this.writeFallbackIcon();
+    }
+
+    if (!image) {
+      return false;
     }
 
     const dir: string = menuOrDesktop ? await this.findApplicationsDir() : await this.findIconsDir();
+
+    if (!dir) {
+      return false;
+    }
+
     const template: string = await this.getTemplate();
     const link: string = `${dir}/${this.config.title}.desktop`;
 
@@ -135,14 +167,36 @@ Categories=Game`;
     return true;
   }
 
+  /**
+   * Иконка игры могла не извлечься из exe (не PE, нет ресурса или утилиты
+   * недоступны). Ярлык без `Icon=` не рисуется на рабочем столе/в меню,
+   * поэтому кладём в конфиг логотип самого приложения: его всегда можно
+   * заменить через «Change icon».
+   */
+  private async writeFallbackIcon(): Promise<string | undefined> {
+    const encoded: string = core.assets.icon();
+
+    if (!encoded) {
+      return undefined;
+    }
+
+    const path: string = `${this.config.getFolder()}/icon.png`;
+    await this.fs.filePutContents(path, await core.text.base64Decode(encoded));
+
+    return await this.config.getIcon();
+  }
+
   public async fetchNativeIcon(): Promise<void> {
     const configDir: string = this.config.getFolder();
     const png: string = `${configDir}/icon.png`;
     const ico: string = `${configDir}/icon.ico`;
-    const exe: string = `${await this.appFolders.getGamesDir()}${this.config.getGamePath()}`;
+    const exe: string | undefined = await this.config.getExeFile();
+    // Утилиты лежат в `<root>/bin`: PATH хоста их не содержит, поэтому
+    // запускаем по абсолютному пути, а не по имени.
+    const wrestool: string | undefined = await this.system.resolveCommand('wrestool');
+    const icotool: string | undefined = await this.system.resolveCommand('icotool');
 
-
-    if ((await this.fs.exists(png)) || !(await this.fs.exists(exe)) || !(await this.system.isIcoSupport())) {
+    if ((await this.fs.exists(png)) || !exe || !(await this.fs.exists(exe)) || !wrestool || !icotool) {
       return;
     }
 
@@ -150,7 +204,7 @@ Categories=Game`;
       await this.fs.rm(ico);
     }
 
-    await this.command.exec(`wrestool -x -t 14 "${exe}" > "${ico}"`);
+    await this.command.exec(`"${wrestool}" -x -t 14 "${exe}" > "${ico}"`);
 
     if (0 === await this.fs.size(ico)) {
       await this.fs.rm(ico);
@@ -161,7 +215,7 @@ Categories=Game`;
       return parseInt((line.split(`--${field}=`)[1] || '').split(' ')[0] || '0');
     };
 
-    const info: string[] = (await this.command.exec(`icotool -l "${ico}"`)).split('\n');
+    const info: string[] = (await this.command.exec(`"${icotool}" -l "${ico}"`)).split('\n');
 
     let maxProfile: {index: number, width: number, bitDepth: number};
 
@@ -187,9 +241,15 @@ Categories=Game`;
     }
 
     if (!maxProfile) {
+      await this.fs.rm(ico);
       return;
     }
 
-    await this.command.exec(`icotool -x --index=${maxProfile['index']} "${ico}" -o "${png}"`);
+    await this.command.exec(`"${icotool}" -x --index=${maxProfile['index']} "${ico}" -o "${png}"`);
+
+    // Промежуточный `.ico` в каталоге конфига больше не нужен.
+    if (await this.fs.exists(ico)) {
+      await this.fs.rm(ico);
+    }
   }
 }

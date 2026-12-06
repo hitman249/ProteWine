@@ -1,11 +1,12 @@
 //! HTTP без Node API: fetch, download с прогрессом и md5, upload.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use md5::Digest as _;
 use ureq::Agent;
 
 use crate::progress::Progress;
@@ -28,6 +29,20 @@ pub struct FetchResponse {
 
 static DOWNLOAD_LIMIT: AtomicU64 = AtomicU64::new(0);
 
+/// Таймаут установки соединения. Это граница ожидания сети, не логики:
+/// зависший DNS/TCP обязан завершиться ошибкой.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// Таймаут простоя чтения. Важно: в ureq 2 это таймаут **одного** `read`,
+/// а не всего тела ответа. Медленная закачка большого файла с постоянным
+/// притоком байтов им не обрывается; обрывается только реально мёртвый поток.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Сколько попыток без единого прочитанного байта допускается подряд.
+/// Как только байты снова пошли, счётчик сбрасывается: обрыв на середине
+/// возобновляется с текущего смещения, а не с нуля.
+const DOWNLOAD_ATTEMPTS: u32 = 4;
+const REPORT_INTERVAL: Duration = Duration::from_millis(120);
+const BUFFER_SIZE: usize = 256 * 1024;
+
 /// Проверка сети без DNS-сервиса: TCP-коннект к 8.8.8.8:53.
 pub fn is_connected() -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
@@ -47,7 +62,15 @@ fn agent(ignore_cert: bool) -> Agent {
     if ignore_cert {
         log::warn!("net: ignoreCert is not supported by the rustls transport, verifying anyway");
     }
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(60)).build()
+    // Раньше здесь стоял `.timeout(60 s)`: это общий таймаут всего запроса,
+    // включая чтение тела. На медленном канале скачивание Proton GE (1–2 GB)
+    // не успевало за 60 секунд и падало с `timed out reading response`,
+    // хотя байты продолжали приходить. Общий таймаут для скачивания не нужен:
+    // ограничиваем только соединение и простой чтения.
+    ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(READ_TIMEOUT)
+        .build()
 }
 
 pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse> {
@@ -93,6 +116,13 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
     })
 }
 
+/// Скачать файл с докачкой.
+///
+/// Большие архивы (Wine/Proton) на плохом канале рвутся посреди тела ответа.
+/// Уже прочитанные байты остаются на диске, а повторная попытка просит
+/// остаток через `Range: bytes=<offset>-`. Если сервер Range не поддерживает,
+/// файл начинается заново. MD5 считается по всем байтам, попавшим в файл,
+/// поэтому докачка не ломает проверку контрольной суммы.
 pub fn download(
     url: &str,
     dest: &str,
@@ -101,57 +131,149 @@ pub fn download(
     progress: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
     let agent = agent(ignore_cert);
-    let response = match agent.get(url).call() {
-        Ok(response) => response,
-        Err(ureq::Error::Status(code, response)) => {
-            if code >= 400 {
-                return Err(anyhow::anyhow!("download: HTTP {code} for {url}"));
-            }
-            response
-        }
-        Err(error) => return Err(anyhow::anyhow!("{error}")),
-    };
-
-    let total = response
-        .header("content-length")
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(0);
-    let name = Path::new(dest)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
 
     if let Some(parent) = Path::new(dest).parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let name = Path::new(dest)
+        .file_name()
+        .map(|file_name| file_name.to_string_lossy().into_owned());
+
     let mut writer = std::fs::File::create(dest)?;
-    let mut reader = response.into_reader();
-    let mut buffer = vec![0u8; 256 * 1024];
-    let mut transferred = 0u64;
     let mut hasher = md5::Md5::new();
-    use md5::Digest as _;
+
+    let mut buffer = vec![0u8; BUFFER_SIZE];
+    let mut transferred: u64 = 0;
+    let mut total: u64 = 0;
+    let mut failures: u32 = 0;
+    let mut attempts: u32 = 0;
 
     let started = Instant::now();
     let mut last_report = Instant::now();
-    loop {
-        let read = reader.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        writer.write_all(&buffer[..read])?;
-        hasher.update(&buffer[..read]);
-        transferred += read as u64;
 
-        throttle(transferred, started.elapsed(), &mut last_report);
-        if last_report.elapsed() >= Duration::from_millis(120) || total == 0 {
-            last_report = Instant::now();
-            let mut payload = Progress::new("download").with_bytes(total, transferred);
-            payload.path = Some(dest.to_string());
-            payload.name = name.clone();
-            payload.items_count = Some(1);
-            payload.items_complete = Some(1);
-            progress(payload);
+    loop {
+        attempts += 1;
+        let offset: u64 = transferred;
+        let request = if offset > 0 {
+            agent.get(url).set("Range", &format!("bytes={offset}-"))
+        } else {
+            agent.get(url)
+        };
+
+        let response = match request.call() {
+            Ok(response) => response,
+            Err(ureq::Error::Status(code, response)) => {
+                if code >= 400 && code != 416 {
+                    return Err(anyhow::anyhow!("download: HTTP {code} for {url}"));
+                }
+                response
+            }
+            Err(error) => {
+                failures += 1;
+
+                if failures >= DOWNLOAD_ATTEMPTS {
+                    // Частичный файл после исчерпания попыток не оставляем:
+                    // иначе следующий запуск принял бы его за готовый.
+                    crate::fs::rm(dest)?;
+                    return Err(anyhow::anyhow!("{error}"));
+                }
+
+                log::warn!("net: download attempt {attempts} failed for {url}: {error}");
+                continue;
+            }
+        };
+
+        let status: u16 = response.status();
+
+        if offset > 0 && 416 == status {
+            // Диапазон отвергнут: тело ответа — описание ошибки, а не файл.
+            // Перезапускаем скачивание с нуля отдельной попыткой без Range.
+            restart(&mut writer, &mut hasher, &mut transferred)?;
+            continue;
+        }
+
+        if offset > 0 && 206 != status {
+            // Сервер не поддержал Range (200): тело начинается с нуля,
+            // старое содержимое файла недействительно.
+            restart(&mut writer, &mut hasher, &mut transferred)?;
+        }
+
+        writer.seek(SeekFrom::Start(transferred))?;
+
+        total = response
+            .header("content-range")
+            .and_then(content_range_total)
+            .or_else(|| {
+                response
+                    .header("content-length")
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .map(|length| transferred + length)
+            })
+            .unwrap_or(total);
+
+        let mut reader = response.into_reader();
+        let mut failed: Option<std::io::Error> = None;
+
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => {
+                    // Короткое тело при известном размере — не успех: сервер
+                    // закрыл поток раньше Content-Length/Content-Range. Иначе
+                    // докачка могла бы отчитаться об успехе с обрезанным файлом.
+                    if total > transferred {
+                        failed = Some(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            format!("download: body ended at {transferred} of {total} bytes"),
+                        ));
+                    }
+
+                    break;
+                }
+                Ok(read) => {
+                    writer.write_all(&buffer[..read])?;
+                    hasher.update(&buffer[..read]);
+                    transferred += read as u64;
+
+                    // Байты пошли — значит соединение живо, счётчик обрывов
+                    // подряд сбрасывается; докачка продолжится с этого места.
+                    failures = 0;
+
+                    throttle(transferred, started.elapsed());
+
+                    if last_report.elapsed() >= REPORT_INTERVAL {
+                        last_report = Instant::now();
+                        let mut payload = Progress::new("download").with_bytes(total, transferred);
+                        payload.path = Some(dest.to_string());
+                        payload.name = name.clone();
+                        payload.items_count = Some(1);
+                        payload.items_complete = Some(1);
+                        progress(payload);
+                    }
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    break;
+                }
+            }
+        }
+
+        match failed {
+            None => break,
+            Some(error) => {
+                failures += 1;
+
+                if failures >= DOWNLOAD_ATTEMPTS {
+                    crate::fs::rm(dest)?;
+                    return Err(anyhow::anyhow!("download: {error} for {url}"));
+                }
+
+                log::warn!(
+                    "net: download interrupted at {transferred} bytes for {url}, resuming: {error}"
+                );
+            }
         }
     }
+
     writer.flush()?;
     drop(writer);
 
@@ -174,8 +296,27 @@ pub fn download(
     Ok(())
 }
 
+/// Сброс файла и хешера перед скачиванием с нуля.
+fn restart(
+    writer: &mut std::fs::File,
+    hasher: &mut md5::Md5,
+    transferred: &mut u64,
+) -> anyhow::Result<()> {
+    writer.set_len(0)?;
+    writer.seek(SeekFrom::Start(0))?;
+    *hasher = md5::Md5::new();
+    *transferred = 0;
+    Ok(())
+}
+
+/// `Content-Range: bytes 100-199/12345` → 12345. Без общего размера (`*`)
+/// вернуть нечего: прогресс тогда считается по content-length остатка.
+fn content_range_total(value: &str) -> Option<u64> {
+    value.rsplit('/').next()?.trim().parse::<u64>().ok()
+}
+
 /// Ограничение скорости сети: спит ровно столько, сколько нужно для лимита.
-fn throttle(transferred: u64, elapsed: Duration, last_report: &mut Instant) {
+fn throttle(transferred: u64, elapsed: Duration) {
     let limit = DOWNLOAD_LIMIT.load(Ordering::Acquire);
     if limit == 0 {
         return;
@@ -184,7 +325,6 @@ fn throttle(transferred: u64, elapsed: Duration, last_report: &mut Instant) {
     if expected > elapsed {
         std::thread::sleep(expected - elapsed);
     }
-    let _ = last_report;
 }
 
 pub fn upload(

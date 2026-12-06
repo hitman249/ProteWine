@@ -14,10 +14,18 @@ export type SystemInfoType = {
   gpu: {name: string, vramBytes: number, driver: string, driverVersion: string},
   vulkan: string,
   opengl: string,
-  /** Версия установленного DXVK или '' — карточка не показывает пункт без него. */
+  /** Версии установленных графических компонентов; '' — пункт не показывается. */
   dxvk: string,
+  d7vk: string,
+  gxvk: string,
   vkd3d: string,
   runner: RunnerInfo,
+};
+
+/** Общий контракт плагина, у которого карточка читает версию. */
+type VersionedPlugin = {
+  isInstalled(): Promise<boolean>,
+  getVersion(): Promise<string>,
 };
 
 /**
@@ -48,10 +56,13 @@ export default class SystemInfo extends AbstractModule {
   }
 
   public async get(): Promise<SystemInfoType> {
-    const [cpu, ram, vulkan, opengl, dxvk, vkd3d, runner, vram]: [
+    const plugins: Plugins = this.plugins;
+    const [cpu, ram, vulkan, opengl, dxvk, d7vk, gxvk, vkd3d, runner, vram]: [
       CpuInfo,
       Ram | undefined,
       VulkanInfo,
+      string,
+      string,
       string,
       string,
       string,
@@ -62,8 +73,10 @@ export default class SystemInfo extends AbstractModule {
       this.safe('ram', this.system.getRam(), undefined),
       this.safe('vulkan', this.driver.getVulkanInfo(), {version: '', device: '', driver: '', driverVersion: ''}),
       this.safe('opengl', this.driver.getOpenGLVersion(), ''),
-      this.safe('dxvk', this.getDxvkVersion(), ''),
-      this.safe('vkd3d', this.getVkd3dVersion(), ''),
+      this.safe('dxvk', this.getPluginVersion(plugins.getDxvk()), ''),
+      this.safe('d7vk', this.getPluginVersion(plugins.getD7vk()), ''),
+      this.safe('gxvk', this.getPluginVersion(plugins.getGxvk()), ''),
+      this.safe('vkd3d', this.getPluginVersion(plugins.getVkd3dProton()), ''),
       this.safe('runner', this.kernels.getRunnerInfo(), {name: '', version: ''}),
       this.safe('vram', this.driver.getVram(), 0),
     ]);
@@ -87,6 +100,8 @@ export default class SystemInfo extends AbstractModule {
       vulkan: vulkan.version,
       opengl,
       dxvk,
+      d7vk,
+      gxvk,
       vkd3d,
       runner,
     };
@@ -105,24 +120,13 @@ export default class SystemInfo extends AbstractModule {
     }
   }
 
-  private async getDxvkVersion(): Promise<string> {
-    const dxvk = this.plugins.getDxvk();
-
-    if (!await dxvk.isInstalled()) {
+  /** Неустановленный плагин не попадает в карточку: пустая строка — маркер. */
+  private async getPluginVersion(plugin: VersionedPlugin): Promise<string> {
+    if (!await plugin.isInstalled()) {
       return '';
     }
 
-    return this.normalizeVersion((await dxvk.getVersion()) || '');
-  }
-
-  private async getVkd3dVersion(): Promise<string> {
-    const vkd3d = this.plugins.getVkd3dProton();
-
-    if (!await vkd3d.isInstalled()) {
-      return '';
-    }
-
-    return this.normalizeVersion((await vkd3d.getVersion()) || '');
+    return this.normalizeVersion((await plugin.getVersion()) || '');
   }
 
   /** Метка VKD3D — `v2.14.0`, метка DXVK уже без `v`; обе приводим к числу. */

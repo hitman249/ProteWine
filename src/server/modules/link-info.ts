@@ -2,6 +2,7 @@ import type Command from './command';
 import type AppFolders from './app-folders';
 import type FileSystem from './file-system';
 import _ from 'lodash';
+import Utils from '../helpers/utils';
 import {AbstractModule} from './abstract-module';
 import Kernels, {Kernel} from './kernels';
 
@@ -119,6 +120,17 @@ export default class LinkInfo extends AbstractModule {
   public async init(): Promise<any> {
   }
 
+  /**
+   * Имя для сравнения: Unicode-нормализация NFC и нижний регистр.
+   *
+   * Один и тот же каталог может быть записан в ярлыке Windows и создан на
+   * диске Wine в разных формах одной кириллицы (NFC/NFD). Побайтовое `===`
+   * такие имена не сближает, и ссылка выпадала из импорта.
+   */
+  private normalizeName(value: string): string {
+    return value.normalize('NFC').toLowerCase();
+  }
+
   private async parseFile(path: string): Promise<LinkInfoData> {
     const result: LinkInfoData = {
       title: '',
@@ -132,7 +144,7 @@ export default class LinkInfo extends AbstractModule {
     const working: string = 'Working directory';
     const args: string = 'Command line arguments';
 
-    const output: string[] = (await this.command.exec(`"${await this.appFolders.getLinkInfoFile()}" "${path}"`)).split('\n');
+    const output: string[] = (await this.command.exec(`"${await this.appFolders.getLinkInfoFile()}" "${path}"`)).split(/\r?\n/);
 
     let isStarted: boolean = false;
 
@@ -404,43 +416,131 @@ export default class LinkInfo extends AbstractModule {
     };
   }
 
-  private async findGamePath(pathExe: string): Promise<string> {
-    let gamesDir: string = await this.kernels.getKernel().getGamesDir();
-    let games: string = gamesDir;
+  /**
+   * Хвост Windows-пути без буквы диска: `C:\Games\Игра\game.exe` →
+   * `['Games', 'Игра', 'game.exe']`.
+   */
+  private splitWindowsPath(pathExe: string): string[] {
+    return pathExe
+      .replace(/^[a-zA-Z]:\//, '')
+      .split('/')
+      .filter((chunk: string): boolean => Boolean(chunk));
+  }
 
-    let chunks: string[] = pathExe.split(':/');
-    chunks.shift();
-    chunks = chunks.join(':/').toLowerCase().split('/');
+  /**
+   * Пройти компоненты пути по каталогу, сравнивая имена нормализованно.
+   *
+   * `tolerant` повторяет эталонный обход каталога игр: первый компонент
+   * (`Games`) описывает сам каталог, поэтому несовпавший сегмент просто
+   * пропускается. Для drive_c нужен строгий обход: там пропуск компонента
+   * уводит в чужой каталог.
+   */
+  private async walkPath(baseDir: string, chunks: string[], tolerant: boolean): Promise<string | undefined> {
+    let current: string = baseDir;
+    let items: string[] = await this.fs.glob(`${current}/*`);
+    let matched: boolean = false;
 
-    let items: string[] = await this.fs.glob(`${games}/*`);
-    let current: string = chunks.shift();
+    for await (const chunk of chunks) {
+      const wanted: string = this.normalizeName(chunk);
+      const found: string | undefined = items.find(
+        (path: string): boolean => this.normalizeName(this.fs.basename(path)) === wanted,
+      );
 
-    while (current) {
-      for await (const path of items) {
-        const name: string = this.fs.basename(path).toLowerCase();
-
-        if (name === current) {
-          games = path;
-
-          if (!await this.fs.isFile(path)) {
-            items = await this.fs.glob(`${games}/*`);
-          }
+      if (!found) {
+        if (tolerant) {
+          continue;
         }
+
+        return undefined;
       }
 
-      current = chunks.shift();
+      matched = true;
+      current = found;
+
+      if (await this.fs.isFile(current)) {
+        return current;
+      }
+
+      items = await this.fs.glob(`${current}/*`);
     }
 
-    if (games !== gamesDir) {
-      return games;
+    return matched ? current : undefined;
+  }
+
+  /**
+   * Запасной поиск по имени последнего компонента пути.
+   *
+   * Нужен, когда имена промежуточных каталогов в ярлыке и на диске разошлись
+   * (переименованная кириллическая папка, другая раскладка архива). Импорт не
+   * должен терять игру из-за одного несовпавшего сегмента.
+   */
+  private async findPathByBasename(baseDir: string, filename: string): Promise<string | undefined> {
+    const wanted: string = this.normalizeName(filename);
+
+    if (!wanted) {
+      return undefined;
     }
 
-    return;
+    const candidates: string[] = await this.fs.glob(`${baseDir}/**/*`);
+    const files: string[] = [];
+
+    for await (const path of candidates) {
+      if (this.normalizeName(this.fs.basename(path)) !== wanted) {
+        continue;
+      }
+
+      if (await this.fs.isFile(path)) {
+        return path;
+      }
+
+      files.push(path);
+    }
+
+    // Ярлык может указывать на каталог, а не на exe: он тоже валиден.
+    return files[0];
+  }
+
+  private async findGamePath(pathExe: string): Promise<string> {
+    const kernel: Kernel = this.kernels.getKernel();
+    const gamesDir: string = await kernel.getGamesDir();
+    const chunks: string[] = this.splitWindowsPath(pathExe);
+    const filename: string = chunks[chunks.length - 1] || '';
+
+    // Игры ProteWine живут в `data/games` (в prefix — symlink `Games`).
+    const gamesPath: string | undefined = await this.walkPath(gamesDir, chunks, true);
+
+    if (gamesPath && await this.fs.isFile(gamesPath)) {
+      return gamesPath;
+    }
+
+    // Игра могла быть установлена внутри prefix (`C:\Program Files\...`):
+    // строгий обход по drive_c находит точный exe по тем же компонентам.
+    const driveC: string = await kernel.getDriveCDir();
+    const drivePath: string | undefined = await this.walkPath(driveC, chunks, false);
+
+    if (drivePath && await this.fs.isFile(drivePath)) {
+      return drivePath;
+    }
+
+    // Имена каталогов в ярлыке и на диске разошлись (переименованная папка
+    // или exe): последняя попытка — поиск по имени файла в каталоге игр.
+    const renamed: string | undefined = await this.findPathByBasename(gamesDir, filename);
+
+    if (renamed) {
+      return renamed;
+    }
+
+    // Ярлык может указывать на каталог, а не на исполняемый файл.
+    return gamesPath || drivePath;
   }
 
   private isExistLink(link: LinkInfoData, links: LinkInfoData[]): boolean {
     for (const item of links) {
-      if (item.title === link.title && item.filename === link.filename && item.arguments === link.arguments) {
+      if (
+        this.normalizeName(item.title) === this.normalizeName(link.title)
+        && this.normalizeName(item.filename) === this.normalizeName(link.filename)
+        && item.arguments === link.arguments
+      ) {
         return true;
       }
     }
@@ -483,24 +583,33 @@ export default class LinkInfo extends AbstractModule {
 
     for await (const paths of [usersPaths, gamesPaths]) {
       for await (const path of paths) {
-        const link: LinkInfoData = await this.parseFile(path);
+        try {
+          const link: LinkInfoData = await this.parseFile(path);
 
-        if (link) {
-          link.path = await this.findGamePath(link.path);
+          if (link) {
+            link.path = await this.findGamePath(link.path);
 
-          if (link.path && !this.isExistLink(link, links)) {
-            links.push(link);
+            if (link.path && !this.isExistLink(link, links)) {
+              links.push(link);
+            }
           }
+        } catch (error: unknown) {
+          // Один битый .lnk не должен обнулять весь результат импорта.
+          console.error('[ProteWine] link parse failed:', path, Utils.formatError(error));
         }
       }
     }
 
     for await (const path of gamesListPaths) {
       if (await fs.isDirectory(path)) {
-        const link: LinkInfoData = await this.findAutoLink(path);
+        try {
+          const link: LinkInfoData = await this.findAutoLink(path);
 
-        if (link && !this.isExistLink(link, links)) {
-          links.push(link);
+          if (link && !this.isExistLink(link, links)) {
+            links.push(link);
+          }
+        } catch (error: unknown) {
+          console.error('[ProteWine] auto link failed:', path, Utils.formatError(error));
         }
       }
     }

@@ -163,6 +163,34 @@ ${container}`;
     return this.config?.game.path;
   }
 
+  /**
+   * Путь к файлу игры на диске хоста.
+   *
+   * `game.path` хранится как путь внутри drive_c (`/Games/<игра>/game.exe`),
+   * причём `/Games` — это symlink на `<root>/data/games`. Прямая склейка
+   * `<root>/data/games` + `game.path` давала `<root>/data/games/Games/...`:
+   * файла там нет, извлечение иконки из exe молча пропускалось. Каталог игр
+   * заменяем на настоящий путь, остальные каталоги (`/Program Files/...`)
+   * берём из drive_c текущего kernel.
+   */
+  public async getExeFile(): Promise<string | undefined> {
+    const gamePath: string = (this.config?.game?.path || '')
+      .replace(/\\/g, '/')
+      .trim();
+
+    if (!gamePath || !_.startsWith(gamePath, '/')) {
+      return undefined;
+    }
+
+    const chunks: string[] = _.trimStart(gamePath, '/').split('/');
+
+    if ('Games' === chunks[0]) {
+      return `${await this.appFolders.getGamesDir()}/${chunks.slice(1).join('/')}`;
+    }
+
+    return `${await this.app.getKernels().getKernel().getDriveCDir()}/${chunks.join('/')}`;
+  }
+
   public getEnv(): EnvType {
     return this.env || {};
   }
