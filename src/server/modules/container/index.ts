@@ -40,7 +40,7 @@ export default class Container extends AbstractModule {
   /**
    * Каталог `wine/` появляется при инициализации приложения позже создания
    * kernel, поэтому runtime разрешается лениво: `init()` только создаёт объект,
-   * а `getCmd()`/`isAvailable()` перечитывают `toolmanifest.vdf` и ищут контейнер.
+   * а `getCmd()`/`isAvailable()` заново ищут контейнер.
    */
   public async init(): Promise<any> {
     const runtime: SteamRuntime = await this.getRuntime();
@@ -62,16 +62,10 @@ export default class Container extends AbstractModule {
     return await runtime.exists();
   }
 
-  /** Нужен ли контейнер активному kernel (Proton с `require_tool_appid`). */
-  public async isRequired(): Promise<boolean> {
-    const runtime: SteamRuntime = await this.getRuntime();
-    return await runtime.isRequired();
-  }
-
   /**
    * Установка контейнера как задание: `RUN`/`PROGRESS`/`EXIT` идут в попап,
    * поэтому скачивание видно так же, как скачивание Wine/Proton. `EXIT`
-   * отправляется всегда, в том числе когда runtime не требуется или уже есть.
+   * отправляется всегда, в том числе когда runtime уже есть.
    */
   public async installRuntime(): Promise<boolean> {
     const runtime: SteamRuntime = await this.getRuntime();
@@ -79,7 +73,7 @@ export default class Container extends AbstractModule {
     try {
       await runtime.resolve();
 
-      if (!await runtime.isRequired() || await runtime.exists()) {
+      if (await runtime.exists()) {
         return true;
       }
 
@@ -105,12 +99,13 @@ export default class Container extends AbstractModule {
     }
   }
 
+  /**
+   * Любая команда Wine/Proton оборачивается в steamrt4 (`runtime.getCmd()`).
+   * Если контейнера нет, `getCmd()` попробует его установить и выдаст явную
+   * ошибку; молчаливый запуск без runtime'а невозможен.
+   */
   public async getCmd(cmd: string): Promise<string> {
     const runtime: SteamRuntime = await this.getRuntime();
-
-    if (!await runtime.isRequired()) {
-      return cmd;
-    }
 
     return await runtime.getCmd(cmd);
   }

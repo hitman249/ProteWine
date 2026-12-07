@@ -180,20 +180,20 @@ export class App {
   }
 
   /**
-   * Порядок старта: runner -> Steam runtime -> prefix. Runtime обязан быть
-   * скачан до создания prefix, потому что команды Proton идут через
-   * `<runtime>/run`, а `Tasks` держит одно текущее задание: параллельный
+   * Порядок старта: Steam runtime (steamrt4) -> runner -> prefix. Runtime не
+   * зависит от установленного Wine: он обязан быть до установки раннера,
+   * потому что `Repositories.setWineVersion()` запускает `wine --version`
+   * внутри контейнера. `Tasks` держит одно текущее задание: параллельный
    * запуск игры или prefix убил бы показ прогресса скачивания.
    */
   private async startup(): Promise<void> {
     try {
-      await this.installRunnerIfMissing();
-
       if (!await this.ensureSteamRuntime()) {
         this.PREFIX.sendFailed('Steam runtime installation failed.');
         return;
       }
 
+      await this.installRunnerIfMissing();
       await this.preparePrefix();
     } catch (error: unknown) {
       const message: string = Utils.formatError(error);
@@ -203,9 +203,9 @@ export class App {
   }
 
   /**
-   * Автоустановка Wine была единственным шагом, который создавал runner при
-   * пустом `wine/`. Вынесена из `init()`, чтобы попап прогресса открывался
-   * на том же стартовом задании, что и скачивание Steam runtime.
+   * Автоустановка Wine при пустом `wine/`. Стартовая последовательность
+   * (runtime → runner → prefix) держит один слот `Tasks`, поэтому прогресс
+   * каждого шага виден в одном попапе.
    */
   private async installRunnerIfMissing(): Promise<void> {
     if (await this.KERNELS.getKernel().existDir()) {
@@ -236,15 +236,12 @@ export class App {
 
   /**
    * Скачивание Steam runtime видимыми событиями задания. `false` означает,
-   * что контейнер нужен, но установить его не удалось: prefix в таком
-   * состоянии создать нельзя, и попап должен показать причину.
+   * что контейнер обязателен, но установить его не удалось: без runtime
+   * нельзя ни проверить версию нового runner'а, ни создать prefix, и попап
+   * должен показать причину.
    */
   private async ensureSteamRuntime(): Promise<boolean> {
     const container = this.KERNELS.getKernel().getContainer();
-
-    if (!await container.isRequired()) {
-      return true;
-    }
 
     if (await container.isAvailable()) {
       return true;

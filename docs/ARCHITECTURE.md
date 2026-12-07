@@ -125,10 +125,16 @@ DXVK, VKD3D, D7VK, GXVK и версией Wine/Proton. Данные собира
 compatibility; на Wayland — `eglinfo`),
 `Driver.getVram()` (`nvidia-smi`, `mem_info_vram_total`, затем `lspci -v`),
 метаданные установленных DXVK/VKD3D/D7VK/GXVK и `Kernels.getRunnerInfo()`.
-Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) ставит
-`github-dll-plugin.ts`: он берёт последний релиз GitHub (`/releases/latest`),
-распаковывает zip и копирует DLL из `x32/` в `syswow64`, из `x64/` — в
-`system32`; версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
+DXVK ставится напрямую из релизов GitHub, а не через winetricks:
+`github-dll-plugin.ts` берёт последний релиз (`/releases/latest`), распаковывает
+архив и копирует DLL из `x32/` в `syswow64`, из `x64/` — в `system32`.
+Перед установкой `Dxvk` читает версию Vulkan из ICD-манифестов
+(`Driver.getVulkanVersion()`): при API 1.2 и ниже выбирается
+`pythonlover02/dxvk-sarek`, иначе `doitsujin/dxvk`; выбранный репозиторий
+пишется в метаданные `plugins.dxvk.source`, поэтому Updates переустанавливает
+плагин при смене варианта, даже если номера версий совпали. Плагины D7VK
+(`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют тот же
+механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
 Карточка красится последней, поэтому её нельзя перекрыть. Зоны занятого
 пространства (`src/client/modules/overlap.svelte.ts`) — полоса корневых
 пунктов меню (`top: 110`, высота 170), выехавшая панель выбора (300 px справа)
@@ -156,6 +162,30 @@ Proton 6.3 (1580130), скачивает манифесты и чанки с CDN
 исполняемый бит, `setWineVersion()` пишет версию, а `prepareAddons()` обновляет
 Mono/Gecko для нового runner'а. Если CM/CDN недоступен, секция Steam показывает Proton, уже
 установленные в библиотеке Steam.
+
+## Steam runtime (steamrt4)
+
+Все команды Wine и Proton выполняются внутри Steam Linux Runtime 4.0
+(`steamrt4`): `Container.getCmd()` оборачивает их в
+`"<runtime>/run" -- <cmd>`. Контейнер нужен Proton (вне его `proton` script
+падает на `STEAM_COMPAT_CLIENT_INSTALL_PATH`, а winex11 не находит freetype),
+и обязателен для обычного Wine, чтобы оба раннера работали в одном окружении.
+Суит выбирается архитектурой машины (`steamrt4` для amd64,
+`steamrt4-arm64` для arm64), а не `require_tool_appid` из
+`wine/toolmanifest.vdf`.
+
+`SteamRuntime` ищет контейнер в `PROTEWINE_STEAMRT`, `<root>/bin/<suite>`,
+`<root>/<suite>`, `~/.local/share/ProteWine/steamrt/<suite>` и в
+`SteamLinuxRuntime*` библиотеки Steam. Если контейнера нет, `App.startup()`
+скачивает образ с `repo.steampowered.com` (канал `latest-public-stable`),
+сверяет `SHA256SUMS` и распаковывает его в managed-каталог; прогресс идёт
+заданием `Tasks.installSteamRuntime()`. Порядок старта: Steam runtime →
+runner → prefix. Runtime не зависит от установленного Wine и нужен ещё до
+установки раннера: `Repositories.setWineVersion()` запускает
+`wine --version`, а эта команда уже оборачивается в контейнер. Без runtime
+нельзя ни проверить версию нового runner'а, ни создать prefix.
+Отсутствующий runtime даёт явную ошибку в `getCmd()` с
+`steam://install/<appid>`, а не молчаливый запуск без библиотек runtime'а.
 
 ## Архитектура
 

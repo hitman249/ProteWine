@@ -9,51 +9,32 @@ import type {Progress} from '../archiver';
 import type {CoreProgress, CoreStat} from '../../../types/core';
 
 /**
- * Steam Linux Runtime: контейнер, без которого Proton не запускается.
+ * Steam Linux Runtime (steamrt4): контейнер, без которого Wine и Proton не
+ * запускаются.
  *
  * Proton (`proton` script) требует переменную `STEAM_COMPAT_CLIENT_INSTALL_PATH`
  * и библиотеки runtime'а: вне контейнера wine не находит `libfreetype.so.6` для
  * win32u и драйвер winex11 не загружается (`nodrv_CreateWindow`). Поэтому все
  * команды Proton оборачиваются в `<runtime>/run -- <cmd>`.
  *
- * Конкретный runtime определяется по `require_tool_appid` из
- * `wine/toolmanifest.vdf` — Proton GE 11 собирается под SteamRT 4.0
- * (appid 4183110, Python 3.13), а sniper 3.0 (appid 1628350, Python 3.9)
- * падает на `from typing import Self` при импорте `vulkan.py`.
+ * Контейнер steamrt4 обязателен и для обычного Wine: Proton и Wine должны
+ * запускаться в одном и том же окружении, поэтому суит выбирается по
+ * архитектуре машины, а не по `require_tool_appid` из `wine/toolmanifest.vdf`.
+ * Старые сборки Proton просили sniper/soldier, но steamrt4 (Debian 13,
+ * Python 3.13) запускает и их, а sniper 3.0 с Python 3.9 падает на
+ * `from typing import Self` при импорте `vulkan.py`.
  */
 export enum SteamRuntimeSuite {
-  SCOUT = 'scout',
-  SOLDIER = 'soldier',
-  SNIPER = 'sniper',
-  SNIPER_ARM64 = 'sniper-arm64',
   STEAMRT4 = 'steamrt4',
   STEAMRT4_ARM64 = 'steamrt4-arm64',
-  STEAMRT5 = 'steamrt5',
-  STEAMRT5_ARM64 = 'steamrt5-arm64',
 }
 
-/** appid инструмента Steam, который требует `toolmanifest.vdf`. */
-export enum SteamRuntimeTool {
-  SCOUT = '1070560',
-  SOLDIER = '1391110',
-  SNIPER = '1628350',
-  SNIPER_ARM64 = '3810310',
-  STEAMRT4 = '4183110',
-  STEAMRT4_ARM64 = '4185400',
-  STEAMRT5 = '4185420',
-  STEAMRT5_ARM64 = '4185440',
-}
+/** appid steamrt4 в Steam: нужен только для fallback `steam://install/<appid>`. */
+const STEAMRT4_TOOL_ID: string = '4183110';
+const STEAMRT4_ARM64_TOOL_ID: string = '4185400';
 
-const TOOL_SUITES: {[toolId: string]: SteamRuntimeSuite} = {
-  [SteamRuntimeTool.SCOUT]: SteamRuntimeSuite.SCOUT,
-  [SteamRuntimeTool.SOLDIER]: SteamRuntimeSuite.SOLDIER,
-  [SteamRuntimeTool.SNIPER]: SteamRuntimeSuite.SNIPER,
-  [SteamRuntimeTool.SNIPER_ARM64]: SteamRuntimeSuite.SNIPER_ARM64,
-  [SteamRuntimeTool.STEAMRT4]: SteamRuntimeSuite.STEAMRT4,
-  [SteamRuntimeTool.STEAMRT4_ARM64]: SteamRuntimeSuite.STEAMRT4_ARM64,
-  [SteamRuntimeTool.STEAMRT5]: SteamRuntimeSuite.STEAMRT5,
-  [SteamRuntimeTool.STEAMRT5_ARM64]: SteamRuntimeSuite.STEAMRT5_ARM64,
-};
+/** Архитектура, для которой нужен arm64-образ того же суита. */
+const ARM64_ARCH: string = 'arm64';
 
 /** Явный override пути к контейнеру; нужен, если runtime лежит вне `<root>/bin`. */
 const STEAMRT_ENV: string = 'PROTEWINE_STEAMRT';
@@ -77,23 +58,8 @@ type SteamRuntimeImage = {
  * anonymous login получает "App 4183110 is not available from this account"
  * (приложение `ownersonly`). Valve публикует тот же образ контейнера на
  * repo.steampowered.com; оттуда он скачивается без Steam-клиента и логина.
- *
- * Для scout (`steamrt`) и steamrt5 публичных образов в этом репозитории нет:
- * такие суиты остаются на установке через Steam-клиент.
  */
 const SUITE_IMAGES: {[suite: string]: SteamRuntimeImage} = {
-  [SteamRuntimeSuite.SOLDIER]: {
-    repository: 'steamrt2',
-    archive: 'SteamLinuxRuntime_soldier.tar.xz',
-  },
-  [SteamRuntimeSuite.SNIPER]: {
-    repository: 'steamrt3',
-    archive: 'SteamLinuxRuntime_sniper.tar.xz',
-  },
-  [SteamRuntimeSuite.SNIPER_ARM64]: {
-    repository: 'steamrt3',
-    archive: 'SteamLinuxRuntime_sniper.tar.xz',
-  },
   [SteamRuntimeSuite.STEAMRT4]: {
     repository: 'steamrt4',
     archive: 'SteamLinuxRuntime_4.tar.xz',
@@ -105,13 +71,11 @@ const SUITE_IMAGES: {[suite: string]: SteamRuntimeImage} = {
 };
 
 /**
- * В `VERSIONS.txt` arm64-образы названы базовым суитом (`steamrt4`), а не
+ * В `VERSIONS.txt` arm64-образ назван базовым суитом (`steamrt4`), а не
  * `steamrt4-arm64`. Поэтому строка версии проверяется по базовому имени.
  */
 const SUITE_VERSION_NAMES: {[suite: string]: SteamRuntimeSuite} = {
-  [SteamRuntimeSuite.SNIPER_ARM64]: SteamRuntimeSuite.SNIPER,
   [SteamRuntimeSuite.STEAMRT4_ARM64]: SteamRuntimeSuite.STEAMRT4,
-  [SteamRuntimeSuite.STEAMRT5_ARM64]: SteamRuntimeSuite.STEAMRT5,
 };
 
 export default class SteamRuntime {
@@ -128,8 +92,7 @@ export default class SteamRuntime {
   private readonly command: Command;
   private readonly network: Network;
 
-  private toolId: string | undefined;
-  private suite: SteamRuntimeSuite | null | undefined;
+  private suite: SteamRuntimeSuite | undefined;
   private path: string | undefined;
   private lastDownloadPercent: number | undefined;
   private lastExtractPercent: number | undefined;
@@ -146,7 +109,7 @@ export default class SteamRuntime {
    * Здесь контейнер только разрешается. Скачивание запускает `App.startup()`
    * через `Tasks.installSteamRuntime()`: прогресс установки должен идти
    * событиями задания в попап, а не молча в консоль. `getCmd()` по-прежнему
-   * ждёт общий `SteamRuntime.INSTALLS`, поэтому запуск Proton не обгоняет
+   * ждёт общий `SteamRuntime.INSTALLS`, поэтому запуск игры не обгоняет
    * установку контейнера.
    */
   public async init(): Promise<void> {
@@ -156,28 +119,13 @@ export default class SteamRuntime {
   /**
    * Разрешение ленивое и повторяемое: каталог `wine/` появляется позже, чем
    * создаётся kernel, а пользователь может доустановить контейнер во время
-   * работы. Кэшируются только tool id и найденный путь; путь перепроверяется
-   * при каждом `resolve()`, поэтому удалённый runtime не остаётся «найденным».
+   * работы. Суит фиксирован архитектурой, кэшируется только найденный путь;
+   * путь перепроверяется при каждом `resolve()`, поэтому удалённый runtime не
+   * остаётся «найденным».
    */
   public async resolve(): Promise<void> {
-    if (undefined === this.toolId) {
-      const toolId: string | undefined = await this.readToolId();
-
-      if (undefined !== toolId) {
-        this.toolId = toolId;
-      }
-    }
-
-    if (undefined === this.toolId) {
-      return;
-    }
-
     if (undefined === this.suite) {
-      this.suite = this.toolId ? TOOL_SUITES[this.toolId] ?? null : null;
-    }
-
-    if (!this.suite) {
-      return;
+      this.suite = this.resolveSuite();
     }
 
     // Кэшированный путь мог исчезнуть или перестать быть нужным суитом:
@@ -196,18 +144,12 @@ export default class SteamRuntime {
     }
   }
 
-  private async readToolId(): Promise<string | undefined> {
-    const manifest: string = `${await this.appFolders.getWineDir()}/toolmanifest.vdf`;
-
-    if (!await this.fs.isFile(manifest)) {
-      return undefined;
-    }
-
-    const contents: string = await this.fs.fileGetContents(manifest);
-    const match: RegExpMatchArray | null = contents.match(/"require_tool_appid"\s+"(\d+)"/);
-
-    // Манифест есть, но контейнер не требуется (обычная сборка Wine).
-    return match ? match[1] : '';
+  /**
+   * Суит выбирается по архитектуре машины, а не по манифесту Proton: amd64 —
+   * `steamrt4`, arm64 — его arm64-образ (тот же суит в `VERSIONS.txt`).
+   */
+  private resolveSuite(): SteamRuntimeSuite {
+    return ARM64_ARCH === core.os.getArch() ? SteamRuntimeSuite.STEAMRT4_ARM64 : SteamRuntimeSuite.STEAMRT4;
   }
 
   /** Каталоги-кандидаты: переносимый `<root>/bin/<suite>` и Steam-клиент. */
@@ -225,8 +167,8 @@ export default class SteamRuntime {
 
     const home: string = await this.system.getHomeDir();
 
-    // Скачанный приложением контейнер кладётся в отдельный подкаталог суита:
-    // так steamrt4 и sniper могут сосуществовать без перезаписи.
+    // Скачанный приложением контейнер кладётся в подкаталог суита: так
+    // steamrt4 и его arm64-образ могут сосуществовать без перезаписи.
     candidates.push(`${home}${STEAMRT_MANAGED_DIR}/${this.suite}`);
 
     const steamDirs: string[] = [
@@ -269,7 +211,7 @@ export default class SteamRuntime {
 
   /**
    * Готовность контейнера: есть исполняемый `run` и `VERSIONS.txt`, в котором
-   * runtime назван нужной версией (`steamrt4`, `sniper`, `soldier`, `scout`).
+   * runtime назван нужным суитом (`steamrt4`; у arm64-образа — базовое имя).
    */
   private async isRuntimeOfSuite(path: string, suite: SteamRuntimeSuite): Promise<boolean> {
     if (!await this.fs.isDirectory(path)) {
@@ -320,13 +262,6 @@ export default class SteamRuntime {
     return await this.isRuntimeOfSuite(this.path, this.suite);
   }
 
-  /** Нужен ли контейнер: Proton с известным `require_tool_appid`. */
-  public async isRequired(): Promise<boolean> {
-    await this.resolve();
-
-    return Boolean(this.suite);
-  }
-
   /**
    * Возвращает `true`, если контейнер готов. Ошибки скачивания логируются и
    * не вылетают из `install()`: отсутствующий runtime даст явную ошибку уже в
@@ -372,7 +307,7 @@ export default class SteamRuntime {
   private async installOnce(onProgress?: (value: Progress) => void): Promise<boolean> {
     await this.resolve();
 
-    if (!this.suite || !this.toolId) {
+    if (!this.suite) {
       return false;
     }
 
@@ -390,12 +325,21 @@ export default class SteamRuntime {
       return true;
     }
 
+    const toolId: string = this.getToolId();
+
     if (await this.system.existsCommand('steam')) {
-      console.log(`[steam-runtime] falling back to Steam: steam://install/${this.toolId}`);
-      await this.command.exec(`steam steam://install/${this.toolId} &`);
+      console.log(`[steam-runtime] falling back to Steam: steam://install/${toolId}`);
+      await this.command.exec(`steam steam://install/${toolId} &`);
     }
 
     return false;
+  }
+
+  /** appid суита в Steam для fallback-установки и текста ошибки. */
+  private getToolId(): string {
+    return SteamRuntimeSuite.STEAMRT4_ARM64 === this.suite
+      ? STEAMRT4_ARM64_TOOL_ID
+      : STEAMRT4_TOOL_ID;
   }
 
   /**
@@ -635,7 +579,7 @@ export default class SteamRuntime {
     return this.path ?? null;
   }
 
-  /** Имя суита для сообщений задания (`steamrt4`, `sniper`, ...). */
+  /** Имя суита для сообщений задания (`steamrt4` или `steamrt4-arm64`). */
   public async getSuite(): Promise<SteamRuntimeSuite | null> {
     await this.resolve();
 
@@ -645,8 +589,8 @@ export default class SteamRuntime {
   public async getCmd(cmd: string): Promise<string> {
     await this.resolve();
 
-    // Запуск Proton обязан ждать фоновую установку, иначе `run` ещё не готов
-    // и приложение запустит игру в голом Wine.
+    // Запуск обязан ждать фоновую установку, иначе `run` ещё не готов и
+    // приложение запустит игру в голом Wine без библиотек контейнера.
     if (!await this.exists()) {
       await this.install();
       await this.resolve();
@@ -655,10 +599,10 @@ export default class SteamRuntime {
     if (undefined === this.path || !this.suite || !await this.exists()) {
       const root: string = await this.appFolders.getRootDir();
       const home: string = await this.system.getHomeDir();
-      const suite: string = this.suite ?? 'unknown';
+      const suite: string = this.suite ?? SteamRuntimeSuite.STEAMRT4;
 
       throw new Error(
-        `Steam runtime ${suite} не найден (steam://install/${this.toolId || '?'}). ` +
+        `Steam runtime ${suite} не найден (steam://install/${this.getToolId()}). ` +
         `Установите контейнер в Steam или положите его в ${root}/bin/${suite} ` +
         `либо в ${home}${STEAMRT_MANAGED_DIR}/${suite}.`
       );

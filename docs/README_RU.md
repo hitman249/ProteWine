@@ -17,6 +17,7 @@
   <a href="https://github.com/hitman249/ProteWine/releases/latest"><b>Скачать</b></a> ·
   <a href="https://github.com/hitman249/ProteWine/issues">Сообщить о проблеме</a> ·
   <a href="https://t.me/protewine">Telegram</a> ·
+  <a href="https://t.me/StartWine">StartWine</a> ·
   <a href="https://boosty.to/protewine">Boosty</a>
 </p>
 
@@ -49,11 +50,11 @@ ProteWine работает только на Linux. На Windows и macOS он �
 | Распакованный исполняемый файл внутри | около 26 МБ |
 | Сборка Wine после распаковки | около 280 МБ |
 | Сборка Proton после распаковки | 1–2 ГБ |
-| Steam runtime, если он нужен Proton | около 700 МБ |
+| Steam runtime (`steamrt4`), нужен любой сборке Wine и Proton | около 700 МБ |
 | Окружение Windows после первой настройки | около 250–300 МБ |
 | ProteWine в главном меню | **около 200 МБ оперативной памяти** |
 
-Обычная настройка с Wine занимает около 1 ГБ до установки игр. Настройка с Proton и Steam runtime может занять около 3 ГБ. Игры, сохранения и скачанные установщики — сверху.
+Обычная настройка с Wine занимает около 1,7 ГБ до установки игр. Настройка с Proton и тем же runtime может занять около 3 ГБ. Игры, сохранения и скачанные установщики — сверху.
 
 Цифра по памяти относится только к самому ProteWine. Wine, игра и драйвер видеокарты добавляют свою память. Точное значение зависит от драйвера GPU и анимированного фона: на тестовой системе с программной отрисовкой было около 190–205 МБ. Для комфортной работы лучше иметь хотя бы 250 МБ свободной оперативной памяти.
 
@@ -84,7 +85,7 @@ chmod +x start
 
 ### Первый запуск
 
-При первом запуске ProteWine создаёт свои папки и скачивает всё необходимое: вспомогательные инструменты, сборку Wine и файлы для окружения Windows. Для Proton он может дополнительно скачать Steam runtime — компоненты, которые нужны Proton. Это может занять несколько минут, поэтому не закрывайте окно, пока не закончится показ прогресса.
+При первом запуске ProteWine создаёт свои папки и скачивает всё необходимое: вспомогательные инструменты, сборку Wine, Steam runtime (`steamrt4`) и файлы для окружения Windows. Это может занять несколько минут, поэтому не закрывайте окно, пока не закончится показ прогресса.
 
 После этого появляется главное меню. Следующие запуски намного быстрее и не требуют заново скачивать всё целиком.
 
@@ -110,14 +111,14 @@ chmod +x start
 | **Storage** | Ваши игры: запуск, управление, добавление новых игр, выход из программы |
 | **Prefix** | Смена сборки Wine/Proton, установка плагинов, настройки, инструменты Windows, сброс окружения Windows |
 | **Layers** | Сохранение подготовленного окружения Windows и его повторное использование для других игр |
-| **Updates** | Обновление самого ProteWine и графических компонентов DXVK, VKD3D Proton, D7VK и GXVK |
+| **Updates** | Обновление самого ProteWine и графических компонентов DXVK (включая DXVK-Sarek для Vulkan 1.2 и ниже), VKD3D Proton, D7VK и GXVK |
 
 ### Prefix
 
 В разделе `Prefix` настраивается окружение Windows:
 
 - **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging и Steam Proton), а также напрямую из Steam. Сборки Steam скачиваются с контент-серверов Valve.
-- **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое.
+- **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое. DXVK ставится напрямую из своих релизов на GitHub; на Vulkan 1.2 и ниже ProteWine вместо него ставит DXVK-Sarek из `pythonlover02/dxvk-sarek`.
 - **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.
 - **Registry** — открывает `regedit` для редактирования реестра Windows.
@@ -189,9 +190,9 @@ GPUI_WGPU_BACKENDS=gl ./start
 
 Проверьте `data/cache/update.log`. ProteWine предлагает обновление только тогда, когда релиз на GitHub новее установленной версии.
 
-**Вы выбрали сборку Proton, которой нужен Steam runtime, доступный только через Steam.**
+**ProteWine останавливается с ошибкой `Steam runtime steamrt4 не найден`.**
 
-Установите клиент Steam и runtime, который он предложит, или выберите сборку Wine/Proton, которую ProteWine может подготовить сам.
+Любая сборка Wine и Proton запускается внутри Steam runtime `steamrt4`; без него окружение Windows создать нельзя. Дайте ProteWine скачать контейнер или положите готовый в `<папка приложения>/bin/steamrt4` либо в `~/.local/share/ProteWine/steamrt/steamrt4`. Если автоматическое скачивание не удалось, а Steam установлен, можно выполнить `steam steam://install/4183110`.
 
 ## На чём написан проект
 
@@ -220,6 +221,7 @@ npm run typecheck                # проверяет TypeScript и Svelte
 - [GitHub Releases](https://github.com/hitman249/ProteWine/releases) — скачивание и история версий
 - [GitHub Issues](https://github.com/hitman249/ProteWine/issues) — сообщения об ошибках и вопросы
 - [Telegram](https://t.me/protewine) — общение с другими пользователями
+- [StartWine](https://t.me/StartWine) - сообщество
 - [Boosty](https://boosty.to/protewine) и [пожертвования](https://boosty.to/protewine/donate) — поддержка проекта
 
 ## Лицензия

@@ -9,8 +9,8 @@ import {DllOverrides} from '../kernels/wine-dll-overrides';
 const RELEASES_API: string = 'https://api.github.com/repos';
 
 /**
- * Ассеты D7VK и GXVK упакованы в zip. Остальные расширения оставлены на
- * случай, если проект сменит упаковку релиза на tar-архив.
+ * Ассеты DXVK, Sarek, D7VK и GXVK упакованы в zip или tar. Остальные
+ * расширения оставлены на случай, если проект сменит упаковку релиза.
  */
 const RELEASE_ARCHIVE_EXTENSIONS: string[] = ['.zip', '.tar.gz', '.tgz', '.tar.xz', '.tar.zst'];
 
@@ -35,6 +35,8 @@ export type PluginRelease = {
   version: string,
   assetUrl: string,
   filename: string,
+  /** Репозиторий `owner/repo`, из которого взят релиз (у DXVK зависит от Vulkan). */
+  repository: string,
 };
 
 export type PluginDllGroup = {
@@ -44,7 +46,8 @@ export type PluginDllGroup = {
 
 /**
  * Плагины, которые ProteWine ставит не через winetricks, а копированием DLL
- * из последнего GitHub-релиза: D7VK и GXVK.
+ * из последнего GitHub-релиза: DXVK (либо DXVK-Sarek при старом Vulkan),
+ * D7VK и GXVK.
  *
  * Установка повторяет ручную инструкцию DXVK: DLL из `x64/` идут в
  * `drive_c/windows/system32` (64-битная часть prefix), DLL из `x32/` — в
@@ -71,6 +74,35 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
   /** Включён ли пункт в настройках; реализация читает свой ключ `settings`. */
   protected abstract isEnabled(): boolean;
 
+  /**
+   * Репозиторий последнего релиза. По умолчанию постоянный `repository`;
+   * DXVK переопределяет выбор пары `doitsujin/dxvk` / `dxvk-sarek` по
+   * версии Vulkan.
+   */
+  protected async getRepository(): Promise<string> {
+    return this.repository;
+  }
+
+  /** Строка журнала установки; у DXVK в неё добавляется выбранный репозиторий. */
+  protected getInstallMessage(release: PluginRelease): string {
+    return `Install "${this.name}" ${release.version}.`;
+  }
+
+  /**
+   * Запись версии в метаданные. Вызывается после успешного копирования DLL;
+   * DXVK дописывает сюда выбранный репозиторий.
+   */
+  protected async writeMetadata(release: PluginRelease): Promise<void> {
+    await this.setMetadata(this.code, release.version);
+  }
+
+  /**
+   * Дополнительные действия после раскладки DLL. Временный каталог ещё
+   * существует, поэтому отсюда можно забрать файлы самого релиза (`dxvk.conf`).
+   */
+  protected async afterDllCopy(tmpDir: string, release: PluginRelease): Promise<void> {
+  }
+
   public async isRequired(): Promise<boolean> {
     return !(!this.isEnabled() || await this.getVersion());
   }
@@ -87,8 +119,8 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
   }
 
   /**
-   * D7VK и GXVK — форки DXVK и читают общий `dxvk.conf`, поэтому каталоги
-   * логов и кэша шейдеров те же, что у DXVK.
+   * DXVK, D7VK и GXVK используют общий `dxvk.conf`, поэтому каталоги логов и
+   * кэша шейдеров те же, что у DXVK.
    */
   public async getEnv(): Promise<EnvType> {
     return {
@@ -118,18 +150,19 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
 
     try {
       const release: PluginRelease = await this.getRelease();
-      this.onLog(KernelEvent.LOG, `Install "${this.name}" ${release.version}.`);
+      this.onLog(KernelEvent.LOG, this.getInstallMessage(release));
 
       const tmpDir: string = await this.downloadRelease(release);
 
       try {
         const groups: PluginDllGroup[] = await this.collectDlls(tmpDir);
         await this.copyDlls(groups);
+        await this.afterDllCopy(tmpDir, release);
       } finally {
         await this.fs.rm(tmpDir);
       }
 
-      await this.setMetadata(this.code, release.version);
+      await this.writeMetadata(release);
       this.version = release.version;
     } finally {
       this.unbindEvents();
@@ -173,15 +206,17 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
 
   /**
    * Последний опубликованный релиз GitHub: тег и первый архивный ассет.
-   * `/releases/latest` не возвращает черновики и prerelease-сборки.
+   * `/releases/latest` не возвращает черновики и prerelease-сборки. Кэш
+   * хранит и репозиторий: у DXVK он зависит от версии Vulkan.
    */
   private async getRelease(): Promise<PluginRelease> {
     if (undefined !== this.release) {
       return this.release;
     }
 
+    const repository: string = await this.getRepository();
     const release: GitHubRelease = await this.network.getJSON(
-      `${RELEASES_API}/${this.repository}/releases/latest`,
+      `${RELEASES_API}/${repository}/releases/latest`,
     ) as GitHubRelease;
 
     const tag: string = String(release?.tag_name ?? '').trim();
@@ -191,13 +226,14 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
     );
 
     if (!tag || !asset?.browser_download_url) {
-      throw new Error(`Latest release of "${this.repository}" has no installable DLL archive.`);
+      throw new Error(`Latest release of "${repository}" has no installable DLL archive.`);
     }
 
     this.release = {
       version: Utils.findVersion(tag) || tag.replace(/^v/i, ''),
       assetUrl: asset.browser_download_url,
       filename: asset.name || this.fs.basename(asset.browser_download_url),
+      repository,
     };
 
     return this.release;

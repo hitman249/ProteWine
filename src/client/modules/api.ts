@@ -40,6 +40,14 @@ type UpdatePlugin = {
   isInstalled(): Promise<boolean>,
   getVersion(): Promise<string>,
   getRemoteVersion(): Promise<string>,
+  /**
+   * Смена варианта сборки (DXVK: upstream ↔ DXVK-Sarek по версии Vulkan).
+   * Даже при совпадающих номерах версий такой плагин нужно переустановить.
+   */
+  isVariantChanged?(): Promise<boolean>,
+  /** Версия с уточнением варианта для строки `Update` (`1.14.1 (Sarek)`). */
+  getVersionLabel?(): Promise<string>,
+  getRemoteVersionLabel?(): Promise<string>,
 };
 
 class FileSystemApi {
@@ -577,11 +585,26 @@ class UpdateApi {
     const version: string = await plugin.getVersion();
     const remoteVersion: string = await plugin.getRemoteVersion();
 
-    if (!version || !remoteVersion || version === remoteVersion) {
+    if (!version || !remoteVersion) {
       return undefined;
     }
 
-    return {code, name, version, remoteVersion};
+    const variantChanged: boolean = plugin.isVariantChanged
+      ? await plugin.isVariantChanged()
+      : false;
+
+    if (version === remoteVersion && !variantChanged) {
+      return undefined;
+    }
+
+    const versionLabel: string = plugin.getVersionLabel
+      ? await plugin.getVersionLabel()
+      : version;
+    const remoteVersionLabel: string = plugin.getRemoteVersionLabel
+      ? await plugin.getRemoteVersionLabel()
+      : remoteVersion;
+
+    return {code, name, version: versionLabel, remoteVersion: remoteVersionLabel};
   }
 
   private getPluginByUpdateCode(code: string): AbstractPlugin | undefined {

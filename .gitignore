@@ -13,3 +13,4 @@ tmp/
 .agent/
 .build/
 AGENTS.override.md
+.codegraph/

@@ -17,6 +17,7 @@
   <a href="https://github.com/hitman249/ProteWine/releases/latest"><b>Download</b></a> ·
   <a href="https://github.com/hitman249/ProteWine/issues">Report a problem</a> ·
   <a href="https://t.me/protewine">Telegram</a> ·
+  <a href="https://t.me/StartWine">StartWine</a> ·
   <a href="https://boosty.to/protewine">Boosty</a>
 </p>
 
@@ -49,11 +50,11 @@ These figures are for the Rust build of ProteWine.
 | Unpacked executable inside it | about 26 MB |
 | Wine runner after unpacking | about 280 MB |
 | Proton runner after unpacking | 1–2 GB |
-| Steam runtime, if Proton needs it | about 700 MB |
+| Steam runtime (`steamrt4`), used by every Wine and Proton build | about 700 MB |
 | Windows environment after first setup | about 250–300 MB |
 | ProteWine in the main menu | **about 200 MB of RAM** |
 
-A typical Wine setup takes about 1 GB before games. A Proton setup with the Steam runtime can take about 3 GB. Games, saves and downloaded installers are extra.
+A typical Wine setup takes about 1.7 GB before games. A Proton setup with the same runtime can take about 3 GB. Games, saves and downloaded installers are extra.
 
 The memory figure is for ProteWine itself. Wine, the game and the graphics driver add their own memory. The exact figure depends on the GPU driver and the animated background: on a software-rendered test system it was about 190–205 MB. Plan for at least 250 MB of free RAM to be comfortable.
 
@@ -84,7 +85,7 @@ On a Steam Deck, do this in Desktop Mode.
 
 ### First launch
 
-On the first launch, ProteWine creates its folders and downloads what it needs: helper tools, a Wine build, and the files for the Windows environment. For Proton it may also download the additional Steam runtime that Proton needs. This can take several minutes, so keep the window open until the progress popup finishes.
+On the first launch, ProteWine creates its folders and downloads what it needs: helper tools, a Wine build, the Steam runtime (`steamrt4`), and the files for the Windows environment. This can take several minutes, so keep the window open until the progress popup finishes.
 
 After that, the main menu appears. Later launches are much faster and do not need to download everything again.
 
@@ -110,14 +111,14 @@ After that, the main menu appears. Later launches are much faster and do not nee
 | **Storage** | Your games: play them, manage them, add new ones, exit the program |
 | **Prefix** | Change the Wine/Proton build, install plugins, change settings, open Windows tools, reset the Windows environment |
 | **Layers** | Save a prepared Windows environment and reuse it for other games |
-| **Updates** | Update ProteWine itself and the graphics components DXVK, VKD3D Proton, D7VK and GXVK |
+| **Updates** | Update ProteWine itself and the graphics components DXVK (including DXVK-Sarek for Vulkan 1.2 and older), VKD3D Proton, D7VK and GXVK |
 
 ### Prefix
 
 The `Prefix` section is where the Windows environment is configured:
 
 - **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging and Steam Proton) and Steam itself. Steam builds are fetched directly from Valve's content servers.
-- **Plugins** — graphics translation (DXVK, VKD3D Proton, D7VK for Direct3D 3/5/6/7, GXVK for 3Dfx Glide), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
+- **Plugins** — graphics translation (DXVK, VKD3D Proton, D7VK for Direct3D 3/5/6/7, GXVK for 3Dfx Glide), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more. DXVK is installed directly from its GitHub releases; on Vulkan 1.2 and older ProteWine installs DXVK-Sarek from `pythonlover02/dxvk-sarek` instead.
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
 - **Registry** — opens `regedit` to edit the Windows registry.
@@ -189,9 +190,9 @@ Check `data/logs`. Per-game environment settings are in `data/configs/games/<gam
 
 Check `data/cache/update.log`. ProteWine only offers an update when the release on GitHub is newer than the installed version.
 
-**You chose a Proton build that needs a Steam runtime Valve distributes only through Steam.**
+**ProteWine stops with `Steam runtime steamrt4 не найден`.**
 
-Install the Steam client and the runtime it asks for, or choose a Wine/Proton build that ProteWine can set up by itself.
+Every Wine and Proton build runs inside the Steam runtime `steamrt4`; without it the Windows environment cannot be created. Let ProteWine download the container, or place a ready one in `<app folder>/bin/steamrt4` or `~/.local/share/ProteWine/steamrt/steamrt4`. If the automatic download failed and Steam is installed, you can also run `steam steam://install/4183110`.
 
 ## What it is written in
 
@@ -220,6 +221,7 @@ npm run typecheck                # checks TypeScript and Svelte
 - [GitHub Releases](https://github.com/hitman249/ProteWine/releases) — downloads and version history
 - [GitHub Issues](https://github.com/hitman249/ProteWine/issues) — bug reports and questions
 - [Telegram](https://t.me/protewine) — chat with other users
+- [StartWine](https://t.me/StartWine) - community
 - [Boosty](https://boosty.to/protewine) and [donations](https://boosty.to/protewine/donate) — support the project
 
 ## License
