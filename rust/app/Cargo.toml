@@ -1,6 +1,6 @@
 [package]
 name = "protewine"
-version = "1.0.25"
+version = "1.0.26"
 description = "ProteWine: один Linux-бинарь с GPUI и QuickJS"
 edition.workspace = true
 license.workspace = true

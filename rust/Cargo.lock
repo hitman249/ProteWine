@@ -4528,7 +4528,7 @@ dependencies = [
 
 [[package]]
 name = "protewine"
-version = "1.0.25"
+version = "1.0.26"
 dependencies = [
  "env_logger",
  "gpui-host",
