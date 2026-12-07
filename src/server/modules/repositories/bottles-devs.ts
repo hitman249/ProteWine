@@ -22,26 +22,21 @@ export default class BottlesDevs extends AbstractRepository {
 
     let results: ItemType[] = [];
 
-    const names: string[] = data.map((item) => (item.name || item.tag_name));
-    const sortNames: string[] = Utils.natsort(names.slice(), true);
+    for (const item of data) {
+      const asset: any = Utils.findAssetArchive(item.assets);
 
-    for (const name of sortNames) {
-      const index: number = names.indexOf(name);
-
-      if (-1 !== index) {
-        const item = data[index];
-        const asset: any = Utils.findAssetArchive(item.assets);
-        const url: string = asset.browser_download_url;
-
-        results.push({
-          name: String(item.name || item.tag_name),
-          type: 'file',
-          url,
-        });
+      if (!asset) {
+        continue;
       }
+
+      results.push({
+        name: String(item.name || item.tag_name),
+        type: 'file',
+        url: asset.browser_download_url,
+      });
     }
 
-    this.data = results;
+    this.data = this.sortItems(results);
 
     return this.data;
   }

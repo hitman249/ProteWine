@@ -136,6 +136,27 @@ compatibility; на Wayland — `eglinfo`),
 (`onlayout`) она плавно гаснет через нативный `motion` и возвращается, когда
 угол снова свободен.
 
+## Источники runner
+
+`Prefix → Runner change` собирает каталог из `src/server/modules/repositories/`:
+Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE,
+Wine LG, Lutris, Bottles, StartWine и Steam. Новые сборки стоят первыми:
+обычные списки сортируются натурально по убыванию имён, Steam — по времени
+обновления ветки, при равенстве — натурально. StartWine
+показывает имена без архивных расширений и без `-amd64`; источник — четыре
+каталога `https://startwine-launcher.ru/StartWine-data/`: `proton-ge-custom/`,
+`proton-em/`, `wine-staging/`, `wine-steam-proton/`.
+
+`Steam` не требует установленного клиента. `rust/core/src/steam.rs` открывает
+анонимную CM-сессию Valve, получает PICS для Proton Experimental (1493710) и
+Proton 6.3 (1580130), скачивает манифесты и чанки с CDN и распаковывает их в
+`wine/`; debug-ветки скрыты. Остальные официальные Proton-приложения Valve
+требуют лицензию Steam, поэтому не входят в анонимный каталог. Установку
+запускает `Repositories.installSteam()`, затем `chmodWine()` выставляет
+исполняемый бит, `setWineVersion()` пишет версию, а `prepareAddons()` обновляет
+Mono/Gecko для нового runner'а. Если CM/CDN недоступен, секция Steam показывает Proton, уже
+установленные в библиотеке Steam.
+
 ## Архитектура
 
 - `rust/runtime` — QuickJS на JS-потоке; GPUI и тяжёлые операции на worker-потоках.

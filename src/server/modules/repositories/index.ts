@@ -19,6 +19,8 @@ import WineLG from './wine-lg';
 import ProtonEM from './proton-em';
 import ProtonGeRtsp from './proton-ge-rtsp';
 import ProtonCachyOS from './proton-cachyos';
+import StartWine from './startwine';
+import Utils from '../../helpers/utils';
 
 export type ItemType = {
   name: string,
@@ -27,6 +29,9 @@ export type ItemType = {
   path?: string,
   items?: ItemType[],
 };
+
+/** Ссылка на депо Steam: `steam://<appid>/<branch>`. */
+const STEAM_SCHEME: string = 'steam://';
 
 export default class Repositories extends AbstractModule {
   private readonly KRON4EK: Kron4ek;
@@ -39,6 +44,7 @@ export default class Repositories extends AbstractModule {
   private readonly BOTTLES_DEVS: BottlesDevs;
   private readonly STEAM: Steam;
   private readonly WINE_LG: WineLG;
+  private readonly STARTWINE: StartWine;
 
   private readonly modules: AbstractRepository[] = [];
 
@@ -71,6 +77,7 @@ export default class Repositories extends AbstractModule {
     this.BOTTLES_DEVS = new BottlesDevs(appFolders, fs, network, system);
     this.STEAM = new Steam(appFolders, fs, network, system);
     this.WINE_LG = new WineLG(appFolders, fs, network, system);
+    this.STARTWINE = new StartWine(appFolders, fs, network, system);
 
     this.modules.push(
       this.KRON4EK,
@@ -82,6 +89,7 @@ export default class Repositories extends AbstractModule {
       this.WINE_GE,
       this.BOTTLES_DEVS,
       this.STEAM,
+      this.STARTWINE,
       this.WINE_LG,
     );
   }
@@ -123,63 +131,23 @@ export default class Repositories extends AbstractModule {
 
   public async install(url: string): Promise<void> {
     const progress: (value: Progress) => void = (value: Progress) => this.fireEvent(RepositoriesEvent.PROGRESS, value);
-    const isPath: boolean = await this.fs.exists(url);
     const wine: string = await this.appFolders.getWineDir();
     const filename: string = this.fs.basename(url);
 
-    const chmod: () => Promise<void> = async (): Promise<void> => {
-      const dirs: string[] = [
-        `${wine}/bin`,
-        `${wine}/proton`,
-        `${wine}/files/bin`,
-      ];
+    if (url.startsWith(STEAM_SCHEME)) {
+      await this.installSteam(url, wine);
+      return;
+    }
 
-      for await (const dir of dirs) {
-        if (await this.fs.exists(dir)) {
-          await this.fs.chmod(dir);
-        }
-      }
-    };
-
-    const removeWine: () => Promise<void> = async (): Promise<void> => {
-      if (await this.fs.exists(wine)) {
-        await this.fs.rm(wine);
-      }
-    };
-
-    const setWineVersion: () => Promise<void> = async (): Promise<void> => {
-      this.fireEvent(RepositoriesEvent.LOG, 'Update runner version.');
-
-      await this.kernels.init();
-      const version: string = await this.kernels.getKernel().version();
-
-      if (version) {
-        await this.fs.filePutContents(`${wine}/runner`, version);
-      }
-    };
-
-    /**
-     * У новой версии Wine свои mono/gecko: кэш addon'ов пересобирается сразу
-     * после смены runner'а, а не только при создании нового prefix. Иначе
-     * существующий prefix мог бы получить окно appwiz при первом запуске.
-     */
-    const prepareAddons: () => Promise<void> = async (): Promise<void> => {
-      const ready: boolean = await this.app.getWineAddons().prepare(
-        (value: Progress): void => this.fireEvent(RepositoriesEvent.PROGRESS, value),
-      );
-
-      if (!ready) {
-        this.fireEvent(RepositoriesEvent.LOG, 'Wine addons unavailable: Mono/Gecko will not be installed automatically.');
-      }
-    };
+    const isPath: boolean = await this.fs.exists(url);
 
     if (isPath) {
       this.fireEvent(RepositoriesEvent.RUN, 'Copy');
-      await removeWine();
+      await this.removeWine(wine);
       await this.fs.cp(url, wine, undefined, progress);
-      await setWineVersion();
-      await prepareAddons();
-      await chmod();
+      await this.setWineVersion(wine);
+      await this.prepareAddons();
+      await this.chmodWine(wine);
       this.fireEvent(RepositoriesEvent.EXIT);
 
       return;
@@ -214,18 +182,115 @@ export default class Repositories extends AbstractModule {
       return;
     }
 
-    await removeWine();
+    await this.removeWine(wine);
     await this.fs.mv(path, wine, undefined, progress);
 
     if (await this.fs.exists(dest)) {
       await this.fs.rm(dest);
     }
 
-    await setWineVersion();
-    await prepareAddons();
-    await chmod();
+    await this.setWineVersion(wine);
+    await this.prepareAddons();
+    await this.chmodWine(wine);
 
     this.fireEvent(RepositoriesEvent.EXIT);
+  }
+
+  private async chmodWine(wine: string): Promise<void> {
+    const dirs: string[] = [
+      `${wine}/bin`,
+      `${wine}/proton`,
+      `${wine}/files/bin`,
+    ];
+
+    for await (const dir of dirs) {
+      if (await this.fs.exists(dir)) {
+        await this.fs.chmod(dir);
+      }
+    }
+  }
+
+  private async removeWine(wine: string): Promise<void> {
+    if (await this.fs.exists(wine)) {
+      await this.fs.rm(wine);
+    }
+  }
+
+  private async setWineVersion(wine: string): Promise<void> {
+    this.fireEvent(RepositoriesEvent.LOG, 'Update runner version.');
+
+    await this.kernels.init();
+    const version: string = await this.kernels.getKernel().version();
+
+    if (version) {
+      await this.fs.filePutContents(`${wine}/runner`, version);
+    }
+  }
+
+  /**
+   * У новой версии Wine свои mono/gecko: кэш addon'ов пересобирается сразу
+   * после смены runner'а, а не только при создании нового prefix. Иначе
+   * существующий prefix мог бы получить окно appwiz при первом запуске.
+   */
+  private async prepareAddons(): Promise<void> {
+    const ready: boolean = await this.app.getWineAddons().prepare(
+      (value: Progress): void => this.fireEvent(RepositoriesEvent.PROGRESS, value),
+    );
+
+    if (!ready) {
+      this.fireEvent(RepositoriesEvent.LOG, 'Wine addons unavailable: Mono/Gecko will not be installed automatically.');
+    }
+  }
+
+  /**
+   * Steam-сборка скачивается напрямую с CDN Valve. В отличие от архива,
+   * executable-биты депо не хранит в манифесте, поэтому `chmodWine()` идёт
+   * до чтения версии: `proton --version` должен запуститься.
+   */
+  private async installSteam(url: string, wine: string): Promise<void> {
+    const parts: string[] = url.slice(STEAM_SCHEME.length).split('/');
+    const appId: number = Number(parts[0]);
+    const branch: string = parts[1] || 'public';
+
+    if (!Number.isInteger(appId) || appId <= 0) {
+      this.fireEvent(RepositoriesEvent.ERROR, `Invalid Steam runner URL: ${url}`);
+      this.fireEvent(RepositoriesEvent.EXIT);
+      return;
+    }
+
+    const tmp: string = await this.fs.createTmpDir();
+
+    this.fireEvent(RepositoriesEvent.RUN, `Downloading Steam Proton "${branch}".`);
+    this.fireEvent(RepositoriesEvent.LOG, 'Steam: download depot manifests and chunks.');
+
+    try {
+      await this.removeWine(wine);
+      await this.fs.mkdir(wine);
+      await core.net.steamInstall(appId, branch, wine, tmp, (value: Progress): void => {
+        this.fireEvent(RepositoriesEvent.PROGRESS, value);
+      });
+
+      if (!await this.findWineProtonDir(wine)) {
+        throw new Error('Steam distribution does not contain a Wine/Proton directory.');
+      }
+
+      await this.chmodWine(wine);
+      await this.setWineVersion(wine);
+      await this.prepareAddons();
+      this.fireEvent(RepositoriesEvent.EXIT);
+    } catch (error: unknown) {
+      if (await this.fs.exists(wine)) {
+        await this.fs.rm(wine);
+      }
+
+      console.error('[ProteWine] Steam runner install failed:', error);
+      this.fireEvent(RepositoriesEvent.ERROR, `Steam runner install failed: ${Utils.formatError(error)}`);
+      this.fireEvent(RepositoriesEvent.EXIT);
+    } finally {
+      if (await this.fs.exists(tmp)) {
+        await this.fs.rm(tmp);
+      }
+    }
   }
 
   private async findWineProtonDir(path: string): Promise<string> {
@@ -278,5 +343,9 @@ export default class Repositories extends AbstractModule {
 
   public getSteam(): Steam {
     return this.STEAM;
+  }
+
+  public getStartWine(): StartWine {
+    return this.STARTWINE;
   }
 }

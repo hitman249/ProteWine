@@ -67,6 +67,14 @@ fn arg_f64(args: &[Json], index: usize, op: &str) -> std::result::Result<f64, St
         .ok_or_else(|| format!("{op}: argument {index} must be a number"))
 }
 
+fn arg_u32(args: &[Json], index: usize, op: &str) -> std::result::Result<u32, String> {
+    let value = arg(args, index, op)?;
+    let number = value
+        .as_u64()
+        .ok_or_else(|| format!("{op}: argument {index} must be an unsigned integer"))?;
+    u32::try_from(number).map_err(|_| format!("{op}: argument {index} is out of u32 range"))
+}
+
 fn arg_opt<T: DeserializeOwned>(args: &[Json], index: usize, op: &str) -> std::result::Result<T, String> {
     match args.get(index) {
         Some(value) if !value.is_null() => serde_json::from_value(value.clone())
@@ -456,6 +464,41 @@ fn register_net<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rqu
                 Box::new(move |_| {
                     protewine_core::net::set_download_limit(limit.max(0.0) as u64);
                     Ok(unit())
+                })
+            }
+            "steamList" => {
+                let apps = arg(&args, 0, "net.steamList")?
+                    .as_array()
+                    .ok_or_else(|| "net.steamList: argument 0 must be an array".to_string())?
+                    .iter()
+                    .map(|value| {
+                        let number = value.as_u64().ok_or_else(|| "net.steamList: app id must be an integer".to_string())?;
+                        u32::try_from(number).map_err(|_| "net.steamList: app id is out of u32 range".to_string())
+                    })
+                    .collect::<std::result::Result<Vec<u32>, String>>()?;
+                if apps.is_empty() {
+                    return Err("net.steamList: app id list is empty".to_string());
+                }
+                Box::new(move |_| {
+                    protewine_core::steam::list(&apps)
+                        .map(|builds| JobValue::Json(json(&builds).unwrap_or_default()))
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "steamInstall" => {
+                let app_id = arg_u32(&args, 0, "net.steamInstall")?;
+                let branch = arg_str(&args, 1, "net.steamInstall")?;
+                let dest = arg_str(&args, 2, "net.steamInstall")?;
+                let temp = arg_str(&args, 3, "net.steamInstall")?;
+                Box::new(move |report| {
+                    let mut on_progress = |progress: protewine_core::Progress| {
+                        if let Ok(payload) = json(&progress) {
+                            report(payload);
+                        }
+                    };
+                    protewine_core::steam::install(app_id, &branch, &dest, &temp, &mut on_progress)
+                        .map(|()| unit())
+                        .map_err(|error| format!("{error:#}"))
                 })
             }
             other => return Err(format!("unknown net operation {other}")),

@@ -75,7 +75,7 @@ export default class Kron4ek extends AbstractRepository {
         results.push({
           name,
           type: 'dir',
-          items: items[name]['x86_64'],
+          items: this.sortItems(items[name]['x86_64']),
         });
       }
     }

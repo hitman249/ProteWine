@@ -46,7 +46,7 @@ export default class WineLG extends AbstractRepository {
       });
     }
 
-    this.data = results;
+    this.data = this.sortItems(results);
 
     return this.data;
   }

@@ -33,7 +33,7 @@ export default class WineGE extends AbstractRepository {
       });
     }
 
-    this.data = results;
+    this.data = this.sortItems(results);
 
     return this.data;
   }

@@ -27,7 +27,7 @@ ProteWine is a portable program that helps you run Windows games and programs on
 It takes care of the boring part: downloads a Wine or Proton build, creates a separate Windows-like environment, and launches your games from one simple menu. You do not need to be a Linux expert.
 
 - ProteWine does not include games. You add your own games and programs.
-- Steam is optional. ProteWine can use Proton builds already installed by Steam and create Steam shortcuts, but it works without Steam too.
+- Steam is optional. ProteWine can download Proton builds straight from Valve's CDN, use Proton builds already installed by Steam, and create Steam shortcuts, but it works without Steam too.
 - The program, settings, saves, installed games and the Windows environment live together in one folder next to the program. To move ProteWine to another computer, copy the whole folder.
 
 ## Requirements
@@ -116,7 +116,7 @@ After that, the main menu appears. Later launches are much faster and do not nee
 
 The `Prefix` section is where the Windows environment is configured:
 
-- **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris and Bottles. Proton builds already installed by Steam also appear in the list.
+- **Runner change** — choose a different Wine or Proton build. ProteWine can download builds from Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging and Steam Proton) and Steam itself. Steam builds are fetched directly from Valve's content servers.
 - **Plugins** — graphics translation (DXVK, VKD3D Proton, D7VK for Direct3D 3/5/6/7, GXVK for 3Dfx Glide), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more.
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.

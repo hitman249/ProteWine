@@ -26,5 +26,15 @@ export default abstract class AbstractRepository extends AbstractModule {
     return this.name;
   }
 
+  /**
+   * Натуральная сортировка по убыванию: `GE-Proton11-17` выше `GE-Proton10-34`.
+   * Все сборки в Runner change показываются от новых к старым.
+   */
+  protected sortItems(items: ItemType[]): ItemType[] {
+    return items.slice().sort((left: ItemType, right: ItemType): number => {
+      return core.sort.naturalCompare(right.name, left.name);
+    });
+  }
+
   public abstract getList(): Promise<ItemType[]>;
 }

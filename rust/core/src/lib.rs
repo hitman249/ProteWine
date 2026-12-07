@@ -12,6 +12,7 @@ pub mod os;
 pub mod path;
 pub mod process;
 pub mod sort;
+pub mod steam;
 pub mod text;
 pub mod window;
 

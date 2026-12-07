@@ -27,3 +27,11 @@ xz2 = "0.1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 base64 = "0.22"
 x11rb = "0.13"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+cipher = "0.4"
+crc32fast = "1.5"
+hmac = "0.13"
+getrandom = "0.3"
+rsa = { version = "0.10.0-rc.18", default-features = false, features = ["std"] }
+sha1 = { version = "0.11", features = ["oid"] }

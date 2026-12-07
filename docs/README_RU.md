@@ -27,7 +27,7 @@ ProteWine — переносимая программа, которая помо
 Она берёт на себя скучную часть: скачивает сборку Wine или Proton, создаёт отдельное окружение, похожее на Windows, и запускает игры из одного простого меню. Быть экспертом по Linux не нужно.
 
 - ProteWine не содержит игр. Вы добавляете свои игры и программы.
-- Steam не обязателен. ProteWine умеет использовать Proton, уже установленный в Steam, и создавать ярлыки Steam, но работает и без него.
+- Steam не обязателен. ProteWine умеет скачивать Proton напрямую с серверов Valve, использовать Proton, уже установленный в Steam, и создавать ярлыки Steam, но работает и без него.
 - Программа, настройки, сохранения, установленные игры и окружение Windows лежат вместе, в одной папке рядом с программой. Чтобы перенести ProteWine на другой компьютер, скопируйте всю папку.
 
 ## Что нужно для работы
@@ -116,7 +116,7 @@ chmod +x start
 
 В разделе `Prefix` настраивается окружение Windows:
 
-- **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris и Bottles. Сборки Proton, уже установленные в Steam, тоже появляются в этом списке.
+- **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging и Steam Proton), а также напрямую из Steam. Сборки Steam скачиваются с контент-серверов Valve.
 - **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое.
 - **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.

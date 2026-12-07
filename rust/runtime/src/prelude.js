@@ -350,6 +350,10 @@
       call(rawNet, 'upload', [url, field, path, contentType]),
     setDownloadLimit: (bytesPerSecond) =>
       call(rawNet, 'setDownloadLimit', [bytesPerSecond]),
+    steamList: (appIds) => call(rawNet, 'steamList', [appIds]),
+    steamInstall: function (appId, branch, dest, temp, onProgress) {
+      return call(rawNet, 'steamInstall', [appId, branch, dest, temp], onProgress);
+    },
     setDnsServers: () => undefined
   };
 

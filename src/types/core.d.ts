@@ -29,6 +29,14 @@ export type CoreStat = {
 export type CoreAnalysis = {files: number, dirs: number, bytes: number};
 export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
 export type CoreFetchResponse = {status: number, headers: {[name: string]: string}, body: string};
+export type CoreSteamBuild = {
+  appId: number,
+  name: string,
+  branch: string,
+  buildId: number,
+  timeUpdated: number,
+  size: number,
+};
 export type CoreFetchOptions = {
   method?: string,
   headers?: {[name: string]: string},
@@ -170,6 +178,8 @@ export type CoreApi = {
     fetch(url: string, options?: CoreFetchOptions): Promise<CoreFetchResponse>,
     isConnected(): Promise<boolean>,
     download(url: string, dest: string, options?: {md5?: string, ignoreCert?: boolean}, onProgress?: (progress: CoreProgress) => void): Promise<void>,
+    steamList(appIds: number[]): Promise<CoreSteamBuild[]>,
+    steamInstall(appId: number, branch: string, dest: string, temp: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     upload(url: string, field: string, path: string, contentType: string): Promise<boolean>,
     setDownloadLimit(bytesPerSecond: number): Promise<void>,
     setDnsServers(servers: string[]): void,
