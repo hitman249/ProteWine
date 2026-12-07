@@ -18,6 +18,7 @@ import type Config from '../games/config';
 
 export enum ValueTemplate {
   BOOLEAN = 'boolean',
+  DXVK_MODE = 'dxvkMode',
   WINVER = 'winver',
   FSR_MODE = 'fsrMode',
   FSR_STRENGTH = 'fsrStrength',

@@ -1,4 +1,4 @@
-import {Backgrounds, BiasModes, FsrModes, FsrSharpening, MouseOverrideAcceleration} from '../../server/modules/plugins/types';
+import {Backgrounds, BiasModes, DxvkModes, FsrModes, FsrSharpening, MouseOverrideAcceleration} from '../../server/modules/plugins/types';
 
 type ValueData = string | boolean | number;
 
@@ -16,6 +16,7 @@ export type ValueType = {
 
 export enum ValueLabels {
   BOOLEAN = 'boolean',
+  DXVK_MODE = 'dxvkMode',
   INSTALL = 'install',
   WINVER = 'winver',
   YESNO = 'yesno',
@@ -97,6 +98,11 @@ export default class Value {
     [ValueLabels.BOOLEAN]: [
       {value: false, title: 'Disable'},
       {value: true, title: 'Enable'},
+    ],
+    [ValueLabels.DXVK_MODE]: [
+      {value: DxvkModes.ENABLE, title: 'Enable'},
+      {value: DxvkModes.ENABLE_ASYNC, title: 'Enable & Async'},
+      {value: DxvkModes.DISABLE, title: 'Disable'},
     ],
     [ValueLabels.GAME]: [
       {value: GameAction.RUN, title: 'Play'},

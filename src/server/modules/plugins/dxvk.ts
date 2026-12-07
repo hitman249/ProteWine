@@ -1,6 +1,6 @@
 import Utils from '../../helpers/utils';
 import GitHubDllPlugin, {type GitHubAsset, type PluginRelease} from './github-dll-plugin';
-import type {PluginType} from './abstract-plugin';
+import {ValueTemplate, type PluginType} from './abstract-plugin';
 import {CpuVendor, type CpuFeatures} from '../system';
 
 /**
@@ -104,6 +104,22 @@ export default class Dxvk extends GitHubDllPlugin {
 
   protected isEnabled(): boolean {
     return this.settings.isDxvk();
+  }
+
+  /**
+   * В одном пункте три режима: Enable (обычная сборка), Enable & Async
+   * (SAO/GPLALL) и Disable. Значение режима хранится в `plugins.dxvk`, поэтому
+   * выбрать и установить одновременно обе версии DXVK нельзя.
+   */
+  public async toObject(): Promise<PluginType> {
+    return {
+      code: this.code,
+      name: this.name,
+      type: this.type,
+      description: this.description,
+      value: this.settings.getDxvkMode(),
+      template: ValueTemplate.DXVK_MODE,
+    };
   }
 
   /**

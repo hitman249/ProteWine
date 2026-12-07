@@ -13,7 +13,6 @@ import type {EnvType} from '../kernels/environment';
 import type WatchProcess from '../../helpers/watch-process';
 import Utils from '../../helpers/utils';
 import Dxvk from './dxvk';
-import DxvkAsync from './dxvk-async';
 import {KernelOperation, SessionType} from '../kernels/abstract-kernel';
 import Vkd3dProton from './vkd3d-proton';
 import D7vk from './d7vk';
@@ -52,7 +51,6 @@ import Info from './info';
 
 export default class Plugins extends AbstractModule {
   private readonly DXVK: Dxvk;
-  private readonly DXVK_ASYNC: DxvkAsync;
   private readonly VKD3D_PROTON: Vkd3dProton;
   private readonly D7VK: D7vk;
   private readonly GXVK: Gxvk;
@@ -109,7 +107,6 @@ export default class Plugins extends AbstractModule {
     this.settings = settings;
 
     this.DXVK = new Dxvk(this);
-    this.DXVK_ASYNC = new DxvkAsync(this);
     this.VKD3D_PROTON = new Vkd3dProton(this);
     this.D7VK = new D7vk(this);
     this.GXVK = new Gxvk(this);
@@ -143,7 +140,6 @@ export default class Plugins extends AbstractModule {
     this.modules.push(
       // plugin
       this.DXVK,
-      this.DXVK_ASYNC,
       this.VKD3D_PROTON,
       this.D7VK,
       this.GXVK,

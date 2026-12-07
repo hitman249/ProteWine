@@ -1,3 +1,14 @@
+/**
+ * Режим DXVK в одном пункте меню: выключено, обычная сборка либо async-сборка.
+ * Значение хранится в `settings.json` как `plugins.dxvk`, поэтому два варианта
+ * невозможно включить одновременно.
+ */
+export enum DxvkModes {
+  DISABLE = 'disable',
+  ENABLE = 'enable',
+  ENABLE_ASYNC = 'enable-async',
+}
+
 export enum FsrModes {
   DISABLE = '',
   ULTRA = 'ultra',

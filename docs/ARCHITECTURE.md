@@ -132,10 +132,14 @@ DXVK ставится напрямую из релизов GitHub, а не че�
 (`Driver.getVulkanVersion()`): при API 1.2 и ниже выбирается
 `pythonlover02/dxvk-sarek`, иначе `doitsujin/dxvk`; выбранный репозиторий
 пишется в метаданные `plugins.dxvk.source`, поэтому Updates переустанавливает
-плагин при смене варианта, даже если номера версий совпали. Пункт
-`Enable Async` (`plugins.dxvkAsync`) переключает установку на async-сборки
-Digger1955: при API 1.2 и ниже — `Digger1955/dxvk-sao`, при 1.3 и выше —
-`Digger1955/dxvk-gplall`. Внутри релиза берётся GCC-архив под наборы
+плагин при смене варианта, даже если номера версий совпали. Пункт DXVK
+(`plugins.dxvk`) предлагает три режима: `Enable` — обычная сборка,
+`Enable & Async` — async-сборки Digger1955 (при API 1.2 и ниже
+`Digger1955/dxvk-sao`, при 1.3 и выше — `Digger1955/dxvk-gplall`) и
+`Disable`. Режим хранится одним значением (`enable`/`enable-async`/`disable`),
+поэтому UI не может включить обе версии DXVK одновременно; старые
+`settings.json` с парой `plugins.dxvk`/`plugins.dxvkAsync` миграция сводит к
+одному режиму. Внутри async-релиза берётся GCC-архив под наборы
 инструкций CPU (`/proc/cpuinfo`): без SSE4.2 — SSE2, Intel — INTEL/SKYLAKE,
 AMD и остальные — GENERIC/ZEN3. Вариант пишется в `plugins.dxvk.cpu`, версия
 Vulkan — в `plugins.dxvk.vulkan`, поэтому Updates переустанавливает DLL при

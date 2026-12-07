@@ -5,7 +5,7 @@ import type AppFolders from './app-folders';
 import type Command from './command';
 import type FileSystem from './file-system';
 import type System from './system';
-import {Backgrounds} from './plugins/types';
+import {Backgrounds, DxvkModes} from './plugins/types';
 
 export type SettingsType = {
   windowsVersion: 'winxp' | 'win7' | 'win10'| 'win11',
@@ -16,9 +16,11 @@ export type SettingsType = {
    */
   info: boolean,
   plugins: {
-    dxvk: boolean,
-    /** Async-сборки DXVK (SAO/GPLALL) вместо обычного DXVK/Sarek. */
-    dxvkAsync: boolean,
+    /**
+     * Режим DXVK: выключено, обычная сборка или async-сборка. Один ключ
+     * заменил пару `dxvk`/`dxvkAsync`, чтобы UI не мог включить обе версии.
+     */
+    dxvk: DxvkModes,
     d7vk: boolean,
     gxvk: boolean,
     vkd3dProton: boolean,
@@ -79,6 +81,39 @@ export default class Settings extends AbstractModule {
     if (!this.config) {
       this.config = this.getDefaultConfig();
     }
+
+    this.migrateDxvkMode();
+  }
+
+  /**
+   * Старые `settings.json` хранили пару `plugins.dxvk`/`plugins.dxvkAsync`.
+   * Теперь режим один: boolean превращается в `DxvkModes`, а отдельный ключ
+   * async удаляется, чтобы он не расходился с режимом после переключения.
+   */
+  private migrateDxvkMode(): void {
+    const plugins: Record<string, unknown> | undefined =
+      this.config?.plugins as Record<string, unknown> | undefined;
+
+    if (!plugins) {
+      return;
+    }
+
+    const dxvk: unknown = plugins.dxvk;
+    const legacyAsync: unknown = plugins.dxvkAsync;
+
+    if ('boolean' === typeof dxvk) {
+      plugins.dxvk = dxvk
+        ? (true === legacyAsync ? DxvkModes.ENABLE_ASYNC : DxvkModes.ENABLE)
+        : DxvkModes.DISABLE;
+    } else if (!Object.values(DxvkModes).includes(dxvk as DxvkModes)) {
+      // Конфиг мог не иметь `plugins.dxvk` (тогда старое поведение считало
+      // DXVK включённым), но содержать отдельно включённый async.
+      plugins.dxvk = true === legacyAsync
+        ? DxvkModes.ENABLE_ASYNC
+        : DxvkModes.ENABLE;
+    }
+
+    _.unset(this.config, 'plugins.dxvkAsync');
   }
 
   public async save(): Promise<void> {
@@ -126,16 +161,37 @@ export default class Settings extends AbstractModule {
     return this.get('fixes.noCrashDialog', false) as boolean;
   }
 
+  /**
+   * Режим DXVK для пункта меню: Enable, Enable & Async или Disable. Если
+   * значение пришло из старого API булевым, оно разбирается вместе с legacy
+   * ключом `plugins.dxvkAsync` без записи в конфиг.
+   */
+  public getDxvkMode(): DxvkModes {
+    const value: string | boolean = this.get('plugins.dxvk', DxvkModes.ENABLE);
+
+    if ('boolean' === typeof value) {
+      const legacyAsync: boolean = Boolean(this.get('plugins.dxvkAsync', false));
+
+      return value
+        ? (legacyAsync ? DxvkModes.ENABLE_ASYNC : DxvkModes.ENABLE)
+        : DxvkModes.DISABLE;
+    }
+
+    return Object.values(DxvkModes).includes(value as DxvkModes)
+      ? value as DxvkModes
+      : DxvkModes.ENABLE;
+  }
+
   public isDxvk(): boolean {
-    return this.get('plugins.dxvk', true) as boolean;
+    return DxvkModes.DISABLE !== this.getDxvkMode();
   }
 
   /**
-   * Включает альтернативные async-сборки DXVK. Значение читает `Dxvk` при
-   * выборе репозитория; собственного шага установки у настройки нет.
+   * Async-сборки DXVK (SAO/GPLALL) вместо обычного DXVK/Sarek. Значение
+   * выводится из режима `plugins.dxvk`; собственного ключа больше нет.
    */
   public isDxvkAsync(): boolean {
-    return this.get('plugins.dxvkAsync', false) as boolean;
+    return DxvkModes.ENABLE_ASYNC === this.getDxvkMode();
   }
 
   public isD7vk(): boolean {
@@ -184,8 +240,7 @@ export default class Settings extends AbstractModule {
       background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
       info: true,              // Блок информации о системе в правом верхнем углу
       plugins: {
-        dxvk: true,
-        dxvkAsync: false,      // Async-сборки DXVK: SAO на Vulkan <= 1.2, GPLALL на Vulkan >= 1.3
+        dxvk: DxvkModes.ENABLE, // Enable, Enable & Async (SAO/GPLALL) или Disable
         d7vk: false,
         gxvk: false,
         vkd3dProton: true,
