@@ -17,6 +17,8 @@ export type SettingsType = {
   info: boolean,
   plugins: {
     dxvk: boolean,
+    /** Async-сборки DXVK (SAO/GPLALL) вместо обычного DXVK/Sarek. */
+    dxvkAsync: boolean,
     d7vk: boolean,
     gxvk: boolean,
     vkd3dProton: boolean,
@@ -128,6 +130,14 @@ export default class Settings extends AbstractModule {
     return this.get('plugins.dxvk', true) as boolean;
   }
 
+  /**
+   * Включает альтернативные async-сборки DXVK. Значение читает `Dxvk` при
+   * выборе репозитория; собственного шага установки у настройки нет.
+   */
+  public isDxvkAsync(): boolean {
+    return this.get('plugins.dxvkAsync', false) as boolean;
+  }
+
   public isD7vk(): boolean {
     return this.get('plugins.d7vk', false) as boolean;
   }
@@ -175,6 +185,7 @@ export default class Settings extends AbstractModule {
       info: true,              // Блок информации о системе в правом верхнем углу
       plugins: {
         dxvk: true,
+        dxvkAsync: false,      // Async-сборки DXVK: SAO на Vulkan <= 1.2, GPLALL на Vulkan >= 1.3
         d7vk: false,
         gxvk: false,
         vkd3dProton: true,

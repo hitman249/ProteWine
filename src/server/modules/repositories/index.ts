@@ -19,6 +19,8 @@ import WineLG from './wine-lg';
 import ProtonEM from './proton-em';
 import ProtonGeRtsp from './proton-ge-rtsp';
 import ProtonCachyOS from './proton-cachyos';
+import DwProton from './dw-proton';
+import ProtonWineland from './proton-wineland';
 import StartWine from './startwine';
 import Utils from '../../helpers/utils';
 
@@ -39,6 +41,8 @@ export default class Repositories extends AbstractModule {
   private readonly PROTON_GE_RTSP: ProtonGeRtsp;
   private readonly PROTON_EM: ProtonEM;
   private readonly PROTON_CACHY_OS: ProtonCachyOS;
+  private readonly DW_PROTON: DwProton;
+  private readonly PROTON_WINELAND: ProtonWineland;
   private readonly LUTRIS: Lutris;
   private readonly WINE_GE: WineGE;
   private readonly BOTTLES_DEVS: BottlesDevs;
@@ -72,6 +76,8 @@ export default class Repositories extends AbstractModule {
     this.PROTON_GE_RTSP = new ProtonGeRtsp(appFolders, fs, network, system);
     this.PROTON_CACHY_OS = new ProtonCachyOS(appFolders, fs, network, system);
     this.PROTON_EM = new ProtonEM(appFolders, fs, network, system);
+    this.DW_PROTON = new DwProton(appFolders, fs, network, system);
+    this.PROTON_WINELAND = new ProtonWineland(appFolders, fs, network, system);
     this.LUTRIS = new Lutris(appFolders, fs, network, system);
     this.WINE_GE = new WineGE(appFolders, fs, network, system);
     this.BOTTLES_DEVS = new BottlesDevs(appFolders, fs, network, system);
@@ -85,6 +91,8 @@ export default class Repositories extends AbstractModule {
       this.PROTON_GE_RTSP,
       this.PROTON_CACHY_OS,
       this.PROTON_EM,
+      this.DW_PROTON,
+      this.PROTON_WINELAND,
       this.LUTRIS,
       this.WINE_GE,
       this.BOTTLES_DEVS,

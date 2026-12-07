@@ -17,6 +17,7 @@
   <a href="https://github.com/hitman249/ProteWine/releases/latest"><b>Скачать</b></a> ·
   <a href="https://github.com/hitman249/ProteWine/issues">Сообщить о проблеме</a> ·
   <a href="https://t.me/protewine">Telegram</a> ·
+  <a href="https://lolka.gg/JDIg6US9V">Lolka</a> ·
   <a href="https://t.me/StartWine">StartWine</a> ·
   <a href="https://boosty.to/protewine">Boosty</a>
 </p>
@@ -111,14 +112,14 @@ chmod +x start
 | **Storage** | Ваши игры: запуск, управление, добавление новых игр, выход из программы |
 | **Prefix** | Смена сборки Wine/Proton, установка плагинов, настройки, инструменты Windows, сброс окружения Windows |
 | **Layers** | Сохранение подготовленного окружения Windows и его повторное использование для других игр |
-| **Updates** | Обновление самого ProteWine и графических компонентов DXVK (включая DXVK-Sarek для Vulkan 1.2 и ниже), VKD3D Proton, D7VK и GXVK |
+| **Updates** | Обновление самого ProteWine и графических компонентов DXVK (включая DXVK-Sarek для Vulkan 1.2 и ниже и async-варианты DXVK-SAO/DXVK-GPLALL), VKD3D Proton, D7VK и GXVK |
 
 ### Prefix
 
 В разделе `Prefix` настраивается окружение Windows:
 
-- **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging и Steam Proton), а также напрямую из Steam. Сборки Steam скачиваются с контент-серверов Valve.
-- **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое. DXVK ставится напрямую из своих релизов на GitHub; на Vulkan 1.2 и ниже ProteWine вместо него ставит DXVK-Sarek из `pythonlover02/dxvk-sarek`.
+- **Runner change** — выбор другой сборки Wine или Proton. ProteWine умеет скачивать сборки из Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, DW Proton, Wineland Proton, Wine GE, Wine LG, Lutris, Bottles, StartWine (Proton GE, Proton EM, Wine Staging и Steam Proton), а также напрямую из Steam. Сборки Steam скачиваются с контент-серверов Valve.
+- **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое. DXVK ставится напрямую из своих релизов на GitHub; на Vulkan 1.2 и ниже ProteWine вместо него ставит DXVK-Sarek из `pythonlover02/dxvk-sarek`. Пункт **Enable Async** рядом с DXVK переключает установку на async-сборки из `Digger1955/dxvk-sao` (Vulkan 1.2 и ниже) или `Digger1955/dxvk-gplall` (Vulkan 1.3 и выше) и выбирает вариант сборки под поддерживаемые инструкции CPU.
 - **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.
 - **Registry** — открывает `regedit` для редактирования реестра Windows.
@@ -221,7 +222,8 @@ npm run typecheck                # проверяет TypeScript и Svelte
 - [GitHub Releases](https://github.com/hitman249/ProteWine/releases) — скачивание и история версий
 - [GitHub Issues](https://github.com/hitman249/ProteWine/issues) — сообщения об ошибках и вопросы
 - [Telegram](https://t.me/protewine) — общение с другими пользователями
-- [StartWine](https://t.me/StartWine) - сообщество
+- [StartWine](https://t.me/StartWine) — сообщество
+- [Lolka](https://lolka.gg/JDIg6US9V) — сообщество
 - [Boosty](https://boosty.to/protewine) и [пожертвования](https://boosty.to/protewine/donate) — поддержка проекта
 
 ## Лицензия

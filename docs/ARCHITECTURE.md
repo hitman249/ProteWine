@@ -132,9 +132,16 @@ DXVK ставится напрямую из релизов GitHub, а не че�
 (`Driver.getVulkanVersion()`): при API 1.2 и ниже выбирается
 `pythonlover02/dxvk-sarek`, иначе `doitsujin/dxvk`; выбранный репозиторий
 пишется в метаданные `plugins.dxvk.source`, поэтому Updates переустанавливает
-плагин при смене варианта, даже если номера версий совпали. Плагины D7VK
-(`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют тот же
-механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
+плагин при смене варианта, даже если номера версий совпали. Пункт
+`Enable Async` (`plugins.dxvkAsync`) переключает установку на async-сборки
+Digger1955: при API 1.2 и ниже — `Digger1955/dxvk-sao`, при 1.3 и выше —
+`Digger1955/dxvk-gplall`. Внутри релиза берётся GCC-архив под наборы
+инструкций CPU (`/proc/cpuinfo`): без SSE4.2 — SSE2, Intel — INTEL/SKYLAKE,
+AMD и остальные — GENERIC/ZEN3. Вариант пишется в `plugins.dxvk.cpu`, версия
+Vulkan — в `plugins.dxvk.vulkan`, поэтому Updates переустанавливает DLL при
+смене драйвера или CPU даже с той же версией сборки.
+Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют
+тот же механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
 Карточка красится последней, поэтому её нельзя перекрыть. Зоны занятого
 пространства (`src/client/modules/overlap.svelte.ts`) — полоса корневых
 пунктов меню (`top: 110`, высота 170), выехавшая панель выбора (300 px справа)
@@ -145,8 +152,13 @@ DXVK ставится напрямую из релизов GitHub, а не че�
 ## Источники runner
 
 `Prefix → Runner change` собирает каталог из `src/server/modules/repositories/`:
-Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, Wine GE,
-Wine LG, Lutris, Bottles, StartWine и Steam. Новые сборки стоят первыми:
+Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, DW Proton,
+Wineland Proton, Wine GE, Wine LG, Lutris, Bottles, StartWine и Steam.
+Репозитории GitHub-релизов с общей логикой (Proton GE/EM/GE RTSP/CachyOS,
+Wine GE/LG, Bottles, DW Proton, Wineland Proton) наследуют
+`github-releases.ts`: релиз без архивного ассета пропускается, имя берётся из
+`name`/`tag_name`. Wineland дополнительно отбрасывает профили `-x86_64_v3` и
+`-x86_64_wow64`, оставляя обычный `-x86_64.tar.xz`. Новые сборки стоят первыми:
 обычные списки сортируются натурально по убыванию имён, Steam — по времени
 обновления ветки, при равенстве — натурально. StartWine
 показывает имена без архивных расширений и без `-amd64`; источник — четыре

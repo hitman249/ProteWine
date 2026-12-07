@@ -41,8 +41,9 @@ type UpdatePlugin = {
   getVersion(): Promise<string>,
   getRemoteVersion(): Promise<string>,
   /**
-   * Смена варианта сборки (DXVK: upstream ↔ DXVK-Sarek по версии Vulkan).
-   * Даже при совпадающих номерах версий такой плагин нужно переустановить.
+   * Смена варианта сборки (DXVK: upstream ↔ Sarek по версии Vulkan, либо
+   * async-пара SAO ↔ GPLALL и вариант под наборы инструкций CPU). Даже при
+   * совпадающих номерах версий такой плагин нужно переустановить.
    */
   isVariantChanged?(): Promise<boolean>,
   /** Версия с уточнением варианта для строки `Update` (`1.14.1 (Sarek)`). */

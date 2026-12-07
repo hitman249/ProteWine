@@ -21,12 +21,12 @@ export enum DllArchitecture {
   ARM64X = 'arm64x',
 }
 
-type GitHubAsset = {
+export type GitHubAsset = {
   name?: string,
   browser_download_url?: string,
 };
 
-type GitHubRelease = {
+export type GitHubRelease = {
   tag_name?: string,
   assets?: GitHubAsset[],
 };
@@ -81,6 +81,14 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
    */
   protected async getRepository(): Promise<string> {
     return this.repository;
+  }
+
+  /**
+   * Выбор ассета из релиза. По умолчанию — первый архив; DXVK переопределяет
+   * выбор, когда async-сборка предлагает варианты под наборы инструкций CPU.
+   */
+  protected async getAsset(assets: GitHubAsset[]): Promise<GitHubAsset | undefined> {
+    return assets.find((item: GitHubAsset): boolean => this.isArchiveAsset(item));
   }
 
   /** Строка журнала установки; у DXVK в неё добавляется выбранный репозиторий. */
@@ -221,9 +229,7 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
 
     const tag: string = String(release?.tag_name ?? '').trim();
     const assets: GitHubAsset[] = Array.isArray(release?.assets) ? release.assets : [];
-    const asset: GitHubAsset | undefined = assets.find(
-      (item: GitHubAsset): boolean => this.isArchiveAsset(item),
-    );
+    const asset: GitHubAsset | undefined = await this.getAsset(assets);
 
     if (!tag || !asset?.browser_download_url) {
       throw new Error(`Latest release of "${repository}" has no installable DLL archive.`);
@@ -239,7 +245,7 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
     return this.release;
   }
 
-  private isArchiveAsset(asset: GitHubAsset): boolean {
+  protected isArchiveAsset(asset: GitHubAsset): boolean {
     const name: string = String(asset?.name ?? asset?.browser_download_url ?? '').toLowerCase();
 
     return RELEASE_ARCHIVE_EXTENSIONS.some((extension: string): boolean => name.endsWith(extension));

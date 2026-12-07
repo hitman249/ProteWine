@@ -15,6 +15,23 @@ export type CpuInfo = {
   frequencyMHz: number,
 };
 
+/** Производитель CPU из `vendor_id` в `/proc/cpuinfo`. */
+export enum CpuVendor {
+  INTEL = 'intel',
+  AMD = 'amd',
+  OTHER = 'other',
+}
+
+/**
+ * Наборы инструкций x86_64, которые влияют на выбор сборки DXVK:
+ * `sse2` — базовая цель `-march=x86-64`, `sse42` — `-march=x86-64-v2`.
+ */
+export type CpuFeatures = {
+  vendor: CpuVendor,
+  sse2: boolean,
+  sse42: boolean,
+};
+
 type CpuFreq = {id: string, name: string, freq: string, mode: string};
 export type Ram = {busy: number, free: number, percent: number, full: number};
 type MidiPorts = {[port: string]: string};
@@ -28,6 +45,7 @@ export default class System extends AbstractModule {
   private declare glibc: string;
   private declare cpu: string;
   private declare cpuInfo: CpuInfo;
+  private declare cpuFeatures: CpuFeatures;
   /** Разобранный один раз `/proc/cpuinfo`: `getCpuInfo()` и `getCpuFreq()` читают один файл. */
   private declare cpuInfoText: string;
   private declare hostname: string;
@@ -68,6 +86,7 @@ export default class System extends AbstractModule {
         'glibc',
         'cpu',
         'cpuInfo',
+        'cpuFeatures',
         'cpuInfoText',
         'hostname',
         'linux',
@@ -329,6 +348,57 @@ export default class System extends AbstractModule {
 
   public async getCPU(): Promise<string> {
     return (await this.getCpuInfo()).name;
+  }
+
+  /**
+   * Наборы инструкций и производитель CPU читаются из того же
+   * `/proc/cpuinfo`: поля `vendor_id` (`GenuineIntel`/`AuthenticAMD`) и
+   * `flags` (`sse2`, `sse4_2`, ...). На arm64 поля `vendor_id`/`flags` нет —
+   * наборы остаются пустыми, а производитель `other`.
+   */
+  public async getCpuFeatures(): Promise<CpuFeatures> {
+    if (undefined !== this.cpuFeatures) {
+      return this.cpuFeatures;
+    }
+
+    const flags: Set<string> = new Set();
+    let vendor: CpuVendor = CpuVendor.OTHER;
+
+    for (const line of (await this.getCpuInfoText()).split('\n')) {
+      const separator: number = line.indexOf(':');
+
+      if (-1 === separator) {
+        continue;
+      }
+
+      const field: string = line.slice(0, separator).trim();
+      const value: string = line.slice(separator + 1).trim();
+
+      switch (field) {
+        case 'vendor_id':
+          if (/genuineintel/i.test(value)) {
+            vendor = CpuVendor.INTEL;
+          } else if (/authenticamd/i.test(value)) {
+            vendor = CpuVendor.AMD;
+          }
+          break;
+        case 'flags':
+          for (const flag of value.split(/\s+/)) {
+            if (flag) {
+              flags.add(flag);
+            }
+          }
+          break;
+      }
+    }
+
+    this.cpuFeatures = {
+      vendor,
+      sse2: flags.has('sse2'),
+      sse42: flags.has('sse4_2'),
+    };
+
+    return this.cpuFeatures;
   }
 
   public async getLinuxVersion(): Promise<string> {
