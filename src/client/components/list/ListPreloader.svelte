@@ -4,7 +4,7 @@
   import List from './List.svelte';
   import {StickerType} from '../stickers/index.ts';
   import type {ListPosition} from './list-math.ts';
-  import {ANIMATION_SCALE} from '../../modules/phases.svelte.ts';
+  import {ANIMATION_SCALE} from '../../modules/animation-scale.ts';
 
   type ListHandle = {
     scrollTo(position: number): void,

@@ -1,3 +1,5 @@
+import {on_animation_frame} from 'gpuix-svelte';
+import {ANIMATION_SCALE} from './animation-scale.ts';
 import {css_ease} from './easing.ts';
 
 /**
@@ -6,6 +8,10 @@ import {css_ease} from './easing.ts';
  * подписи пунктов гаснут за 0.2 s, неактивные пункты списка выбора — за 0.2 s.
  * GPUI требует абсолютные координаты и не умеет CSS-transition, поэтому одна
  * общая анимация считает фазы, а компоненты читают их в `$derived`.
+ *
+ * Кадры ведёт `on_animation_frame`: шаг делается на отрисованном кадре, а не
+ * по таймеру, поэтому фазы двигаются ровно так же часто, как рисует
+ * композитор.
  */
 
 export enum PhaseName {
@@ -19,25 +25,12 @@ export enum PhaseName {
   SELECT = 'select',
 }
 
-/**
- * Отладочный множитель длительности: `PROTEWINE_ANIM_SCALE=10` замедляет все
- * фазы в десять раз, чтобы промежуточные кадры можно было снять скриншотом.
- * Без переменной множитель равен единице и длительности совпадают с эталоном.
- */
-export const ANIMATION_SCALE: number = ((): number => {
-  const raw: string | undefined = core.env.get('PROTEWINE_ANIM_SCALE');
-  const parsed: number = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
-})();
-
 const DURATIONS: Record<PhaseName, number> = {
   [PhaseName.SLIDE]: 300 * ANIMATION_SCALE,
   [PhaseName.HIDE]: 300 * ANIMATION_SCALE,
   [PhaseName.INNER_FADE]: 200 * ANIMATION_SCALE,
   [PhaseName.SELECT]: 200 * ANIMATION_SCALE,
 };
-
-const FRAME_MS: number = 16;
 
 type PhaseState = Record<PhaseName, number>;
 
@@ -55,16 +48,26 @@ type PhaseAnimation = {
 };
 
 const running: Map<PhaseName, PhaseAnimation> = new Map();
-let timer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribe: (() => void) | null = null;
 
-function step(): void {
-  timer = undefined;
+function start_frames(): void {
+  if (unsubscribe === null) {
+    unsubscribe = on_animation_frame(step);
+  }
+}
 
-  const now: number = Date.now();
+function stop_frames(): void {
+  if (unsubscribe !== null) {
+    unsubscribe();
+    unsubscribe = null;
+  }
+}
+
+function step(time: number): void {
   let alive: boolean = false;
 
   for (const [name, animation] of running) {
-    const progress: number = Math.min(1, (now - animation.startedAt) / DURATIONS[name]);
+    const progress: number = Math.min(1, (time - animation.startedAt) / DURATIONS[name]);
 
     if (progress < 1) {
       phases[name] = animation.from + (animation.to - animation.from) * css_ease(progress);
@@ -77,8 +80,8 @@ function step(): void {
     }
   }
 
-  if (alive && !timer) {
-    timer = setTimeout(step, FRAME_MS);
+  if (!alive) {
+    stop_frames();
   }
 }
 
@@ -95,13 +98,21 @@ export function set_phase(name: PhaseName, target: number): void {
     return;
   }
 
-  if (undefined === current && phases[name] === value) {
+  if (phases[name] === value) {
+    // Фаза уже стоит в цели: идущую анимацию к другой цели надо снять, а не
+    // ждать её. Иначе запустилась бы пустая анимация `from === to`, которая
+    // держит кадровую подписку весь срок и просит кадры без единой мутации.
+    if (current !== undefined) {
+      running.delete(name);
+
+      if (running.size === 0) {
+        stop_frames();
+      }
+    }
+
     return;
   }
 
-  running.set(name, {from: phases[name], to: value, startedAt: Date.now()});
-
-  if (!timer) {
-    timer = setTimeout(step, FRAME_MS);
-  }
+  running.set(name, {from: phases[name], to: value, startedAt: performance.now()});
+  start_frames();
 }

@@ -111,6 +111,9 @@ struct Shared {
     engine: Arc<Engine>,
     callbacks: Rc<RefCell<HashMap<u64, Persistent<Function<'static>>>>>,
     timers: Rc<RefCell<Timers>>,
+    /// Кадровый будильник JS: хост зовёт его сразу, как только UI положил
+    /// события, поэтому кадровое событие не ждёт следующего тика таймера.
+    frame_wake: Rc<RefCell<Option<Persistent<Function<'static>>>>>,
     jobs: Jobs,
     processes: Rc<RefCell<HashMap<u64, bindings::ProcessEntry>>>,
     next_process: Rc<Cell<u64>>,
@@ -146,11 +149,13 @@ pub fn run(engine: Arc<Engine>, options: RuntimeOptions<'_>) -> gpui_host::HostR
     let callbacks = Rc::new(RefCell::new(HashMap::new()));
     let timers = Rc::new(RefCell::new(Timers::default()));
     let processes = Rc::new(RefCell::new(HashMap::new()));
+    let frame_wake: Rc<RefCell<Option<Persistent<Function<'static>>>>> = Rc::new(RefCell::new(None));
 
     let shared = Shared {
         engine: engine.clone(),
         callbacks: callbacks.clone(),
         timers: timers.clone(),
+        frame_wake: frame_wake.clone(),
         jobs: Jobs::new(),
         processes: processes.clone(),
         next_process: Rc::new(Cell::new(0)),
@@ -163,6 +168,7 @@ pub fn run(engine: Arc<Engine>, options: RuntimeOptions<'_>) -> gpui_host::HostR
     // Persistent-ссылки должны умереть до Runtime::drop, иначе QuickJS abort.
     callbacks.borrow_mut().clear();
     timers.borrow_mut().entries.clear();
+    shared.frame_wake.borrow_mut().take();
     shared.jobs.clear();
     processes.borrow_mut().clear();
     drop(context);
@@ -240,6 +246,20 @@ fn execute(context: &rquickjs::Context, shared: &Shared, script: Script<'_>) -> 
 
         let step_outcome: gpui_host::HostResult<()> = context.with(|ctx| {
             let step: rquickjs::Result<()> = (|| {
+                // UI положил события: JS разбирает их сразу, до таймеров. Кадровое
+                // событие обязано отработать до кадра композитора, иначе шаг
+                // анимации придёт после того, как кадр уже отрисован.
+                if shared.engine.take_notification() {
+                    let callback = shared.frame_wake.borrow().clone();
+                    if let Some(callback) = callback {
+                        let function = callback.restore(&ctx)?;
+                        if let Err(error) = function.call::<_, ()>(()) {
+                            log::error!("[runtime] frame wake callback failed: {error}");
+                            ctx.catch();
+                        }
+                    }
+                }
+
                 // Завершения Promise и события процессов — на JS-потоке.
                 let process_messages = shared.jobs.drain(&ctx);
                 bindings::handle_process_messages(&ctx, shared, process_messages);
@@ -306,7 +326,8 @@ fn execute(context: &rquickjs::Context, shared: &Shared, script: Script<'_>) -> 
             .unwrap_or(IDLE_WAIT)
             .min(IDLE_WAIT);
         if !wait.is_zero() {
-            std::thread::sleep(wait);
+            // Событие UI возвращает из сна сразу: это и есть будильник кадра.
+            engine.wait_for_events(wait);
         }
     }
 
@@ -420,6 +441,16 @@ fn register_window_functions<'js>(
             move |ctx: Ctx<'_>, id: f64, json: String| -> rquickjs::Result<String> {
                 let destroyed = engine.apply_batch(id as u64, &json).map_err(|error| throw(&ctx, error))?;
                 Ok(serde_json::to_string(&destroyed).unwrap_or_else(|_| "[]".to_string()))
+            }
+        })?,
+    )?;
+    // Старт анимации: кадр нужен без мутации дерева.
+    gpui.set(
+        "requestFrame",
+        Function::new(ctx.clone(), {
+            let engine = engine.clone();
+            move |ctx: Ctx<'_>, id: f64| -> rquickjs::Result<()> {
+                engine.request_frame(id as u64).map_err(|error| throw(&ctx, error))
             }
         })?,
     )?;
@@ -590,7 +621,27 @@ fn register_window_functions<'js>(
             }
         })?,
     )?;
-    gpui.set("setFrameWakeCallback", Function::new(ctx.clone(), |_id: f64, _cb: Opt<Function<'_>>| false)?)?;
+    gpui.set(
+        "setFrameWakeCallback",
+        Function::new(ctx.clone(), {
+            let shared = shared.clone();
+            move |_id: f64, callback: Opt<Function<'_>>| -> bool {
+                match callback.0 {
+                    Some(function) => {
+                        let function_ctx = function.ctx().clone();
+                        let persistent = Persistent::save(&function_ctx, function);
+                        *shared.frame_wake.borrow_mut() = Some(persistent);
+                    }
+                    None => {
+                        shared.frame_wake.borrow_mut().take();
+                    }
+                }
+                // true: будильник есть на всех платформах; JS-потоку не нужно
+                // ждать следующего тика таймера, чтобы разобрать события.
+                true
+            }
+        })?,
+    )?;
     gpui.set("requiresTick", Function::new(ctx.clone(), |_id: f64| true)?)?;
     gpui.set("isInitialized", Function::new(ctx.clone(), |_id: f64| true)?)?;
     Ok(())

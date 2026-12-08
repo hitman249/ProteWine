@@ -96,6 +96,11 @@ cd rust && CARGO_TARGET_DIR=/tmp/pw-target LIBRARY_PATH=/tmp/syslibs \
 - `PROTEWINE_ROOT` — корень переносимых данных (`bin`, `data`, `prefix`, `wine`).
 - `APPIMAGE` — путь AppImage, если запуск идёт из него.
 - `GPUI_WGPU_BACKENDS` — `vulkan`, `gl` или пусто (оба бэкенда; Vulkan приоритетнее).
+- `PROTEWINE_ANIM_SCALE` — отладочный множитель длительности переходов
+  интерфейса (фазы меню, tween списков, `motion`); `10` замедляет их в десять
+  раз, чтобы промежуточные кадры можно было снять скриншотом. Пульсация
+  фокуса имеет собственную фазу 1.2 s и не масштабируется. Без переменной
+  множитель равен единице.
 - `PROTEWINE_BACKGROUND` — фиксирует вариант фона по имени (`breathe`,
   `5-100`, `chilly waves 2`, `menu_effect`, `noise_sculptor_shape`,
   `plasma_waves`, `sin_move`, `sinebabe`, `waving_lights`,
@@ -207,6 +212,9 @@ runner → prefix. Runtime не зависит от установленного
 
 - `rust/runtime` — QuickJS на JS-потоке; GPUI и тяжёлые операции на worker-потоках.
   UI-поток никогда не вызывает JS; события читаются в `core.gpui.tick()`.
+  Будильник JS-потока — очередь событий движка: `Engine::wait_for_events()`
+  возвращает из сна сразу, как только UI положил событие, и драйвер
+  исполняет зарегистрированный `setFrameWakeCallback` до таймеров.
 - `rust/gpui-host` — мост над форком `vendor/gpuix-native` без N-API.
   Фон окна — процедурные WGSL-шейдеры в `vendor/zed/crates/gpui_wgpu/src/background/`
   (общий `common.wgsl` + `fs_wave` варианта), которые рисует `gpui_wgpu`
@@ -222,6 +230,18 @@ runner → prefix. Runtime не зависит от установленного
 - `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`.
 - `rust/app` — единственный bin `protewine`.
 - `vendor/gpuix-svelte` — JS-адаптер и vendored custom-renderer Svelte.
+  Анимации (`src/client/modules/animate.ts`, `phases.svelte.ts`) идут не по
+  `setTimeout`, а по кадровому событию: canvas `frame_events` в
+  `vendor/gpuix-native/src/renderer.rs` кладёт событие `frame` при каждой
+  отрисовке, а `on_animation_frame()` исполняет шаги на этом событии. В
+  нормальном темпе шаг идёт по одному на кадр (при перегрузке несколько
+  кадровых событий могут попасть в один тик, как и в браузере), и стили
+  успевают в дерево до того, как композитор заберёт следующий кадр; без этого
+  таймер обгонял отрисовку и часть промежуточных положений не появлялась на
+  экране.
+  Inline-стили разбираются инкрементально (`parse_inline_style` в
+  `vendor/gpuix-svelte/src/style.ts`): на кадре меняется одна-две
+  декларации, а не весь текст стиля.
 - `src/server` — портирован с Node API на `core.*`; архивы/сеть/изображения/
   процессы/хеши/кодировки/VDF/CRC реализованы без Node.
 - `src/types/core.d.ts` — глобальный контракт `core.*`.

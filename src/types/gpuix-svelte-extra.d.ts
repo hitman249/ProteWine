@@ -25,4 +25,14 @@ declare module 'gpuix-svelte' {
 
   /** Стабильное имя активного фонового шейдера. */
   export function get_background(): string | null;
+
+  /**
+   * `requestAnimationFrame` без таймера: обработчик получает время каждого
+   * отрисованного кадра и возвращает отписку. Ядро кадра живёт в vendored
+   * `vendor/gpuix-svelte` и Rust-хосте (`frame`-событие из отрисовки).
+   */
+  export function on_animation_frame(handler: (time: number) => void): () => void;
+
+  /** Идёт ли хоть одна кадровая анимация: от этого зависит запрос следующего кадра. */
+  export function animations_running(): boolean;
 }

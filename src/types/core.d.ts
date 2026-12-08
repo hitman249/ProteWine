@@ -85,6 +85,8 @@ export type CoreGpuiApi = {
   isInitialized(id: number): boolean,
   requiresTick(id: number): boolean,
   setFrameWakeCallback(id: number, callback: (() => void) | null): boolean,
+  /** Попросить кадр без изменения дерева: старт анимации (`requestAnimationFrame`). */
+  requestFrame(id: number): void,
   getWindowSize(id: number): string,
   getWindowInsets(id: number): string,
   setWindowTitle(id: number, title: string): void,

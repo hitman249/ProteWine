@@ -15,6 +15,8 @@ import renderer, {
 	is_dirty,
 	dispatch,
 	set_on_dirty,
+	keep_frames_running,
+	animations_running,
 	queue_destroy,
 	on_window_key,
 	on_selection_change
@@ -29,7 +31,7 @@ const FRAME_MS = 8;
 const TICK_FAILURES = 100;
 
 /** События отрисовки, которые не означают активности пользователя. */
-const PAINT_EVENTS = new Set(['layout', 'scrollChange', 'motionComplete', 'highlight', 'visibleRange']);
+const PAINT_EVENTS = new Set(['frame', 'layout', 'scrollChange', 'motionComplete', 'highlight', 'visibleRange']);
 
 interface Host {
 	native: GpuixRenderer | null;
@@ -60,9 +62,15 @@ export function handle_event(event: EventPayload, onEvent?: (event: EventPayload
 	try {
 		dispatch(event);
 		flushSync();
+		// Батч стилей — это и есть просьба о следующем кадре.
+		const mutated = is_dirty();
 		commit();
+		// Кадровая анимация: шаг без единой мутации (округлённое положение
+		// совпало с предыдущим) иначе оставил бы окно чистым и замер бы.
+		if (event.eventType === 'frame' && !mutated) keep_frames_running();
 	} catch (error) {
-		console.error('[gpuix-svelte] event handler failed:', error);
+		const failure = error as Error;
+		console.error('[gpuix-svelte] event handler failed:', failure?.message, failure?.stack, String(failure));
 	}
 	try {
 		onEvent?.(event);
@@ -87,7 +95,9 @@ export function next_frame(): Promise<void> {
 	});
 }
 
-export function start_frame_loop(native: Pick<GpuixRenderer, 'requiresTick' | 'tick'>): { stop(): void } {
+export function start_frame_loop(
+	native: Pick<GpuixRenderer, 'requiresTick' | 'tick' | 'setFrameWakeCallback'>
+): { stop(): void } {
 	let stopped = false;
 	let failing = 0;
 	let timer: ReturnType<typeof setTimeout> | null = null;
@@ -96,6 +106,7 @@ export function start_frame_loop(native: Pick<GpuixRenderer, 'requiresTick' | 't
 		stopped = true;
 		running_loop = null;
 		set_on_dirty(null);
+		native.setFrameWakeCallback(null);
 		if (timer !== null) clearTimeout(timer);
 		timer = null;
 		for (const resolve of frame_waiters.splice(0)) resolve();
@@ -147,6 +158,10 @@ export function start_frame_loop(native: Pick<GpuixRenderer, 'requiresTick' | 't
 
 	running_loop = { soon, input: soon };
 	set_on_dirty(soon);
+	// Хост зовёт этот колбэк сразу, как только UI положил события: тик не ждёт
+	// своего таймера. Для анимации это критично — шаг обработчика кадра обязан
+	// попасть в дерево до того, как композитор заберёт следующий кадр.
+	native.setFrameWakeCallback(loop);
 	loop();
 
 	return { stop };

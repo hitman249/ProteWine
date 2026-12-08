@@ -594,7 +594,14 @@ impl GpuixRenderer {
         )))]
         Err(Error::from_reason("Unsupported operating system"))
     }
-        fn request_invalidate(&self) -> Result<()> {
+    /// Попросить кадр, ничего не меняя в дереве: JS стартует анимацию с
+    /// текущих стилей, и без этого запроса окно осталось бы чистым, а
+    /// кадровое событие, на котором шагает анимация, не пришло бы.
+    pub fn request_frame(&self) -> Result<()> {
+        self.request_invalidate()
+    }
+
+    fn request_invalidate(&self) -> Result<()> {
         #[cfg(target_os = "macos")]
         return invalidate_window();
 
@@ -2249,6 +2256,35 @@ fn window_key_events(
     .h(gpui::px(0.0))
 }
 
+/// Report one painted frame to JS.
+///
+/// Кадры анимации в браузере ведёт `requestAnimationFrame`: обработчик
+/// получает время кадра и пишет стили, которые попадут в следующий кадр.
+/// Здесь это событие `frame` на том же id окна, что и клавиши: рисуется
+/// только реально отрисованный кадр, поэтому шаг анимации не может обогнать
+/// композитор или отстать от него — ровно один шаг на один кадр.
+/// Canvas нулевого размера, как `window_key_events`: ничего не рисует и не
+/// участвует в раскладке.
+pub(crate) fn frame_events(
+    callback: Option<EventCallback>,
+    event_id: u64,
+) -> impl gpui::IntoElement {
+    use gpui::prelude::*;
+
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, _, _, _| {
+            // До регистрации окна (`setWindowKeyEvents`) у события нет адресата.
+            if event_id != 0 {
+                emit_event_full(&callback, event_id, "frame", |_payload| {});
+            }
+        },
+    )
+    .absolute()
+    .w(gpui::px(0.0))
+    .h(gpui::px(0.0))
+}
+
 /// Resolve one element's `highlight` prop, reusing both cache levels.
 ///
 /// Returns the context, plus the match count when `has_listener` and the result
@@ -3608,6 +3644,8 @@ impl gpui::Render for GpuixView {
                 .child(crate::host_paint::bounds_frame_reset())
                 .child(background)
                 .child(result)
+                // После содержимого: событие сообщает о реально отрисованном кадре.
+                .child(frame_events(callback.clone(), self.window_key_event_id))
                 .children(
                     self.painted_frame
                         .clone()

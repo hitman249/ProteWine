@@ -972,6 +972,71 @@ export function on_window_key(type: WindowKeyType, handler: (event: GpuixEvent) 
 export const on_selection_change = (handler: (event: GpuixEvent) => void) => on_window_event('selectionChange', handler);
 
 /**
+ * Обработчики кадров: на окне один слушатель `frame` на всех подписчиков,
+ * иначе каждая анимация перерегистрировала бы оконные события.
+ */
+const frame_handlers = new Set<(time: number) => void>();
+let frame_listener: (() => void) | null = null;
+
+function on_frame_event(_event: GpuixEvent): void {
+	const time = performance.now();
+	for (const handler of [...frame_handlers]) handler(time);
+}
+
+/** Просьба о кадре без изменения стилей: окно могло остаться чистым. */
+function wake_frame(): void {
+	const host = native as WindowNative | null;
+	try {
+		host?.requestFrame?.();
+	} catch (error) {
+		// Окно уже закрыто: кадров больше не будет, и это не ошибка приложения.
+		if (/^renderer is not initialized|GPUI UI thread/.test((error as Error).message)) return;
+		throw error;
+	}
+}
+
+/**
+ * `requestAnimationFrame` без таймера: обработчик получает время каждого
+ * ОТРИСОВАННОГО кадра, поэтому шаг анимации не может обогнать композитор или
+ * отстать от него — ровно один шаг на один кадр.
+ *
+ * Подписка сразу просит кадр: первый шаг должен прийти, даже если стили ещё
+ * совпадают с нарисованными (окно в этот момент чисто).
+ */
+export function on_animation_frame(handler: (time: number) => void): () => void {
+	if (frame_handlers.size === 0) {
+		frame_listener = on_window_event('frame', on_frame_event);
+		wake_frame();
+	}
+	frame_handlers.add(handler);
+
+	let subscribed = true;
+	return () => {
+		if (!subscribed) return;
+		subscribed = false;
+		frame_handlers.delete(handler);
+		if (frame_handlers.size === 0 && frame_listener !== null) {
+			frame_listener();
+			frame_listener = null;
+		}
+	};
+}
+
+/** Идёт ли хоть одна кадровая анимация: от этого зависит просьба о следующем кадре. */
+export const animations_running = (): boolean => frame_handlers.size > 0;
+
+/**
+ * Кадровая анимация сама меняет стили и будит окно, но шаг может не дать
+ * мутации: положения пунктов округляются до целых пикселей, и два кадра
+ * подряд оказываются одинаковыми. Тогда следующий кадр не запрошен, и
+ * анимация замирает на середине. Просьба о кадре после кадра с пустым батчем
+ * возвращает её в движение.
+ */
+export function keep_frames_running(): void {
+	if (animations_running()) wake_frame();
+}
+
+/**
  * Puts an open overlay on top of the window's stack until the returned function runs. An Escape that
  * no key handler prevented reaches the top layer's `onEscape` alone, so a tip in a popover closes first.
  */

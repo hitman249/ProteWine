@@ -19,6 +19,8 @@ export {
 	set_keyboard_focus_dim,
 	on_window_key,
 	on_selection_change,
+	on_animation_frame,
+	animations_running,
 	dismiss_layer
 } from './renderer.ts';
 export { dismiss_scope } from './layers.ts';

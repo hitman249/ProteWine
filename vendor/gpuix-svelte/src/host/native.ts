@@ -119,6 +119,8 @@ interface CoreGpuiApi {
 	isInitialized(id: number): boolean;
 	requiresTick(id: number): boolean;
 	setFrameWakeCallback(id: number, callback: (() => void) | null): boolean;
+	/** Попросить кадр без изменения дерева: старт анимации (`requestAnimationFrame`). */
+	requestFrame(id: number): void;
 	getWindowSize(id: number): string;
 	getWindowInsets(id: number): string;
 	setWindowTitle(id: number, title: string): void;
@@ -201,6 +203,11 @@ export class GpuixRenderer {
 
 	setFrameWakeCallback(callback?: (() => void) | null): boolean {
 		return runtime_core.gpui.setFrameWakeCallback(this.id, callback ?? null);
+	}
+
+	/** Попросить кадр, не меняя дерево: старт анимации, которая ещё не изменила ни одного стиля. */
+	requestFrame(): void {
+		runtime_core.gpui.requestFrame(this.id);
 	}
 
 	getWindowSize(): WindowSize {

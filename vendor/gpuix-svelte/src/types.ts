@@ -168,6 +168,7 @@ export type WindowNative = Partial<
 		| 'registerFont'
 		| 'getWindowSize'
 		| 'getWindowInsets'
+		| 'requestFrame'
 	>
 >;
 

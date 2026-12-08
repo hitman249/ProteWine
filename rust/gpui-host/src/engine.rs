@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use gpuix_native::{
     EventCallback, EventPayload, GpuixRenderer, HostError, HostResult, WindowInsets,
@@ -31,10 +31,46 @@ impl RendererSlot {
     }
 }
 
+/// Будильник JS-потока: UI положил события, разобрать их надо сразу, а не на
+/// следующем тике таймера. Кадровое событие приходит из отрисовки, и обработчик
+/// кадра обязан отработать до кадра композитора — иначе стили шага анимации
+/// приходят после того, как композитор уже забрал кадр.
+#[derive(Default)]
+struct Wake {
+    notified: Mutex<bool>,
+    cond: Condvar,
+}
+
+impl Wake {
+    fn notify(&self) {
+        *self.notified.lock().unwrap() = true;
+        self.cond.notify_one();
+    }
+
+    /// Ждать событие, таймер или закрытие окна, но не дольше `timeout`.
+    /// Событие, пришедшее во время сна, возвращает сразу; флаг снимает
+    /// вызывающий после того, как разберёт очередь.
+    fn wait(&self, timeout: Duration) {
+        let notified = self.notified.lock().unwrap();
+        if !*notified {
+            // Флаг читает `take()` после сна, поэтому значение из гарда не нужно.
+            let _ = self.cond.wait_timeout(notified, timeout).unwrap();
+        }
+    }
+
+    fn take(&self) -> bool {
+        let mut notified = self.notified.lock().unwrap();
+        let signalled = *notified;
+        *notified = false;
+        signalled
+    }
+}
+
 pub struct Engine {
     started_at: Instant,
     next_id: AtomicU64,
     renderers: Mutex<HashMap<RendererId, RendererSlot>>,
+    wake: Arc<Wake>,
 }
 
 impl Engine {
@@ -43,7 +79,19 @@ impl Engine {
             started_at: Instant::now(),
             next_id: AtomicU64::new(1),
             renderers: Mutex::new(HashMap::new()),
+            wake: Arc::new(Wake::default()),
         })
+    }
+
+    /// Ждать событие, таймер или закрытие окна, но не дольше `timeout`.
+    pub fn wait_for_events(&self, timeout: Duration) {
+        self.wake.wait(timeout);
+    }
+
+    /// Были ли события с прошлого `tick()`: тогда JS обязан исполнить свой
+    /// кадровый будильник до таймеров.
+    pub fn take_notification(&self) -> bool {
+        self.wake.take()
     }
 
     pub fn started_at(&self) -> Instant {
@@ -64,7 +112,11 @@ impl Engine {
         let events = EventQueue::new();
         let callback: EventCallback = {
             let queue = events.clone();
-            Arc::new(move |payload: EventPayload| queue.push(payload))
+            let wake = self.wake.clone();
+            Arc::new(move |payload: EventPayload| {
+                queue.push(payload);
+                wake.notify();
+            })
         };
         let renderer = Arc::new(GpuixRenderer::new(Some(callback)));
         self.renderers.lock().unwrap().insert(
@@ -96,6 +148,14 @@ impl Engine {
     pub fn apply_batch(&self, id: RendererId, json: &str) -> HostResult<Vec<f64>> {
         let renderer = self.slot(id, |slot| slot.renderer())?;
         renderer.apply_batch(json.to_string())
+    }
+
+    /// Попросить кадр, не меняя дерево: старт анимации в JS должен получить
+    /// кадровое событие, даже если стили ещё совпадают с нарисованными.
+    pub fn request_frame(&self, id: RendererId) -> HostResult<()> {
+        self.slot(id, |slot| {
+            slot.renderer().and_then(|renderer| renderer.request_frame())
+        })
     }
 
     /// Вычитать события, накопившиеся с прошлого tick. Сериализуются в JSON.

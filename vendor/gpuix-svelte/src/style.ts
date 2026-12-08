@@ -498,6 +498,89 @@ export function parse_css_text(css: string | null | undefined): GpuiStyle {
 	return out;
 }
 
+/**
+ * Одна декларация inline-style, разобранная один раз: `raw` — её исходный
+ * текст, `style` — то, что из него вышло, `reads` — читала ли она `var()`.
+ */
+type InlineDeclaration = {raw: string, style: GpuiStyle, reads: boolean};
+
+/**
+ * Кэш разбора inline-style на элемент.
+ *
+ * Анимированный стиль меняется каждый кадр, но меняются в нём одна-две
+ * декларации (`left`, `opacity`), а разбор всех (`camel`, `coerce`,
+ * `accepts`, regexp на каждое значение) на кадровой анимации стоит дороже
+ * самих мутаций — по замеру 1.5–3.2 ms на 14–17 узлов. Кэш хранит фрагмент
+ * каждой декларации по её исходному тексту, поэтому переразбираются только
+ * изменившиеся.
+ *
+ * `generation` — поколение CSS-переменных: после смены темы значения
+ * `var()` другие, и фрагменты недействительны.
+ */
+type InlineCache = {
+	generation: number,
+	css: string,
+	parts: Map<string, InlineDeclaration>,
+	parsed: GpuiStyle,
+	reads: boolean,
+};
+
+const inline_cache = new WeakMap<ShadowAttrs, InlineCache>();
+
+/** Inline-style элемента, с переразбором только изменившихся деклараций. */
+function parse_inline_style(attrs: ShadowAttrs): GpuiStyle {
+	const css = attrs.style as string | undefined;
+	if (!css) return {};
+
+	const cached = inline_cache.get(attrs);
+	const cacheable = cached !== undefined && cached.generation === vars_generation;
+
+	if (cacheable && cached.css === css) {
+		if (cached.reads) vars_read = true;
+		return cached.parsed;
+	}
+
+	const parts: Map<string, InlineDeclaration> = cacheable ? cached.parts : new Map();
+	const seen = new Set<string>();
+	const out: GpuiStyle = {};
+	let reads = false;
+
+	for (const decl of split_declarations(css)) {
+		const colon = decl.indexOf(':');
+		if (colon === -1) continue;
+
+		const key = camel(decl.slice(0, colon).trim());
+		const raw = decl.slice(colon + 1).trim().replace(IMPORTANT, '');
+		if (key === '' || raw === '') continue;
+
+		const previous = parts.get(key);
+		let declaration: InlineDeclaration;
+
+		if (previous !== undefined && previous.raw === raw) {
+			declaration = previous;
+		} else {
+			const style: GpuiStyle = {};
+			const value = raw.includes('var(') ? substitute_vars(raw) : raw;
+			if (value !== null && !expand(style, key, value)) assign(style, key, value);
+			declaration = {raw, style, reads: raw.includes('var(')};
+			parts.set(key, declaration);
+		}
+
+		seen.add(key);
+		if (declaration.reads) reads = true;
+		merge(out, declaration.style);
+	}
+
+	// Декларации, которых в строке больше нет, не должны всплыть на следующем кадре.
+	for (const key of parts.keys()) {
+		if (!seen.has(key)) parts.delete(key);
+	}
+
+	if (reads) vars_read = true;
+	inline_cache.set(attrs, {generation: vars_generation, css, parts, parsed: out, reads});
+	return out;
+}
+
 /** A rule that reads a variable ships as CSS text and is parsed here, once per change. */
 function rule_style(rule: StyleRule): GpuiStyle {
 	if (rule.css === undefined) return rule.style;
@@ -530,7 +613,7 @@ export function build_style(attrs: ShadowAttrs, rules: readonly StyleRule[] = []
 	}
 
 	// Inline wins over a class, as in CSS.
-	merge(style, parse_css_text(attrs.style as string | undefined));
+	merge(style, parse_inline_style(attrs));
 	for (const [key, attr] of PSEUDO_ATTRS) {
 		const inline = attrs[attr] as string | undefined;
 		if (pseudo[key] || inline) style[key] = merge(pseudo[key] ?? {}, parse_css_text(inline));
