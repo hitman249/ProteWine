@@ -161,10 +161,14 @@ Vulkan — в `plugins.dxvk.vulkan`, поэтому Updates переустана
 ## Источники runner
 
 `Prefix → Runner change` собирает каталог из `src/server/modules/repositories/`:
-Kron4ek, Proton GE, Proton GE RTSP, Proton EM, Proton CachyOS, DW Proton,
-Wineland Proton, Wine GE, Wine LG, Lutris, Bottles, StartWine и Steam.
-Репозитории GitHub-релизов с общей логикой (Proton GE/EM/GE RTSP/CachyOS,
-Wine GE/LG, Bottles, DW Proton, Wineland Proton) наследуют
+Kron4ek, Proton GE, WE Proton, Proton Anime, Proton RTSP, Proton EM,
+Proton CachyOS, DW Proton, Wineland Proton, Wine GE, Wine LG, Lutris,
+Bottles, StartWine и Steam.
+У каждого источника есть `name` и короткое `description` для карточки
+`Runner repositories`; описание объявлено абстрактным полем
+`AbstractRepository`, поэтому новый класс без подписи не скомпилируется.
+Репозитории GitHub-релизов с общей логикой (Proton GE/WE/Anime/RTSP/EM/
+CachyOS, Wine GE/LG, Bottles, DW Proton, Wineland Proton) наследуют
 `github-releases.ts`: релиз без архивного ассета пропускается, имя берётся из
 `name`/`tag_name`. Wineland дополнительно отбрасывает профили `-x86_64_v3` и
 `-x86_64_wow64`, оставляя обычный `-x86_64.tar.xz`. Новые сборки стоят первыми:

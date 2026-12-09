@@ -15,6 +15,8 @@ const APPS: number[] = [1493710, 1580130];
 export default class Steam extends AbstractRepository {
   protected name: string = 'Steam';
 
+  protected readonly description: string = 'Proton builds downloaded from Valve\'s Steam CDN.';
+
   protected readonly configPath: string = '/.steam/steam/config/config.vdf';
   protected data: ItemType[];
 

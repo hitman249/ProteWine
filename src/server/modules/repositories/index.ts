@@ -17,7 +17,9 @@ import Archiver, {ArchiverEvent, Progress} from '../archiver';
 import {RepositoriesEvent} from './types';
 import WineLG from './wine-lg';
 import ProtonEM from './proton-em';
-import ProtonGeRtsp from './proton-ge-rtsp';
+import ProtonRtsp from './proton-rtsp';
+import ProtonAnime from './proton-anime';
+import WeProton from './we-proton';
 import ProtonCachyOS from './proton-cachyos';
 import DwProton from './dw-proton';
 import ProtonWineland from './proton-wineland';
@@ -26,6 +28,8 @@ import Utils from '../../helpers/utils';
 
 export type ItemType = {
   name: string,
+  /** Короткая подпись источника; у файлов и каталогов остаётся пустой. */
+  description?: string,
   type: 'file' | 'dir' | 'repository',
   url?: string,
   path?: string,
@@ -38,7 +42,9 @@ const STEAM_SCHEME: string = 'steam://';
 export default class Repositories extends AbstractModule {
   private readonly KRON4EK: Kron4ek;
   private readonly PROTON_GE: ProtonGE;
-  private readonly PROTON_GE_RTSP: ProtonGeRtsp;
+  private readonly WE_PROTON: WeProton;
+  private readonly PROTON_ANIME: ProtonAnime;
+  private readonly PROTON_RTSP: ProtonRtsp;
   private readonly PROTON_EM: ProtonEM;
   private readonly PROTON_CACHY_OS: ProtonCachyOS;
   private readonly DW_PROTON: DwProton;
@@ -73,7 +79,9 @@ export default class Repositories extends AbstractModule {
 
     this.KRON4EK = new Kron4ek(appFolders, fs, network, system);
     this.PROTON_GE = new ProtonGE(appFolders, fs, network, system);
-    this.PROTON_GE_RTSP = new ProtonGeRtsp(appFolders, fs, network, system);
+    this.WE_PROTON = new WeProton(appFolders, fs, network, system);
+    this.PROTON_ANIME = new ProtonAnime(appFolders, fs, network, system);
+    this.PROTON_RTSP = new ProtonRtsp(appFolders, fs, network, system);
     this.PROTON_CACHY_OS = new ProtonCachyOS(appFolders, fs, network, system);
     this.PROTON_EM = new ProtonEM(appFolders, fs, network, system);
     this.DW_PROTON = new DwProton(appFolders, fs, network, system);
@@ -88,7 +96,9 @@ export default class Repositories extends AbstractModule {
     this.modules.push(
       this.KRON4EK,
       this.PROTON_GE,
-      this.PROTON_GE_RTSP,
+      this.WE_PROTON,
+      this.PROTON_ANIME,
+      this.PROTON_RTSP,
       this.PROTON_CACHY_OS,
       this.PROTON_EM,
       this.DW_PROTON,
@@ -122,6 +132,7 @@ export default class Repositories extends AbstractModule {
     for await (const module of this.modules) {
       results.push({
         name: module.getName(),
+        description: module.getDescription(),
         type: 'repository',
       });
     }

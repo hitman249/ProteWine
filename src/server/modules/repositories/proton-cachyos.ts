@@ -4,5 +4,7 @@ import GitHubReleases from './github-releases';
 export default class ProtonCachyOS extends GitHubReleases {
   protected name: string = 'Proton CachyOS';
 
+  protected readonly description: string = 'Experimental Proton builds with extra tools from CachyOS.';
+
   protected readonly url: string = 'https://api.github.com/repos/CachyOS/proton-cachyos/releases';
 }

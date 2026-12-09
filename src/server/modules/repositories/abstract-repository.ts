@@ -7,6 +7,12 @@ import type {ItemType} from './index';
 
 export default abstract class AbstractRepository extends AbstractModule {
   protected abstract readonly name: string;
+  /**
+   * Короткая подпись источника для карточки Runner repositories. Она живёт
+   * в одном месте с `name`, поэтому новый репозиторий нельзя добавить без
+   * описания: пустое поле — ошибка компиляции, а не пустая строка в UI.
+   */
+  protected abstract readonly description: string;
 
   protected readonly appFolders: AppFolders;
   protected readonly fs: FileSystem;
@@ -24,6 +30,10 @@ export default abstract class AbstractRepository extends AbstractModule {
 
   public getName(): string {
     return this.name;
+  }
+
+  public getDescription(): string {
+    return this.description;
   }
 
   /**

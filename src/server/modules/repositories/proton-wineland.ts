@@ -28,6 +28,8 @@ const EXCLUDED_BUILD_MARKERS: string[] = [
 export default class ProtonWineland extends GitHubReleases {
   protected name: string = 'Wineland Proton';
 
+  protected readonly description: string = 'Wayland-focused Proton (Salkim) by nanomatters.';
+
   protected readonly url: string = 'https://api.github.com/repos/nanomatters/proton-salkim/releases';
 
   protected getAsset(assets: any[] = []): any {

@@ -9,6 +9,8 @@ import GitHubReleases from './github-releases';
 export default class WineLG extends GitHubReleases {
   protected name: string = 'Wine LG';
 
+  protected readonly description: string = 'Wine and Proton builds by Castro-Fidel for PortProton.';
+
   protected readonly url: string = 'https://api.github.com/repos/Castro-Fidel/wine_builds/releases';
 
   protected getItemName(item: any): string {

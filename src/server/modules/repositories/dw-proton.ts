@@ -8,5 +8,7 @@ import GitHubReleases from './github-releases';
 export default class DwProton extends GitHubReleases {
   protected name: string = 'DW Proton';
 
+  protected readonly description: string = 'Dawn Winery dwproton builds, mirrored from dawn.wine.';
+
   protected readonly url: string = 'https://api.github.com/repos/dawn-winery/dwproton-mirror/releases';
 }

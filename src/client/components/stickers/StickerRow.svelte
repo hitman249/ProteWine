@@ -74,7 +74,7 @@
     }
 
     if (type === StickerType.RUNTIME) {
-      return false;
+      return Boolean(row.description);
     }
 
     return true;
@@ -113,7 +113,7 @@
     }
 
     if (type === StickerType.RUNTIME) {
-      return '';
+      return row.description || '';
     }
 
     return row.description || '';

@@ -4,6 +4,8 @@ import GitHubReleases from './github-releases';
 export default class BottlesDevs extends GitHubReleases {
   protected name: string = 'Bottles Devs';
 
+  protected readonly description: string = 'Vaniglia Wine CI builds for Bottles.';
+
   protected readonly url: string = 'https://api.github.com/repos/bottlesdevs/wine/releases';
 
   protected getItemName(item: any): string {

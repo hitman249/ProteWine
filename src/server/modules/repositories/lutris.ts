@@ -5,6 +5,8 @@ import type {ItemType} from './index';
 export default class Lutris extends AbstractRepository {
   protected name: string = 'Lutris';
 
+  protected readonly description: string = 'Wine runners cataloged by Lutris (lutris.net).';
+
   protected readonly url: string = 'https://lutris.net/api/runners?format=json&search=wine';
   protected data: ItemType[];
 

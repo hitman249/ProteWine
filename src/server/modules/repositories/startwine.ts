@@ -16,6 +16,8 @@ const AMD64_SUFFIX: string = '-amd64';
 export default class StartWine extends AbstractRepository {
   protected name: string = 'StartWine';
 
+  protected readonly description: string = 'StartWine mirror of Proton GE/EM, Wine Staging and Steam Proton.';
+
   protected readonly base: string = 'https://startwine-launcher.ru/StartWine-data';
   protected data: ItemType[];
 

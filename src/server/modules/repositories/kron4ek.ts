@@ -5,6 +5,8 @@ import type {ItemType} from './index';
 export default class Kron4ek extends AbstractRepository {
   protected name: string = 'Kron4ek';
 
+  protected readonly description: string = 'Vanilla, Staging, TkG and Proton Wine builds by Kron4ek.';
+
   protected readonly url: string = 'https://api.github.com/repos/Kron4ek/Wine-Builds/releases';
   protected data: ItemType[];
 
