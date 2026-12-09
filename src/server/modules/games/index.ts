@@ -540,7 +540,9 @@ export default class Games extends AbstractModule {
     }
 
     if ('poster' === type) {
-      await config.removePoster();
+      // `dest` передаётся исключением: очистка не должна удалить только что
+      // выделенный версионный путь, даже если выполнится после записи.
+      await config.removePoster(dest);
     } else {
       await config.removeIcon();
     }

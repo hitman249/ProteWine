@@ -254,7 +254,9 @@ ${container}`;
    * Имя файла для нового постера. GPUI кэширует ассеты по пути (`AssetCache`),
    * поэтому перезапись `poster.png` оставляла в списке старую картинку: путь
    * не менялся, и библиотека рисовала байты из кэша. Версия в имени даёт
-   * новый ключ ассета.
+   * новый ключ ассета. Старые постеры удаляются отдельно через
+   * `removePoster(dest)`: этот путь передаётся исключением, чтобы очистка не
+   * зависела от того, успел ли `resize()` записать новый файл.
    */
   public async createPosterPath(): Promise<string> {
     const folder: string = this.getFolder();
@@ -288,19 +290,26 @@ ${container}`;
     }
   }
 
-  private async removePosterFiles(): Promise<void> {
+  /**
+   * Удаляет старые постеры, кроме `keep`. Шаблон `POSTER_NAME` совпадает и с
+   * версионным `poster-<ms>.png`, поэтому вызов без исключения снёс бы постер,
+   * который `createPosterPath()` только что выделил под новую картинку.
+   */
+  public async removePoster(keep?: string): Promise<void> {
     const folder: string = this.getFolder();
     const names: string[] = await this.fs.readDir(folder);
 
     for await (const name of names) {
+      const path: string = `${folder}/${name}`;
+
+      if (path === keep) {
+        continue;
+      }
+
       if (POSTER_NAME.test(name)) {
-        await this.fs.rm(`${folder}/${name}`);
+        await this.fs.rm(path);
       }
     }
-  }
-
-  public async removePoster(): Promise<void> {
-    await this.removePosterFiles();
   }
 
   public async removeIcon(): Promise<void> {
