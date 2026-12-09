@@ -148,6 +148,19 @@ export default class FileSystem extends AbstractModule {
     return await core.fs.glob(path);
   }
 
+  /** Имена файлов каталога без путей. В отличие от `glob`, шаблонные
+   *  символы в самом пути (`[`, `{`, `*`) здесь не имеют силы. */
+  public async readDir(path: string): Promise<string[]> {
+    try {
+      return await core.fs.readDir(path);
+    } catch (error: unknown) {
+      // Каталог конфига мог исчезнуть между `load()` и `getList()`:
+      // отсутствие картинок важнее ошибки чтения каталога.
+      console.error('[ProteWine] read dir failed:', Utils.formatError(error), path);
+      return [];
+    }
+  }
+
   public async fileGetContents(filepath: string, autoEncoding: boolean = false): Promise<string> {
     const bytes: Uint8Array = await core.fs.readFileBytes(filepath);
 

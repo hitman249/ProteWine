@@ -494,33 +494,49 @@ export default class Games extends AbstractModule {
     }
 
     const url: string = image.thumb || image.url;
-
     const config: Config = await this.getById(id);
 
     if (!config) {
       return;
     }
 
-    const basename: string = this.fs.basename(url);
-    let cache: string = `${await this.appFolders.getCacheDir()}/${basename}`;
-    const dest: string = `${config.getFolder()}/${type}.png`;
-
-    if (await this.fs.exists(cache)) {
-      await this.fs.rm(cache);
-    }
+    /**
+     * Постер пишется под новым именем с версией: GPUI кэширует ассеты по
+     * пути, и перезапись `poster.png` не обновляла картинку в списке. Иконка
+     * остаётся `icon.png`: на этот путь ссылаются `.desktop` и Steam-ярлык.
+     */
+    const dest: string = 'poster' === type
+      ? await config.createPosterPath()
+      : `${config.getFolder()}/icon.png`;
+    let cache: string;
 
     if ('file' === image.type) {
       if (!await this.fs.exists(url)) {
         return;
       }
 
+      cache = `${await this.appFolders.getCacheDir()}/${this.fs.basename(url)}`;
+
+      if (await this.fs.exists(cache)) {
+        await this.fs.rm(cache);
+      }
+
       await this.fs.cp(url, cache);
+
+      // Выбранный вручную файл тоже может не быть картинкой: без проверки
+      // `Resizer.resize()` упал бы уже после удаления старой картинки.
+      if (!await Resizer.create(this.fs, cache, cache).isValid()) {
+        await this.fs.rm(cache);
+        return;
+      }
     } else {
       cache = await this.app.getGallery().getLocalPathByUrl(url.split('?')[0]);
-    }
 
-    if (!(await this.fs.exists(cache)) || 0 === (await this.fs.size(cache))) {
-      return;
+      // Галерея уже проверила кэш и перекачала битый файл; пустой путь
+      // означает, что скачивание или декодирование не удалось.
+      if (!cache) {
+        return;
+      }
     }
 
     if ('poster' === type) {

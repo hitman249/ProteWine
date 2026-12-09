@@ -46,6 +46,19 @@ export type ConfigType = {
   },
 }
 
+/** Расширения картинок, с которыми постер мог попасть в каталог конфига. */
+const POSTER_EXTENSIONS: string[] = ['png', 'jpeg', 'jpg', 'webp', 'gif'];
+/** Имя постера: `poster.png` или `poster-<ms>.png`. */
+const POSTER_NAME: RegExp = /^poster(-\d+)?\.(png|jpeg|jpg|webp|gif)$/i;
+/** Имя постера с версией; такие файлы приоритетнее старых `poster.png`. */
+const VERSIONED_POSTER: RegExp = /^poster-\d+\.(png|jpeg|jpg|webp|gif)$/i;
+
+/**
+ * Иконка намеренно остаётся `icon.png`: путь иконки записан в `.desktop`
+ * (`Icon=`) и в Steam-ярлык. Версия в имени сломала бы уже созданные ярлыки,
+ * и `removeIcon()` удалил бы файл, на который они ссылаются.
+ */
+
 export default class Config extends AbstractModule {
   private readonly path: string;
   private readonly envPath: string;
@@ -237,12 +250,57 @@ ${container}`;
     return this.fs.dirname(this.path);
   }
 
-  public async removePoster(): Promise<void> {
-    const path: string = `${this.getFolder()}/poster.png`;
+  /**
+   * Имя файла для нового постера. GPUI кэширует ассеты по пути (`AssetCache`),
+   * поэтому перезапись `poster.png` оставляла в списке старую картинку: путь
+   * не менялся, и библиотека рисовала байты из кэша. Версия в имени даёт
+   * новый ключ ассета.
+   */
+  public async createPosterPath(): Promise<string> {
+    const folder: string = this.getFolder();
+    let stamp: number = Date.now();
+    let path: string = `${folder}/poster-${stamp}.png`;
 
-    if (await this.fs.exists(path)) {
-      await this.fs.rm(path);
+    // Две записи в одну миллисекунду получили бы общий путь и прежний кэш.
+    while (await this.fs.exists(path)) {
+      stamp += 1;
+      path = `${folder}/poster-${stamp}.png`;
     }
+
+    return path;
+  }
+
+  private async getPosterPath(): Promise<string> {
+    const folder: string = this.getFolder();
+    const names: string[] = await this.fs.readDir(folder);
+    const versioned: string | undefined = names.find((name: string): boolean => VERSIONED_POSTER.test(name));
+
+    if (versioned) {
+      return `${folder}/${versioned}`;
+    }
+
+    for await (const ext of POSTER_EXTENSIONS) {
+      const path: string = `${folder}/poster.${ext}`;
+
+      if (await this.fs.exists(path)) {
+        return path;
+      }
+    }
+  }
+
+  private async removePosterFiles(): Promise<void> {
+    const folder: string = this.getFolder();
+    const names: string[] = await this.fs.readDir(folder);
+
+    for await (const name of names) {
+      if (POSTER_NAME.test(name)) {
+        await this.fs.rm(`${folder}/${name}`);
+      }
+    }
+  }
+
+  public async removePoster(): Promise<void> {
+    await this.removePosterFiles();
   }
 
   public async removeIcon(): Promise<void> {
@@ -262,16 +320,7 @@ ${container}`;
   }
 
   public async getPoster(): Promise<string> {
-    const extensions: string[] = ['png', 'jpeg', 'jpg', 'webp', 'gif'];
-    const folder: string = this.getFolder();
-
-    for await (const ext of extensions) {
-      const path: string = `${folder}/poster.${ext}`;
-
-      if (await this.fs.exists(path)) {
-        return path;
-      }
-    }
+    return await this.getPosterPath();
   }
 
   public async getIcon(): Promise<string> {

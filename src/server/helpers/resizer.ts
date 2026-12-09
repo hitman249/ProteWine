@@ -32,6 +32,20 @@ export default class Resizer {
     return {width: image.width, height: image.height};
   }
 
+  /**
+   * Проверяет, что файл действительно декодируется. Одного `size > 0` мало:
+   * оборванная докачка или чужой файл с тем же именем попадали в кэш галереи
+   * и роняли установку картинки уже внутри `resize()`.
+   */
+  public async isValid(): Promise<boolean> {
+    try {
+      await this.decode();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private size(image: DecodedImage, w?: number, h?: number): {width: number, height: number} {
     let width: number = image.width;
     let height: number = image.height;

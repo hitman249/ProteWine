@@ -3,6 +3,7 @@ import type Network from './network';
 import type AppFolders from './app-folders';
 import type FileSystem from './file-system';
 import Utils from '../helpers/utils';
+import Resizer from '../helpers/resizer';
 
 export type ImageType = {
   url: string,
@@ -115,6 +116,12 @@ export default class Gallery extends AbstractModule {
     }));
   }
 
+  /** Кэш принимается, только если файл декодируется: битая картинка не должна
+   *  попасть в игру (см. `Resizer.isValid()`). */
+  private async isImage(path: string): Promise<boolean> {
+    return await Resizer.create(this.fs, path, path).isValid();
+  }
+
   public async getLocalPathByUrl(url: string): Promise<string> {
     const cacheImages: string = `${await this.appFolders.getCacheDir()}/images`;
 
@@ -126,9 +133,42 @@ export default class Gallery extends AbstractModule {
     const path: string = `${cacheImages}/${filename}`;
 
     if (await this.fs.exists(path)) {
-      return path;
+      if (await this.isImage(path)) {
+        return path;
+      }
+
+      // Оборванная докачка или подменённый файл не должны считаться готовыми.
+      await this.fs.rm(path);
     }
 
-    return this.network.download(url, path).then(() => path, () => '');
+    /** Скачиваем во временный файл: неудачная докачка не оставит в кэше
+     *  недокачанные байты под именем готовой картинки. */
+    const temp: string = `${path}.part`;
+
+    try {
+      await this.network.download(url, temp);
+    } catch (error: unknown) {
+      await this.fs.rm(temp);
+      console.error('[ProteWine] gallery image download failed:', Utils.formatError(error));
+      return '';
+    }
+
+    if (!await this.isImage(temp)) {
+      await this.fs.rm(temp);
+      console.error('[ProteWine] gallery image is not decodable:', url);
+      return '';
+    }
+
+    try {
+      await this.fs.mv(temp, path);
+    } catch (error: unknown) {
+      // Переименование может упасть на переполненном диске или правах:
+      // временный файл не должен оставаться под видом готового.
+      await this.fs.rm(temp);
+      console.error('[ProteWine] gallery image move failed:', Utils.formatError(error));
+      return '';
+    }
+
+    return path;
   }
 }

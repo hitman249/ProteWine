@@ -274,6 +274,24 @@
   }
 
   /**
+   * Замена постера/иконки: сервер пишет картинку под новым именем, затем
+   * строка Manage перезагружается и получает актуальный путь. Ошибку нельзя
+   * глотать: без неё попап молча закрывался, а картинка оставалась прежней.
+   */
+  async function apply_image(item: MenuItem, image: Image, type: 'poster' | 'icon'): Promise<void> {
+    try {
+      await client.getApi().getGames().updateImage(image.toObject(), item.id, type);
+    } catch (error: unknown) {
+      console.error(`[ProteWine] ${type} update failed:`, error);
+      return;
+    }
+
+    imageVersion++;
+    menu.clearGames();
+    await refresh_inner_list();
+  }
+
+  /**
    * Открывает панель выбора действий. Узел панели обязан смонтироваться
    * закрытым (`right: -300`): `MotionState` создаётся при первом рендере и берёт
    * начальное значение из `animate`. Если узел впервые приходит уже открытым,
@@ -777,21 +795,11 @@
             if (ManageAction.SETTINGS === value.value) {
               popup.open(PopupNames.CONFIG, formData);
             } else if (ManageAction.CHANGE_POSTER === value.value) {
-              formData.setCallback(async (image: Image): Promise<void> => {
-                await api.getGames().updateImage(image.toObject(), item.id, 'poster');
-                imageVersion++;
-                menu.clearGames();
-                await refresh_inner_list();
-              });
+              formData.setCallback((image: Image): Promise<void> => apply_image(item, image, 'poster'));
 
               popup.open(PopupNames.GALLERY, formData, 'poster');
             } else if (ManageAction.CHANGE_ICON === value.value) {
-              formData.setCallback(async (image: Image): Promise<void> => {
-                await api.getGames().updateImage(image.toObject(), item.id, 'icon');
-                imageVersion++;
-                menu.clearGames();
-                await refresh_inner_list();
-              });
+              formData.setCallback((image: Image): Promise<void> => apply_image(item, image, 'icon'));
 
               popup.open(PopupNames.GALLERY, formData, 'icon');
             } else if (ManageAction.CHANGE_EXE === value.value) {
