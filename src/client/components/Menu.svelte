@@ -22,6 +22,8 @@
   import {set_zone, ZoneName, type Rect} from '../modules/overlap.svelte.ts';
   import {set_info_enabled, invalidate_system_info} from '../modules/system-info.svelte.ts';
   import {PhaseName, phases, set_phase} from '../modules/phases.svelte.ts';
+  import {ANIMATION_SCALE} from '../modules/animation-scale.ts';
+  import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../modules/select-list.ts';
 
   type ListHandle = {
     scrollTo(position: number): void,
@@ -69,6 +71,8 @@
   /** Сдвиг горизонтального и вертикальных списков при открытии дочернего. */
   const ROOT_LIST_SHIFT: number = 160;
   const SELECT_LIST_WIDTH: number = 300;
+  /** Дочерний список гаснет за 0.15 s; снимаем узел после motion, с запасом на последний кадр. */
+  const INNER_LIST_CLEANUP_DELAY: number = 150 * ANIMATION_SCALE + 50;
 
   let {popup, style = ''}: {popup: Popup, style?: string} = $props();
 
@@ -94,7 +98,9 @@
   let viewport_width: number = $state(0);
   let viewport_height: number = $state(0);
   let imageVersion: number = $state(0);
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let inner_timeout: ReturnType<typeof setTimeout> | undefined;
+  /** Очистка закрытой панели выбора и размонтирование дочернего списка — разные таймеры. */
+  const select_cleanup: SelectListCleanup = {timer: undefined};
 
   const animate: Animate = new Animate((value: number): void => horizontalList?.scrollTo(value));
 
@@ -292,18 +298,21 @@
   }
 
   /**
-   * Открывает панель выбора действий. Узел панели обязан смонтироваться
-   * закрытым (`right: -300`): `MotionState` создаётся при первом рендере и берёт
-   * начальное значение из `animate`. Если узел впервые приходит уже открытым,
-   * выезда нет. `flushSync()` + `commit()` отправляют закрытый узел хосту до
-   * `isSelectList = true`, поэтому следующий коммит меняет только `open` и
-   * панель выезжает из-за правой кромки.
+   * Открывает панель выбора действий. Узел панели монтируется закрытым
+   * (`right: -300`) через `flushSync()` + `commit()` до `isSelectList = true`,
+   * поэтому следующий коммит меняет только `open` и панель выезжает из-за
+   * правой кромки. Начальное положение теперь есть и в `motion.initial`
+   * `SelectList`, поэтому выезд сохраняется даже после размонтирования панели.
    *
    * Раньше здесь стоял `await tick()`: для строк Layers перед ним был серверный
    * `dbExist()`, из-за которого узел создавался вне кадра события и сразу
    * открытым — отсюда задержка и пропавшая анимация.
    */
   function show_select(item: MenuItem): void {
+    // Закрытая панель могла ждать размонтирования. Открытие отменяет очистку:
+    // иначе таймер убрал бы уже выехавшую панель на середине хода.
+    cancel_select_list_cleanup(select_cleanup);
+
     flushSync();
     commit();
 
@@ -468,32 +477,40 @@
     background_preview_active = false;
   }
 
+  /**
+   * Размонтирует панель после закрытия. Повторное открытие отменяет очистку
+   * (`show_select`), а если она уже поставлена — таймер не трогает открытую
+   * панель: движение продолжается с текущего видимого места.
+   */
   function closeSelect(revert_background: boolean = true): void {
     background_preview_stop(revert_background);
     isSelectList = false;
 
-    tick().then((): void => {
-      timeout = setTimeout((): void => {
+    schedule_select_list_cleanup(
+      select_cleanup,
+      (): boolean => isSelectList,
+      (): void => {
         selectListItems = undefined;
-        timeout = undefined;
-      }, 200);
-    });
+      },
+    );
   }
 
   function closeSelectLater(): void {
     background_preview_stop(true);
     isSelectList = false;
 
-    tick().then((): void => {
-      timeout = setTimeout((): void => {
+    schedule_select_list_cleanup(
+      select_cleanup,
+      (): boolean => isSelectList,
+      (): void => {
         selectListItems = undefined;
-        timeout = undefined;
-
+      },
+      (): void => {
         if (popup.isOpen(PopupNames.RUN_GAME)) {
           popup.back();
         }
-      }, 200);
-    });
+      },
+    );
   }
 
   const keyboardWatch = async (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): Promise<void> => {
@@ -600,8 +617,9 @@
 
         return;
       } else if (item?.hasItems()) {
-        if (timeout) {
-          clearTimeout(timeout);
+        if (inner_timeout) {
+          clearTimeout(inner_timeout);
+          inner_timeout = undefined;
         }
 
         innerListItem = item;
@@ -954,10 +972,10 @@
         isInnerList = false;
 
         tick().then((): void => {
-          timeout = setTimeout((): void => {
+          inner_timeout = setTimeout((): void => {
             innerListItem = undefined;
-            timeout = undefined;
-          }, 200);
+            inner_timeout = undefined;
+          }, INNER_LIST_CLEANUP_DELAY);
         });
 
         return;
@@ -996,9 +1014,10 @@
     unbindEvents();
     tasks.off(TaskEvent.EXIT, on_task_exit);
     animate.stop();
+    cancel_select_list_cleanup(select_cleanup);
 
-    if (timeout) {
-      clearTimeout(timeout);
+    if (inner_timeout) {
+      clearTimeout(inner_timeout);
     }
   });
 </script>

@@ -82,9 +82,15 @@
    * она остаётся inline. У дочернего списка (`style` пуст) прозрачность меняется
    * только по флагу — её анимирует нативный `motion` за 0.15 s, как
    * `.list-transition { transition: opacity 0.15s ease }` в эталоне.
+   *
+   * `initial: {opacity: 0}` обязателен: узел дочернего списка монтируется уже
+   * с `current && visible`, и без начального значения `MotionState` стартовал
+   * бы сразу с цели — список появлялся бы за один кадр (периодически, когда
+   * данные приходят из кеша).
    */
   const opacity_style: string = $derived(style);
   const motion_props = $derived(style ? undefined : {
+    initial: {opacity: 0},
     animate: {opacity: current && visible ? 1 : 0},
     transition: {duration: 0.15 * ANIMATION_SCALE, ease: 'ease' as const},
   });

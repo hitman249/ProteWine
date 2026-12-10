@@ -13,6 +13,7 @@
   import Value from '../../modules/value.ts';
   import FormData, {FileManagerMode, GameOperation} from '../../models/form-data.ts';
   import {PopupNames} from '../../modules/popup.ts';
+  import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
   import Image from '../../models/image.ts';
   import type {MenuItem} from '../../modules/menu.ts';
   import type {ListPosition} from '../list/list-math.ts';
@@ -46,7 +47,7 @@
   let select_list: {changeIndex(index: number): void, getItem(): unknown, keyDown(): void, keyUp(): void, getIndex(): number} | undefined = $state();
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] | undefined = $state();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const select_cleanup: SelectListCleanup = {timer: undefined};
 
   const header_right: string = $derived.by((): string => {
     if (GameOperation.SELECT_EXE === operation) return 'Select executable file';
@@ -111,12 +112,13 @@
   function close_select(): void {
     is_select_list = false;
 
-    tick().then((): void => {
-      timeout = setTimeout((): void => {
+    schedule_select_list_cleanup(
+      select_cleanup,
+      (): boolean => is_select_list,
+      (): void => {
         select_list_items = undefined;
-        timeout = undefined;
-      }, 200);
-    });
+      },
+    );
   }
 
   const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): void => {
@@ -243,6 +245,8 @@
         return false;
       });
 
+      cancel_select_list_cleanup(select_cleanup);
+
       tick().then((): void => {
         is_select_list = true;
       });
@@ -288,9 +292,7 @@
   onDestroy(() => {
     unbindEvents();
 
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    cancel_select_list_cleanup(select_cleanup);
 
     if (formData.isFileManagerImage() && !client.getPopup().isOpen(PopupNames.EXECUTING)) {
       api.getIso().unmount().catch((error: unknown): void => {

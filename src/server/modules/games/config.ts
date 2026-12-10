@@ -240,10 +240,22 @@ ${container}`;
       return;
     }
 
-    const gamesDir: string = await this.appFolders.getGamesDir();
-    const gameDir: string = _.get(this.config, 'game.path', '').split('/').slice(2, 3).join('/');
+    const gamePath: string = String(_.get(this.config, 'game.path', ''))
+      .replace(/\\/g, '/')
+      .trim();
+    const chunks: string[] = _.trimStart(gamePath, '/')
+      .split('/')
+      .filter((chunk: string): boolean => chunk.length > 0);
 
-    this.set('size', await this.fs.size(`${gamesDir}/${gameDir}`));
+    if ('Games' === chunks[0] && chunks.length > 1) {
+      // Игры лежат в `<root>/data/games/<каталог>`, C:\Games — симлинк на него.
+      this.set('size', await this.fs.size(`${await this.appFolders.getGamesDir()}/${chunks[1]}`));
+      return;
+    }
+
+    // Вне C:\Games размер считаем по каталогу исполняемого файла.
+    const exeFile: string | undefined = await this.getExeFile();
+    this.set('size', exeFile ? await this.fs.size(this.fs.dirname(exeFile)) : 0);
   }
 
   public getFolder(): string {

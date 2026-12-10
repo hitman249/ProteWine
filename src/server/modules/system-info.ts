@@ -14,6 +14,8 @@ export type SystemInfoType = {
   gpu: {name: string, vramBytes: number, driver: string, driverVersion: string},
   vulkan: string,
   opengl: string,
+  /** Активен ли NTSync: устройство `/dev/ntsync` существует. */
+  ntsync: boolean,
   /** Версии установленных графических компонентов; '' — пункт не показывается. */
   dxvk: string,
   d7vk: string,
@@ -57,11 +59,12 @@ export default class SystemInfo extends AbstractModule {
 
   public async get(): Promise<SystemInfoType> {
     const plugins: Plugins = this.plugins;
-    const [cpu, ram, vulkan, opengl, dxvk, d7vk, gxvk, vkd3d, runner, vram]: [
+    const [cpu, ram, vulkan, opengl, ntsync, dxvk, d7vk, gxvk, vkd3d, runner, vram]: [
       CpuInfo,
       Ram | undefined,
       VulkanInfo,
       string,
+      boolean,
       string,
       string,
       string,
@@ -73,6 +76,7 @@ export default class SystemInfo extends AbstractModule {
       this.safe('ram', this.system.getRam(), undefined),
       this.safe('vulkan', this.driver.getVulkanInfo(), {version: '', device: '', driver: '', driverVersion: ''}),
       this.safe('opengl', this.driver.getOpenGLVersion(), ''),
+      this.safe('ntsync', this.system.isNtsync(), false),
       this.safe('dxvk', this.getPluginVersion(plugins.getDxvk()), ''),
       this.safe('d7vk', this.getPluginVersion(plugins.getD7vk()), ''),
       this.safe('gxvk', this.getPluginVersion(plugins.getGxvk()), ''),
@@ -99,6 +103,7 @@ export default class SystemInfo extends AbstractModule {
       },
       vulkan: vulkan.version,
       opengl,
+      ntsync,
       dxvk,
       d7vk,
       gxvk,

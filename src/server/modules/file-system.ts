@@ -62,16 +62,23 @@ export default class FileSystem extends AbstractModule {
     }
   }
 
+  /**
+   * Размер файла или каталога.
+   *
+   * Каталог считает нативный `core.fs.size` — один проход `WalkDir` в Rust.
+   * Прежний путь через `CopyDir` обходил всё дерево `glob`-ом и возвращал
+   * только каталоги: файлы в сумму не попадали, размер оставался нулевым
+   * (`n/a`), а на каждый каталог уходили отдельные вызовы рантайма.
+   * Симлинк на каталог, как и раньше, меряется по самому линку, а не по цели.
+   */
   public async size(path: string): Promise<number> {
-    if (!await this.exists(path)) {
+    const target: string = _.trimEnd(path, '/');
+
+    if (!await this.exists(target)) {
       return 0;
     }
 
-    if (await this.isDirectory(path) && !await this.isSymbolicLink(path)) {
-      return (await this.directoryAnalysis(path)).getSize();
-    }
-
-    return await new CopyFile(this, path).getSize();
+    return await core.fs.size(target);
   }
 
   public async directoryAnalysis(path: string): Promise<CopyDir> {

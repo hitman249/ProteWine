@@ -1,10 +1,11 @@
 ﻿<script lang="ts">
-  import type {GpuixEvent} from 'gpuix-svelte';
+  import type {GpuixEvent, ShadowNode} from 'gpuix-svelte';
+  import {focus_element} from 'gpuix-svelte';
   import List from './list/List.svelte';
   import type {ValueType} from '../modules/value.ts';
   import {StickerType} from './stickers/index.ts';
   import type {ListPosition} from './list/list-math.ts';
-  import {ANIMATION_SCALE} from '../modules/animation-scale.ts';
+  import {SELECT_LIST_DURATION_SECONDS} from '../modules/select-list.ts';
 
   type ListHandle = {
     changeIndex(index: number, animated?: boolean): void,
@@ -34,6 +35,13 @@
 
   let list: ListHandle | undefined = $state();
   let panelHeight: number = $state(0);
+  /**
+   * Корневой узел панели. Панель может принять клавиатурный фокус
+   * (`tabIndex = -1`): попапы с полем поиска иначе отдают стрелку влево
+   * нативному `<input>`, который двигает каретку и останавливает событие до
+   * оконного обработчика.
+   */
+  let panel_node: ShadowNode | undefined = $state();
 
   /**
    * Высоту панели измеряем сами: у `top` GPUI принимает только пиксели, не `%`,
@@ -64,6 +72,13 @@
     return list?.getIndex() || 0;
   }
 
+  /** Переводит клавиатурный фокус на панель: стрелки больше не уходят в `<input>`. */
+  export function focus(): void {
+    if (panel_node) {
+      focus_element(panel_node);
+    }
+  }
+
   /** Активный пункт во время прокрутки: родитель использует его для предпросмотра. */
   function on_list_scroll(_position: number, activeIndex: number): void {
     onSelect?.(activeIndex);
@@ -74,8 +89,10 @@
 <div
   class="select-list"
   onlayout={on_layout}
+  tabIndex={-1}
+  {@attach (node: ShadowNode) => (panel_node = node)}
   style="position: absolute; top: 0; bottom: 0; width: 300px; right: {open ? 0 : -300}px; opacity: {open ? 1 : 0}; background-color: {background}; overflow: hidden;"
-  motion={{animate: {right: open ? 0 : -300, opacity: open ? 1 : 0}, transition: {duration: 0.2 * ANIMATION_SCALE, ease: 'ease'}}}
+  motion={{initial: {right: -300, opacity: 0}, animate: {right: open ? 0 : -300, opacity: open ? 1 : 0}, transition: {duration: SELECT_LIST_DURATION_SECONDS, ease: 'ease'}}}
 >
   <div
     style="position: absolute; top: 0; left: 0; width: 30px; height: 100%; background: linear-gradient(90deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0) 100%);"

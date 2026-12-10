@@ -11,8 +11,10 @@
   import Value, {ValueLabels, ValueTypes, FileManagerAction, type ValueType} from '../../modules/value.ts';
   import FormData, {GameOperation} from '../../models/form-data.ts';
   import {PopupNames} from '../../modules/popup.ts';
+  import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
   import type {WineTrickItemType} from '../../../server/modules/winetricks.ts';
-  import type {GpuixEvent} from 'gpuix-svelte';
+  import type {GpuixEvent, ShadowNode} from 'gpuix-svelte';
+  import {focus_element} from 'gpuix-svelte';
   import type {ListPosition} from '../list/list-math.ts';
 
   type ListHandle = {
@@ -35,10 +37,11 @@
   let loading: boolean = $state(true);
 
   const value: Value = new Value({value: 'select', labels: ValueLabels.FILE_MANAGER, type: ValueTypes.SELECT});
-  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void} | undefined = $state();
+  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void, focus(): void} | undefined = $state();
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] | undefined = $state();
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let input_node: ShadowNode | undefined = $state();
+  const select_cleanup: SelectListCleanup = {timer: undefined};
 
   /**
    * Поле поиска эталона: `.input` — content-box `height: 53px` + `padding: 2px`,
@@ -68,12 +71,19 @@
   function close_select(): void {
     is_select_list = false;
 
-    tick().then((): void => {
-      timeout = setTimeout((): void => {
+    // Панель получила фокус при открытии: возвращаем поле поиска, иначе после
+    // закрытия ввод в него перестанет работать.
+    if (input_node) {
+      focus_element(input_node);
+    }
+
+    schedule_select_list_cleanup(
+      select_cleanup,
+      (): boolean => is_select_list,
+      (): void => {
         select_list_items = undefined;
-        timeout = undefined;
-      }, 200);
-    });
+      },
+    );
   }
 
   /**
@@ -142,8 +152,13 @@
         return false;
       });
 
+      cancel_select_list_cleanup(select_cleanup);
+
       tick().then((): void => {
         is_select_list = true;
+        // Нативный `<input>` поглощает стрелку влево (двигает каретку), поэтому
+        // фокус переезжает на панель: LEFT закрывает её через оконный обработчик.
+        select_list?.focus();
       });
     }
 
@@ -192,9 +207,7 @@
       console.error('[ProteWine] on-screen keyboard close failed:', error);
     });
 
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    cancel_select_list_cleanup(select_cleanup);
   });
 </script>
 
@@ -204,6 +217,14 @@
       <div style="position: relative; background-color: rgba(0,0,0,0.2); padding: 1px; border-radius: 8px;">
         <input
           autofocus
+          {@attach (node: ShadowNode) => (input_node = node)}
+          onfocus={() => {
+            // Клик по полю во время открытой панели не должен отбирать фокус:
+            // иначе LEFT снова уйдёт в нативный input и панель не закроется.
+            if (is_select_list) {
+              select_list?.focus();
+            }
+          }}
           value={input_value}
           onchange={(event) => {
             input_value = event.value;

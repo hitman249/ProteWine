@@ -421,6 +421,19 @@ export default class System extends AbstractModule {
     return this.futex;
   }
 
+  /**
+   * Активность NTSync: модуль ядра публикует устройство `/dev/ntsync`, пока он
+   * загружен. Именно этот файл показывает `ls -l /dev/ntsync`; настройка
+   * плагина (`kernel.ntsync`) лишь просит Wine использовать ускоренную
+   * синхронизацию и без устройства ничего не даёт.
+   *
+   * Состояние не кешируется: модуль можно загрузить или выгрузить на ходу,
+   * и карточка при пересборке должна видеть текущее устройство.
+   */
+  public async isNtsync(): Promise<boolean> {
+    return Boolean(await this.command.exec('ls -l /dev/ntsync 2>/dev/null'));
+  }
+
   public async getDistrName(): Promise<string> {
     if (undefined !== this.distr) {
       return this.distr;

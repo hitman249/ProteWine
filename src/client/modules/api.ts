@@ -500,7 +500,7 @@ class SystemApi {
   }
 }
 
-/** Снимок для карточки `Settings → Info`: CPU, RAM, GPU, Vulkan/OpenGL, DXVK/VKD3D и раннер. */
+/** Снимок для карточки `Settings → Info`: CPU, RAM, GPU, Vulkan/OpenGL, NTSync, DXVK/VKD3D и раннер. */
 class SystemInfoApi {
   public async init(): Promise<void> {
   }
