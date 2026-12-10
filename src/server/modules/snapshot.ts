@@ -9,6 +9,7 @@ import type FileSystem from './file-system';
 import type Replaces from './replaces';
 import type Command from './command';
 import type CopyDir from '../helpers/copy-dir';
+import {ScanKind} from '../helpers/copy-dir';
 import type WatchProcess from '../helpers/watch-process';
 
 export enum Step {
@@ -94,7 +95,7 @@ export default class Snapshot extends AbstractModule {
 
     const files: string[] = [];
 
-    for await (const folder of this.folders) {
+    for (const folder of this.folders) {
       const path: string = `${driveC}/${folder}`;
 
       if (!await this.fs.exists(path)) {
@@ -103,24 +104,30 @@ export default class Snapshot extends AbstractModule {
 
       const copyDir: CopyDir = await this.fs.directoryAnalysis(path);
 
-      for await (const path of await copyDir.getFiles()) {
-        const relative: string = await this.fs.relativePath(path, driveC);
+      for (const entry of await copyDir.getEntries()) {
+        const relative: string = await this.fs.relativePath(entry.path, driveC);
 
+        // Каталог игр не попадает в снапшот, иначе слой копировал бы игры.
         if (relative === relativeGamesFolder || _.startsWith(relative, relativeGamesFolder + '/')) {
           continue;
         }
 
-        files.push(`${relative};file;${await this.fs.getMd5File(path)};${await this.fs.size(path)}`);
-      }
+        switch (entry.kind) {
+          case ScanKind.FILE:
+            // Размер берётся из обхода: отдельный `stat` на каждый файл
+            // стоил второго вызова моста и не давал ничего нового.
+            files.push(`${relative};file;${await this.fs.getMd5File(entry.path)};${entry.size}`);
+            break;
 
-      for (const path of await copyDir.getDirs()) {
-        const relative: string = await this.fs.relativePath(path, driveC);
+          case ScanKind.DIR:
+            files.push(`${relative};dir;;`);
+            break;
 
-        if (relative === relativeGamesFolder || _.startsWith(relative, relativeGamesFolder + '/')) {
-          continue;
+          case ScanKind.SYMLINK:
+            // Симлинк в слой не копируется: цель может быть вне prefix
+            // (`users/neiron` → `data/saves`, `users/Default/Desktop` → хост).
+            break;
         }
-
-        files.push(`${relative};dir;;`);
       }
     }
 

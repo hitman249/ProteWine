@@ -280,6 +280,7 @@
       return call(rawFs, 'copyTree', [src, dest, options || {}], onProgress);
     },
     glob: (pattern) => call(rawFs, 'glob', [pattern]),
+    walk: (path, options) => call(rawFs, 'walk', [path, options || {}]),
     readDir: (path) => call(rawFs, 'readDir', [path]),
     readFile: async (pathOrUrl) => {
       if (/^https?:\/\//i.test(pathOrUrl)) {

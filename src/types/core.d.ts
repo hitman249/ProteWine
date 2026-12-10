@@ -27,6 +27,10 @@ export type CoreStat = {
 };
 
 export type CoreAnalysis = {files: number, dirs: number, bytes: number};
+/** Тип записи обхода дерева: симлинк не разворачивается в цель. */
+export type CoreWalkKind = 'file' | 'dir' | 'symlink';
+export type CoreWalkEntry = {path: string, kind: CoreWalkKind, size: number};
+export type CoreWalkOptions = {follow?: boolean};
 export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
 export type CoreFetchResponse = {status: number, headers: {[name: string]: string}, body: string};
 export type CoreSteamBuild = {
@@ -155,6 +159,7 @@ export type CoreApi = {
     cp(src: string, dest: string, options?: CoreCopyOptions, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     copyTree(src: string, dest: string, options?: CoreCopyOptions, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     glob(pattern: string): Promise<string[]>,
+    walk(path: string, options?: CoreWalkOptions): Promise<CoreWalkEntry[]>,
     readDir(path: string): Promise<string[]>,
     readFile(path: string): Promise<string>,
     readFileBytes(path: string): Promise<Uint8Array>,

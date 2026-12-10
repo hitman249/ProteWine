@@ -4,6 +4,7 @@ import AppFolders from './app-folders';
 import Command from './command';
 import Utils from '../helpers/utils';
 import CopyDir, {CopyDirEvent, type Options} from '../helpers/copy-dir';
+import type {CoreWalkEntry, CoreWalkOptions} from '../../types/core';
 import Archiver, {type Progress} from './archiver';
 import CopyFile, {CopyFileEvent} from '../helpers/copy-file';
 
@@ -153,6 +154,13 @@ export default class FileSystem extends AbstractModule {
 
   public async glob(path: string, options: {} = {}): Promise<string[]> {
     return await core.fs.glob(path);
+  }
+
+  /** Записи дерева одним проходом Rust: файлы, каталоги и симлинки.
+   *  Каталоги-симлинки не обходятся — их цель может быть вне prefix
+   *  (`drive_c/users/Default/Desktop` → домашний каталог хоста). */
+  public async walk(path: string, options: CoreWalkOptions = {}): Promise<CoreWalkEntry[]> {
+    return await core.fs.walk(path, options);
   }
 
   /** Имена файлов каталога без путей. В отличие от `glob`, шаблонные

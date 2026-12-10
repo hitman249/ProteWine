@@ -12,7 +12,6 @@ export default class CopyFile extends EventListener {
   private readonly fs: FileSystem;
   private readonly src: string;
   private readonly dest: string;
-  private size: number;
 
   constructor(fs: FileSystem, src: string, dest: string = '') {
     super();
@@ -43,15 +42,5 @@ export default class CopyFile extends EventListener {
         event: progress.event ?? 'copy',
       } as Progress);
     });
-  }
-
-  public async getSize(): Promise<number> {
-    if (undefined !== this.size) {
-      return this.size;
-    }
-
-    const stat = await core.fs.stat(this.src);
-    this.size = stat.size;
-    return this.size;
   }
 }

@@ -240,6 +240,15 @@ fn register_fs<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rqui
                         .map_err(|error| format!("{error:#}"))
                 })
             }
+            "walk" => {
+                let path = arg_str(&args, 0, "fs.walk")?;
+                let options: protewine_core::fs::WalkOptions = arg_opt(&args, 1, "fs.walk")?;
+                Box::new(move |_| {
+                    protewine_core::fs::walk(&path, &options)
+                        .map(|entries| JobValue::Json(json(&entries).unwrap_or_default()))
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
             "readDir" => {
                 let path = arg_str(&args, 0, "fs.readDir")?;
                 Box::new(move |_| {

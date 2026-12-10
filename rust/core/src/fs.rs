@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::progress::Progress;
@@ -27,6 +27,32 @@ pub struct Analysis {
     pub files: u64,
     pub dirs: u64,
     pub bytes: u64,
+}
+
+/// Тип записи обхода дерева.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WalkKind {
+    File,
+    Dir,
+    Symlink,
+}
+
+/// Запись одного обхода дерева. `size` — `stat` самой записи: у симлинка это
+/// длина ссылки, а не размер цели (цель может быть вне дерева).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalkEntry {
+    pub path: String,
+    pub kind: WalkKind,
+    pub size: u64,
+}
+
+/// Параметры обхода. По умолчанию симлинки не разворачиваются.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WalkOptions {
+    pub follow: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -273,6 +299,56 @@ fn copy_file(
     let mode = mode_of(&metadata);
     chmod_one(dest, mode)?;
     Ok(())
+}
+
+/// Обход каталога одним проходом. `glob(path + "/**")` отдаёт только каталоги,
+/// а `glob(path + "/**/*")` разворачивает каталоги-симлинки: `drive_c/users/
+/// Default/Desktop` ведёт в домашний каталог хоста, и снапшот затянул бы чужие
+/// файлы. `WalkDir` по умолчанию симлинки не разворачивает — запись-симлинк
+/// попадает в результат, но содержимое цели не обходится.
+pub fn walk(path: &str, options: &WalkOptions) -> anyhow::Result<Vec<WalkEntry>> {
+    if !exists(path) {
+        return Ok(Vec::new());
+    }
+
+    let mut entries = Vec::new();
+
+    for entry in WalkDir::new(path).follow_links(options.follow).into_iter() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            // Нечитаемая запись не обрывает обход: снапшоту нужно всё
+            // остальное дерево.
+            Err(_) => continue,
+        };
+
+        // Корень — сам каталог анализа, а не его содержимое.
+        if entry.depth() == 0 {
+            continue;
+        }
+
+        let file_type = entry.file_type();
+        let kind = if file_type.is_symlink() {
+            WalkKind::Symlink
+        } else if file_type.is_dir() {
+            WalkKind::Dir
+        } else {
+            WalkKind::File
+        };
+        let size = entry.metadata().map(|metadata| metadata.len()).unwrap_or(0);
+
+        entries.push(WalkEntry {
+            path: entry.path().to_string_lossy().into_owned(),
+            kind,
+            size,
+        });
+    }
+
+    // Порядок как у прежнего `glob` — по пути, а не по порядку `read_dir`:
+    // снапшот сравнивает filelist построчно, и порядок before/after должен
+    // совпадать при неизменном дереве.
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+
+    Ok(entries)
 }
 
 pub fn glob(pattern: &str) -> anyhow::Result<Vec<String>> {

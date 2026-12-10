@@ -1,12 +1,19 @@
 import _ from 'lodash';
 import Utils from './utils';
 import EventListener from './event-listener';
+import type {CoreWalkEntry} from '../../types/core';
 import type {Progress} from '../modules/archiver';
 import type FileSystem from '../modules/file-system';
-import CopyFile, {CopyFileEvent} from './copy-file';
 
 export enum CopyDirEvent {
   PROGRESS = 'progress',
+}
+
+/** Тип записи обхода `core.fs.walk`; значения совпадают с `CoreWalkKind`. */
+export enum ScanKind {
+  FILE = 'file',
+  DIR = 'dir',
+  SYMLINK = 'symlink',
 }
 
 export type Options = {
@@ -14,26 +21,12 @@ export type Options = {
   follow?: boolean,
 };
 
-type Source = {
-  src: string,
-  dest: string,
-};
-
 export default class CopyDir extends EventListener {
   private readonly fs: FileSystem;
   private readonly src: string;
-  private readonly srcLen: number;
   private readonly dest: string;
 
-  private files: string[];
-  private filesLen: number;
-  private symlinks: string[];
-  private symlinksLen: number;
-  private dirs: string[];
-  private dirsLen: number;
-
-  private size: number;
-  private count: number;
+  private entries: CoreWalkEntry[];
 
   constructor(fs: FileSystem, src: string, dest: string = '') {
     super();
@@ -41,7 +34,6 @@ export default class CopyDir extends EventListener {
     this.fs = fs;
     this.src = _.trimEnd(src, '/');
     this.dest = _.trimEnd(dest, '/');
-    this.srcLen = this.src.length;
   }
 
   public async move({overwrite = true}: Options = {}): Promise<void> {
@@ -67,57 +59,19 @@ export default class CopyDir extends EventListener {
     });
   }
 
-  private prepareSrc(src: string): Source {
-    return {
-      src,
-      dest: this.dest + src.substring(this.srcLen),
-    };
-  }
-
-  private async scan(): Promise<void> {
-    if (undefined !== this.size) {
-      return;
+  /**
+   * Записи дерева одним проходом `core.fs.walk`. Раньше это был
+   * `glob(src + '/**')`: Rust-крейт `glob` для завершающего `**` отдаёт
+   * только каталоги, поэтому файлы в снапшот слоя не попадали. Рекурсивный
+   * шаблон с последней звёздочкой вернул бы файлы, но `glob` заходит в
+   * каталоги-симлинки (`users/Default/Desktop` → домашний каталог хоста),
+   * а `walk` — нет.
+   */
+  public async getEntries(): Promise<CoreWalkEntry[]> {
+    if (undefined === this.entries) {
+      this.entries = await this.fs.walk(this.src);
     }
 
-    this.size = 0;
-    this.files = [];
-    this.symlinks = [];
-    this.dirs = [];
-
-    for await (const path of await this.fs.glob(this.src + '/**')) {
-      if (await this.fs.isSymbolicLink(path)) {
-        this.symlinks.push(path);
-      } else if (await this.fs.isDirectory(path)) {
-        this.dirs.push(path);
-      } else {
-        this.files.push(path);
-        this.size += await new CopyFile(this.fs, path).getSize();
-      }
-    }
-
-    this.filesLen = this.files.length;
-    this.symlinksLen = this.symlinks.length;
-    this.dirsLen = this.dirs.length;
-    this.count = this.filesLen + this.symlinksLen + this.dirsLen;
-  }
-
-  public async getSize(): Promise<number> {
-    await this.scan();
-    return this.size;
-  }
-
-  public async getFiles(): Promise<string[]> {
-    await this.scan();
-    return this.files;
-  }
-
-  public async getSymlinks(): Promise<string[]> {
-    await this.scan();
-    return this.symlinks;
-  }
-
-  public async getDirs(): Promise<string[]> {
-    await this.scan();
-    return this.dirs;
+    return this.entries;
   }
 }
