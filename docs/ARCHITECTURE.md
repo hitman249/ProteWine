@@ -149,6 +149,12 @@ DXVK ставится напрямую из релизов GitHub, а не че�
 AMD и остальные — GENERIC/ZEN3. Вариант пишется в `plugins.dxvk.cpu`, версия
 Vulkan — в `plugins.dxvk.vulkan`, поэтому Updates переустанавливает DLL при
 смене драйвера или CPU даже с той же версией сборки.
+VKD3D Proton ставится тем же механизмом из релизов
+`HansKristian-Work/vkd3d-proton` (`vkd3d-proton-<версия>.tar.zst`):
+`x64/` → `system32`, `x86/` → `syswow64` (в 32-битном prefix — `system32`);
+`getRegistry()` повторяет `setup_vkd3d_proton.sh` — native-override для
+`d3d12` и `d3d12core` в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`,
+`WINEDLLOVERRIDES=d3d12=n;d3d12core=n`.
 Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют
 тот же механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
 Карточка красится последней, поэтому её нельзя перекрыть. Зоны занятого
@@ -232,6 +238,9 @@ runner → prefix. Runtime не зависит от установленного
   На программном растеризаторе (llvmpipe/lavapipe) анимация фона выключена:
   шейдер считается один раз в текстуру, дальше кадры её сэмплируют.
 - `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`.
+- `rust/http-profile` — Chrome-профиль HTTP/HTTPS для `core.net` и GPUI
+  `native_http`: браузерный UA, `Sec-CH-UA`/`Sec-Fetch-*`, порядок cipher
+  suite/key share групп Chrome, ALPN `http/1.1`, IPv4-first резолвер.
 - `rust/app` — единственный bin `protewine`.
 - `vendor/gpuix-svelte` — JS-адаптер и vendored custom-renderer Svelte.
   Анимации (`src/client/modules/animate.ts`, `phases.svelte.ts`) идут не по

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use http_profile::{apply_chrome_headers, agent_builder, ChromeRequestKind};
 use md5::Digest as _;
 use ureq::Agent;
 
@@ -67,7 +68,10 @@ fn agent(ignore_cert: bool) -> Agent {
     // не успевало за 60 секунд и падало с `timed out reading response`,
     // хотя байты продолжали приходить. Общий таймаут для скачивания не нужен:
     // ограничиваем только соединение и простой чтения.
-    ureq::AgentBuilder::new()
+    //
+    // Базовый агент приходит из http-profile: Chrome User-Agent, TLS-рукопожатие
+    // и IPv4-first резолвер. Таймауты и лимит редиректов задаются здесь.
+    agent_builder()
         .timeout_connect(CONNECT_TIMEOUT)
         .timeout_read(READ_TIMEOUT)
         .build()
@@ -80,13 +84,17 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
     } else {
         options.method.to_ascii_uppercase()
     };
-    let mut request = match method.as_str() {
+    let request = match method.as_str() {
         "POST" => agent.post(url),
         "PUT" => agent.put(url),
         "DELETE" => agent.delete(url),
         "PATCH" => agent.patch(url),
         _ => agent.get(url),
     };
+    // Профильные заголовки ставим до пользовательских: `set` заменяет
+    // одноимённый не-`x-` заголовок, поэтому явный `Accept` вызывающего
+    // переопределяет браузерный.
+    let mut request = apply_chrome_headers(request, ChromeRequestKind::Fetch);
     for (name, value) in &options.headers {
         request = request.set(name, value);
     }
@@ -154,10 +162,12 @@ pub fn download(
     loop {
         attempts += 1;
         let offset: u64 = transferred;
+        // Скачивание — навигация Chrome: профильные заголовки, затем Range.
+        let request = apply_chrome_headers(agent.get(url), ChromeRequestKind::Document);
         let request = if offset > 0 {
-            agent.get(url).set("Range", &format!("bytes={offset}-"))
+            request.set("Range", &format!("bytes={offset}-"))
         } else {
-            agent.get(url)
+            request
         };
 
         let response = match request.call() {
@@ -353,8 +363,8 @@ pub fn upload(
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
     let agent = agent(ignore_cert);
-    let response = agent
-        .post(url)
+    let request = apply_chrome_headers(agent.post(url), ChromeRequestKind::Fetch);
+    let response = request
         .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
         .send_bytes(&body);
     match response {

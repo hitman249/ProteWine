@@ -25,6 +25,8 @@ bzip2 = "0.6"
 zstd = "0.13"
 xz2 = "0.1"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+# Chrome-профиль транспорта: User-Agent, заголовки, TLS-рукопожатие, IPv4-first.
+http-profile = { path = "../http-profile" }
 base64 = "0.22"
 x11rb = "0.13"
 aes = "0.8"

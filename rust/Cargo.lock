@@ -2602,6 +2602,7 @@ dependencies = [
  "futures",
  "gpui",
  "gpui_platform",
+ "http-profile",
  "image",
  "log",
  "memchr",
@@ -2782,6 +2783,15 @@ checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
 dependencies = [
  "bytes",
  "http",
+]
+
+[[package]]
+name = "http-profile"
+version = "0.1.0"
+dependencies = [
+ "rustls",
+ "ureq",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]
@@ -4553,6 +4563,7 @@ dependencies = [
  "getrandom 0.3.4",
  "glob",
  "hmac 0.13.0",
+ "http-profile",
  "image",
  "libc",
  "log",

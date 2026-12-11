@@ -17,6 +17,8 @@ const RELEASE_ARCHIVE_EXTENSIONS: string[] = ['.zip', '.tar.gz', '.tgz', '.tar.x
 /** Разрядность каталога внутри релизного архива. */
 export enum DllArchitecture {
   X32 = 'x32',
+  /** vkd3d-proton называет 32-битный каталог `x86`, а не `x32`. */
+  X86 = 'x86',
   X64 = 'x64',
   ARM64X = 'arm64x',
 }
@@ -149,7 +151,8 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
   }
 
   public async install(): Promise<void> {
-    if (!await this.isRequired()) {
+    // `isInstallRequired()` учитывает принудительную переустановку из Updates.
+    if (!await this.isInstallRequired()) {
       return;
     }
 
@@ -343,6 +346,11 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
       return DllArchitecture.X32;
     }
 
+    // vkd3d-proton собирает 32-битные DLL в каталог `x86/`.
+    if (DllArchitecture.X86 === folder) {
+      return DllArchitecture.X86;
+    }
+
     if (DllArchitecture.ARM64X === folder) {
       return undefined;
     }
@@ -357,7 +365,18 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
     const hasWow64Dir: boolean = await this.fs.isDirectory(syswow64Dir);
 
     for (const group of groups) {
-      const targetDir: string = DllArchitecture.X32 === group.architecture && hasWow64Dir
+      const is32Bit: boolean = DllArchitecture.X32 === group.architecture
+        || DllArchitecture.X86 === group.architecture;
+
+      // В 32-битном prefix каталога syswow64 нет: x64-библиотеки там
+      // не загрузятся, а при копировании в system32 могли бы перекрыть
+      // 32-битные (порядок групп зависит от обхода архива). Скрипт
+      // vkd3d-proton в таком prefix ставит только `x86/`.
+      if (!hasWow64Dir && !is32Bit) {
+        continue;
+      }
+
+      const targetDir: string = is32Bit && hasWow64Dir
         ? syswow64Dir
         : system32Dir;
 

@@ -9,9 +9,41 @@ import type {Progress} from './archiver';
 type KeyValue = {[key: string]: string};
 type KeyValueAny = {[key: string]: any};
 type RequestOptions = {headers: KeyValue};
+
+/**
+ * Браузерный профиль запросов. Версия Chrome должна совпадать с
+ * `CHROME_USER_AGENT` в `rust/http-profile`: расхождение версии в
+ * `Sec-CH-UA` и `User-Agent` — явный признак подделки для anti-bot.
+ */
+const CHROME_USER_AGENT: string = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
+
+/**
+ * Заголовки fetch/XHR из Chrome. Профиль дублирует их в Rust для download
+ * и GPUI-картинок; здесь они нужны, чтобы `core.net.fetch` получал тот же
+ * набор с явным `Accept` от приложения.
+ */
+const CHROME_HEADERS: KeyValue = {
+  'User-Agent': CHROME_USER_AGENT,
+  'Accept': '*/*',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Sec-CH-UA': '"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"',
+  'Sec-CH-UA-Mobile': '?0',
+  'Sec-CH-UA-Platform': '"Linux"',
+  'Sec-Fetch-Site': 'cross-site',
+  'Sec-Fetch-Mode': 'cors',
+  'Sec-Fetch-Dest': 'empty',
+  'Priority': 'u=1, i',
+  'Connection': 'keep-alive',
+};
+
 export default class Network extends AbstractModule {
   private readonly repository: string = 'https://raw.githubusercontent.com/hitman249/ProteWine/main';
-  private connected: boolean;
+  /**
+   * Кешируется только успешная проверка. Раньше сбой на старте (сеть ещё не
+   * поднялась после перезапуска приложения) записывал `false` навсегда, и все
+   * последующие запросы отклонялись как `offline`, хотя сеть уже работала.
+   */
+  private connected: boolean | undefined;
   private torify: boolean;
   private blockedRegion: boolean;
 
@@ -24,24 +56,22 @@ export default class Network extends AbstractModule {
   };
 
   private readonly options: RequestOptions = {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-      'Accept': 'application/octet-stream, */*',
-      'Accept-Language': 'en-US,en;q=0.5',
-      'Connection': 'keep-alive'
-    },
+    headers: Object.assign({}, CHROME_HEADERS),
   };
 
   public async init(): Promise<any> {
   }
 
   public async isConnected(): Promise<void> {
-    if (undefined !== this.connected) {
-      return this.connected ? Promise.resolve() : Promise.reject(new Error('offline'));
+    if (true === this.connected) {
+      return;
     }
 
-    this.connected = await core.net.isConnected();
-    return this.connected ? Promise.resolve() : Promise.reject(new Error('offline'));
+    if (!await core.net.isConnected()) {
+      throw new Error('offline');
+    }
+
+    this.connected = true;
   }
 
   private cookieParse(cookie: string | string[]): KeyValue {
@@ -74,8 +104,16 @@ export default class Network extends AbstractModule {
 
   private async request(url: string, headers: KeyValue): Promise<string> {
     await this.isConnected();
-    const response = await core.net.fetch(url, {headers});
-    return response.body;
+
+    try {
+      const response = await core.net.fetch(url, {headers});
+      return response.body;
+    } catch (error: unknown) {
+      const message: string = Utils.formatError(error);
+      // ureq уже включает URL в текст транспортной ошибки; добавляем его
+      // только если источник URL не назвал (JSON-разбор, локальные сбои).
+      throw new Error(message.includes(url) ? message : `${url}: ${message}`);
+    }
   }
 
   public async get(url: string): Promise<string> {

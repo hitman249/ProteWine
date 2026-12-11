@@ -194,17 +194,34 @@ export default class Plugins extends AbstractModule {
     }
   }
 
-  public async install(registry: string[] = []): Promise<void> {
+  /**
+   * `codes` непустой — обновление из `Updates`: ставим только выбранные
+   * плагины и принудительно, даже если их версия уже записана в метаданных.
+   * Раньше обновление удаляло метаданные до установки, поэтому сбой сети
+   * оставлял пустую строку в `metadata/plugins.dxvk` без версии и без DLL.
+   * Теперь метаданные пишутся установщиком только после успешного
+   * копирования; при ошибке остаётся прежняя версия.
+   *
+   * Пустой `codes` — обычная установка prefix: все включённые модули,
+   * у которых `isRequired()` истинно.
+   */
+  public async install(registry: string[] = [], codes: string[] = []): Promise<void> {
     const winetricksLog: string = `${await this.kernels.getKernel().getPrefixDir()}/winetricks.log`;
 
     if (await this.fs.exists(winetricksLog)) {
       await this.fs.rm(winetricksLog);
     }
 
-    for await (const module of this.modules) {
-      await module.clear();
+    const modules: AbstractPlugin[] = 0 === codes.length
+      ? this.modules
+      : this.modules.filter((module: AbstractPlugin): boolean => codes.includes(module.getCode()));
 
-      if (await module.isRequired()) {
+    for await (const module of modules) {
+      await module.clear();
+      // Флаг ставится на каждый проход, а не накапливается между установками.
+      module.setForceInstall(0 < codes.length);
+
+      if (await module.isInstallRequired()) {
         this.bindEvents(module);
 
         if ('plugin' === module.getType()) {

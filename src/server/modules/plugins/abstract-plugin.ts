@@ -47,6 +47,13 @@ export default abstract class AbstractPlugin extends AbstractModule {
 
   protected events: EventListener;
 
+  /**
+   * Принудительная переустановка для пункта Updates. Обычная установка
+   * пропускает уже установленный плагин (`isRequired()` = false), поэтому
+   * обновление ставит флаг на один проход `Plugins.install()`.
+   */
+  private forced: boolean = false;
+
   constructor(plugins: Plugins) {
     super();
 
@@ -77,6 +84,24 @@ export default abstract class AbstractPlugin extends AbstractModule {
 
   public getType(): PluginType['type'] {
     return this.type;
+  }
+
+  /** Код метаданных (`plugins.dxvk`, `plugins.vkd3dProton`, ...). */
+  public getCode(): string {
+    return this.code;
+  }
+
+  public setForceInstall(value: boolean): void {
+    this.forced = value;
+  }
+
+  /**
+   * Нужна ли установка с учётом принудительной переустановки. Установщики
+   * плагинов, которые обновляются из `Updates`, проверяют этот метод:
+   * `isRequired()` сам по себе не знает про принудительную переустановку.
+   */
+  public async isInstallRequired(): Promise<boolean> {
+    return this.forced || await this.isRequired();
   }
 
   public get wineDllOverrides(): WineDllOverrides {

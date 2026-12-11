@@ -309,8 +309,28 @@
     }
   }
 
+  /**
+   * Завершить операцию и разрешить выход. Ошибка задачи может прийти без
+   * `RUN`/`EXIT`: например, установка плагина падает на скачивании релиза
+   * до первого wine-процесса. Раньше в этом случае `running` и `completed`
+   * оставались false, условие `(running || completed)` не выполнялось, и
+   * попап с заголовком Running нельзя было закрыть ни ESC, ни Enter.
+   */
+  function complete_operation(): void {
+    flush_lines();
+    running = false;
+    completed = true;
+    block_exit = false;
+  }
+
   function on_error(event: TaskEvent.ERROR, data: TaskErrorEvent): void {
     push_line(data.error);
+
+    // В инициализации prefix ошибка может быть промежуточной: попап
+    // закрывают `PrefixEvent.CREATED/FAILED`, а не отдельный TaskEvent.ERROR.
+    if (GameOperation.PREFIX !== operation) {
+      complete_operation();
+    }
   }
 
   function on_bus(event: TaskEvent.BUS, body: BodyBus): void {
@@ -322,11 +342,8 @@
     if (BusModule.PREFIX === body.module && PrefixEvent.CREATED === body.event) {
       if (GameOperation.PREFIX === operation) {
         // Последние строки установки должны попасть в журнал до закрытия.
-        flush_lines();
+        complete_operation();
         formData.runCallback();
-        running = false;
-        completed = true;
-        block_exit = false;
       }
     }
 
@@ -336,13 +353,10 @@
 
     if (BusModule.PREFIX === body.module && PrefixEvent.FAILED === body.event) {
       push_line(`Prefix initialization failed: ${String(body.value)}`);
-      flush_lines();
 
       if (GameOperation.PREFIX === operation) {
-        running = false;
         progress = false;
-        completed = true;
-        block_exit = false;
+        complete_operation();
       }
     }
   }
@@ -368,20 +382,17 @@
       // В инициализации prefix сразу после runtime начинаются шаги prefix,
       // поэтому попап не закрываем: его закроет `PrefixEvent.CREATED/FAILED`.
       if (GameOperation.PREFIX !== operation) {
-        running = false;
-        completed = true;
-        block_exit = false;
+        complete_operation();
       }
     }
 
     if (TaskType.KERNEL === data.type || TaskType.PLUGINS === data.type) {
       push_line('Kernel exit.');
 
-      if (GameOperation.INSTALL_DISK_IMAGE !== operation
-        && GameOperation.PREFIX !== operation
-        && TaskType.PLUGINS !== data.type) {
-        running = false;
-        completed = true;
+      // Ошибка установки плагина даёт только PLUGINS EXIT: попап должен
+      // стать закрываемым и без успешного коллбэка Menu.
+      if (GameOperation.INSTALL_DISK_IMAGE !== operation && GameOperation.PREFIX !== operation) {
+        complete_operation();
       }
     }
 
@@ -389,15 +400,11 @@
       || TaskType.UPDATES === data.type || TaskType.LAYERS === data.type)
       && GameOperation.PREFIX !== operation) {
       push_line('Complete.');
-      running = false;
-      completed = true;
-      block_exit = false;
+      complete_operation();
     }
 
     if (args?.blockExit) {
-      running = false;
-      completed = true;
-      block_exit = false;
+      complete_operation();
     }
   }
 
@@ -465,9 +472,12 @@
     run().catch((error: unknown): void => {
       console.error('[ProteWine] operation failed:', error);
       on_error(TaskEvent.ERROR, {error: (error as Error).message, type: tasks.getType(), date: ''});
-      running = false;
-      completed = true;
-      block_exit = false;
+
+      // `on_error` уже завершил операцию, кроме prefix: там финал приходит
+      // через `PrefixEvent.FAILED`, и закрывать попап здесь нельзя.
+      if (GameOperation.PREFIX !== operation) {
+        complete_operation();
+      }
     });
   });
 

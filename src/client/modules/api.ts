@@ -540,12 +540,22 @@ class UpdateApi {
 
     const plugins = app.getPlugins();
     const settings = app.getSettings();
-    const pluginUpdates: Array<UpdateItem | undefined> = await Promise.all([
+    const checks: Array<Promise<UpdateItem | undefined>> = [
       this.getPluginUpdate(UpdateCode.DXVK, 'DXVK', plugins.getDxvk(), settings.isDxvk()),
       this.getPluginUpdate(UpdateCode.VKD3D_PROTON, 'VKD3D Proton', plugins.getVkd3dProton(), settings.isVkd3dProton()),
       this.getPluginUpdate(UpdateCode.D7VK, 'D7VK', plugins.getD7vk(), settings.isD7vk()),
       this.getPluginUpdate(UpdateCode.GXVK, 'GXVK', plugins.getGxvk(), settings.isGxvk()),
-    ]);
+    ];
+    // Один недоступный GitHub-репозиторий не должен обнулять весь список:
+    // раньше `Promise.all` отклонялся целиком и Updates оставался пустым.
+    const pluginUpdates: Array<UpdateItem | undefined> = await Promise.all(
+      checks.map((check: Promise<UpdateItem | undefined>): Promise<UpdateItem | undefined> => {
+        return check.catch((error: unknown): UpdateItem | undefined => {
+          console.error('[ProteWine] plugin update check failed:', Utils.formatError(error));
+          return undefined;
+        });
+      }),
+    );
 
     result.push(...pluginUpdates.filter((item: UpdateItem | undefined): item is UpdateItem => Boolean(item)));
 
@@ -566,9 +576,10 @@ class UpdateApi {
   }
 
   /**
-   * Пункт обновления общий для всех графических плагинов: удалить метаданные
-   * версии, сбросить кэш модуля и запустить установку, которая скачает
-   * последний релиз заново.
+   * Пункт обновления общий для всех графических плагинов. Метаданные
+   * удалять нельзя: установщик пишет версию сам только после успешного
+   * копирования DLL. Сбой сети должен оставить прежнюю версию и прежние DLL,
+   * а не пустую строку в `metadata/plugins.*`.
    */
   private async getPluginUpdate(
     code: UpdateCode,
@@ -638,8 +649,10 @@ class UpdateApi {
       return;
     }
 
-    await (await plugin.removeMetadata()).clear();
-    const process = await app.getTasks().installPlugins();
+    // Принудительная установка только выбранного плагина: остальные
+    // установленные модули не перекачиваются и не могут заблокировать
+    // обновление своим сетевым сбоем.
+    const process = await app.getTasks().installPlugins([], [plugin.getCode()]);
     await process.wait();
   }
 }

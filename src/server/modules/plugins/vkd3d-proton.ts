@@ -1,27 +1,40 @@
-import AbstractPlugin, {PluginType, ValueTemplate} from './abstract-plugin';
-import type {Kernel} from '../kernels';
-import type WatchProcess from '../../helpers/watch-process';
+import GitHubDllPlugin from './github-dll-plugin';
+import type {PluginType} from './abstract-plugin';
+import {DllOverrides} from '../kernels/wine-dll-overrides';
 import type {EnvType} from '../kernels/environment';
 
-export default class Vkd3dProton extends AbstractPlugin {
+/**
+ * VKD3D Proton ставится напрямую из GitHub-релиза репозитория
+ * `HansKristian-Work/vkd3d-proton`, без winetricks.
+ *
+ * Релизный архив (`vkd3d-proton-<версия>.tar.zst`) содержит `x64/` и `x86/`
+ * с `d3d12.dll` и `d3d12core.dll`, а также `setup_vkd3d_proton.sh`. Скрипт
+ * копирует DLL по разрядности и регистрирует native-override для обеих
+ * библиотек в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`:
+ *
+ *     "d3d12"="native"
+ *     "d3d12core"="native"
+ *
+ * Установка повторяет эту схему: `x64/` → system32, `x86/` → syswow64
+ * (в 32-битном prefix — system32), а `getRegistry()` отдаёт те же строки
+ * для общего `registry.reg`. `WINEDLLOVERRIDES` для запуска игры тоже
+ * получает `d3d12=n` и `d3d12core=n`.
+ */
+export default class Vkd3dProton extends GitHubDllPlugin {
   protected readonly code: string = 'plugins.vkd3dProton';
   protected readonly name: string = 'VKD3D Proton';
   protected readonly type: PluginType['type'] = 'plugin';
   protected readonly description: string = 'Vulkan-based implementation of D3D12';
-  protected readonly template: ValueTemplate = ValueTemplate.BOOLEAN;
+  protected readonly repository: string = 'HansKristian-Work/vkd3d-proton';
+  protected readonly cacheDirName: string = 'vkd3d-proton';
+  /**
+   * Обе библиотеки обязательны: `d3d12.dll` — точка входа, `d3d12core.dll` —
+   * реализация. Скрипт релиза ставит native для обеих.
+   */
+  protected readonly libraries: string[] = ['d3d12', 'd3d12core'];
 
-  private version: string;
-  private remoteVersion: string;
-
-  public async init(): Promise<void> {
-  }
-
-  public async isRequired(): Promise<boolean> {
-    return !(!this.settings.isVkd3dProton() || await this.getVersion());
-  }
-
-  public async getRegistry(): Promise<string[]> {
-    return [];
+  protected isEnabled(): boolean {
+    return this.settings.isVkd3dProton();
   }
 
   public async getEnv(): Promise<EnvType> {
@@ -31,64 +44,31 @@ export default class Vkd3dProton extends AbstractPlugin {
     };
   }
 
+  /**
+   * Скрипт релиза ставит ровно `native`, без builtin-фолбэка: при отсутствии
+   * DLL игра должна получить ошибку, а не тихо уйти на встроенную заглушку.
+   */
   public async setDllOverrides(): Promise<void> {
+    for (const library of this.libraries) {
+      this.wineDllOverrides.add(library, DllOverrides.NATIVE);
+    }
   }
 
-  public async toObject(): Promise<PluginType> {
-    return {
-      code: this.code,
-      name: this.name,
-      type: this.type,
-      description: this.description,
-      value: this.settings.isVkd3dProton(),
-      template: this.template,
-    };
-  }
-
-  public async install(): Promise<void> {
-    if (!await this.isRequired()) {
-      return;
+  /**
+   * Регистрация библиотек, как в `setup_vkd3d_proton.sh`. Строки пишутся в
+   * общий `registry.reg` и применяются `regedit /S` после установки плагинов.
+   * Только для установленного плагина: иначе реестр получил бы override на
+   * DLL, которых нет в prefix.
+   */
+  public async getRegistry(): Promise<string[]> {
+    if (!await this.isInstalled()) {
+      return [];
     }
 
-    this.events = this.kernels.getKernel();
-    this.bindEvents();
-    await this.app.getWineTricks().download();
-    await this.setMetadata(this.code, await this.getRemoteVersion());
-    this.version = this.remoteVersion;
-    const process: WatchProcess = await (this.events as Kernel).winetricks('vkd3d');
-    await process.wait();
-    this.unbindEvents();
-  }
-
-  public async getRemoteVersion(): Promise<string> {
-    if (undefined !== this.remoteVersion) {
-      return this.remoteVersion;
-    }
-
-    this.remoteVersion = (await this.getReleases())[0].tag_name;
-
-    return this.remoteVersion;
-  }
-
-  public async getVersion(): Promise<string> {
-    if (undefined !== this.version) {
-      return this.version;
-    }
-
-    this.version = await this.getMetadata(this.code) as string;
-
-    return this.version;
-  }
-
-  private async getReleases(): Promise<any> {
-    return await this.network.getJSON('https://api.github.com/repos/HansKristian-Work/vkd3d-proton/releases');
-  }
-
-  public async isInstalled(): Promise<boolean> {
-    return Boolean(await this.getVersion());
-  }
-
-  public async clear(): Promise<void> {
-    this.version = undefined;
+    return [
+      '\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n',
+      '"d3d12"="native"',
+      '"d3d12core"="native"',
+    ];
   }
 }

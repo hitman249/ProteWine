@@ -25,7 +25,8 @@ export default class PluginsTask extends AbstractTask {
     this.onExit = this.onExit.bind(this);
   }
 
-  public async install(registry: string[] = []): Promise<WatchProcess> {
+  /** `codes` — принудительная переустановка выбранных плагинов из Updates. */
+  public async install(registry: string[] = [], codes: string[] = []): Promise<WatchProcess> {
     this.unbindEvents();
     this.plugins = this.app.getPlugins();
     this.bindEvents();
@@ -52,7 +53,7 @@ export default class PluginsTask extends AbstractTask {
 
     this.task = task;
 
-    this.plugins.install(registry)
+    this.plugins.install(registry, codes)
       .then((): void => {
         this.unbindEvents();
         this.finish = true;

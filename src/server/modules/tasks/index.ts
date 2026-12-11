@@ -250,12 +250,16 @@ export default class Tasks extends AbstractModule {
     return this.current.install();
   }
 
-  public async installPlugins(registry: string[] = []): Promise<WatchProcess> {
+  /**
+   * `codes` — список плагинов для принудительной переустановки из Updates.
+   * Пустой список — обычная установка всех требуемых модулей.
+   */
+  public async installPlugins(registry: string[] = [], codes: string[] = []): Promise<WatchProcess> {
     this.before();
     this.current = new PluginsTask(this.command, this.kernels, this.fs, this.app);
     this.after();
 
-    return this.current.install(registry);
+    return this.current.install(registry, codes);
   }
 
   public async updateSelf(): Promise<WatchProcess> {

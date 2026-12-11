@@ -1,0 +1,12 @@
+[package]
+name = "http-profile"
+version = "0.1.0"
+description = "Профиль HTTP/HTTPS-транспорта: Chrome-заголовки, TLS-рукопожатие и порядок адресов"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ureq = { version = "2", default-features = false, features = ["tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"

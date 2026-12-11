@@ -30,8 +30,10 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 # Иконка окна приходит из JS как base64 PNG: декодируется в `RgbaImage`.
 # Версия и крейт те же, что у gpui (`WindowOptions.icon`).
 image = { version = "0.25.1", default-features = false, features = ["png"] }
-# Транспорт для HTTP-картинок GPUI: тот же стек, что в Rust-core.
+# Транспорт для HTTP-картинок GPUI: тот же профиль, что в Rust-core
+# (Chrome-заголовки и TLS-рукопожатие).
 ureq = { version = "2", default-features = false, features = ["tls"] }
+http-profile = { path = "../../rust/http-profile" }
 
 # GPUI из вендоренного форка zed (ветка gpuix). Только Linux-фичи.
 gpui = { path = "../zed/crates/gpui", default-features = false, features = ["font-kit", "wayland", "x11"] }

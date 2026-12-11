@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "gpui-host", "runtime", "spike", "bytecode", "app"]
+members = ["core", "http-profile", "gpui-host", "runtime", "spike", "bytecode", "app"]
 
 [workspace.package]
 edition = "2024"

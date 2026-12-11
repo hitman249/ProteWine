@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use gpui_host::Engine;
 use jobs::{JobValue, Jobs};
 use rquickjs::{
-    CatchResultExt as _, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
+    CatchResultExt as _, Ctx, Error, Exception, Function, Object, Persistent, Promise, Runtime,
+    Value,
     function::{Opt, Rest},
 };
 
@@ -625,20 +626,30 @@ fn register_window_functions<'js>(
         "setFrameWakeCallback",
         Function::new(ctx.clone(), {
             let shared = shared.clone();
-            move |_id: f64, callback: Opt<Function<'_>>| -> bool {
+            // JS передаёт `null`, чтобы снять будильник (`start_frame_loop.stop`).
+            // `Opt<Function>` не принимает null: он видит аргумент и пытается
+            // привести его к function. Поэтому принимаем `Value` и отдельно
+            // разбираем null/undefined.
+            move |_id: f64, callback: Opt<Value<'_>>| -> rquickjs::Result<bool> {
                 match callback.0 {
-                    Some(function) => {
+                    None => {
+                        shared.frame_wake.borrow_mut().take();
+                    }
+                    Some(value) if value.is_null() || value.is_undefined() => {
+                        shared.frame_wake.borrow_mut().take();
+                    }
+                    Some(value) => {
+                        let function = value.try_into_function().map_err(|value: Value<'_>| {
+                            Error::new_from_js(value.type_name(), "function")
+                        })?;
                         let function_ctx = function.ctx().clone();
                         let persistent = Persistent::save(&function_ctx, function);
                         *shared.frame_wake.borrow_mut() = Some(persistent);
                     }
-                    None => {
-                        shared.frame_wake.borrow_mut().take();
-                    }
                 }
                 // true: будильник есть на всех платформах; JS-потоку не нужно
                 // ждать следующего тика таймера, чтобы разобрать события.
-                true
+                Ok(true)
             }
         })?,
     )?;

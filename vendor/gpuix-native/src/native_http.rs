@@ -16,13 +16,15 @@ use anyhow::{Context as _, anyhow};
 use futures::FutureExt as _;
 use futures::channel::oneshot;
 use gpui::http_client::{AsyncBody, HttpClient, RedirectPolicy, Response, Url, http};
+use http_profile::{ChromeRequestKind, CHROME_USER_AGENT};
 use ureq::Agent;
 
 /// Без таймаута оборванный ответ держал бы строку списка в заглушке вечно.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Предел переходов по умолчанию: у CDN картинок их обычно не больше двух.
 const DEFAULT_REDIRECT_LIMIT: u32 = 5;
-const USER_AGENT: &str = "ProteWine/0.1 (+https://github.com/hitman249/ProteWine)";
+/// Chrome-профиль: те же заголовки и рукопожатие, что у core.net.
+const USER_AGENT: &str = CHROME_USER_AGENT;
 
 pub struct UreqHttpClient {
     user_agent: http::HeaderValue,
@@ -33,7 +35,7 @@ impl UreqHttpClient {
     pub fn new() -> Self {
         Self {
             user_agent: http::HeaderValue::from_static(USER_AGENT),
-            agent: ureq::AgentBuilder::new()
+            agent: http_profile::agent_builder()
                 .timeout(REQUEST_TIMEOUT)
                 .redirects(DEFAULT_REDIRECT_LIMIT)
                 .build(),
@@ -103,13 +105,18 @@ fn fetch(
     let agent = if redirect_limit == DEFAULT_REDIRECT_LIMIT {
         agent.clone()
     } else {
-        ureq::AgentBuilder::new()
+        http_profile::agent_builder()
             .timeout(REQUEST_TIMEOUT)
             .redirects(redirect_limit)
             .build()
     };
 
-    let mut request = agent.request(parts.method.as_str(), &url);
+    // Профиль картинки: `Accept: image/...`, `Sec-Fetch-Dest: image`. Явные
+    // заголовки GPUI ставятся после и переопределяют профильные.
+    let mut request = http_profile::apply_chrome_headers(
+        agent.request(parts.method.as_str(), &url),
+        ChromeRequestKind::Image,
+    );
     for (name, value) in &parts.headers {
         if name == http::header::USER_AGENT {
             continue;
