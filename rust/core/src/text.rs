@@ -52,6 +52,35 @@ pub fn is_utf16(bytes: &[u8]) -> bool {
     zeros_even * 2 > half || zeros_odd * 2 > half
 }
 
+/// Разбивка текста на строки с той же семантикой, что у JS-регулярки
+/// `/\n|\r\n?/`: разделителем считается `\n`, `\r\n` или одиночный `\r`.
+/// Завершающий разделитель даёт пустую строку в конце, как `split` в JS.
+pub fn split_lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\r' => {
+                lines.push(&text[start..index]);
+                index += if index + 1 < bytes.len() && bytes[index + 1] == b'\n' { 2 } else { 1 };
+                start = index;
+            }
+            b'\n' => {
+                lines.push(&text[start..index]);
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+
+    lines.push(&text[start..]);
+    lines
+}
+
 pub fn base64_encode(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(bytes)

@@ -11,6 +11,19 @@ export enum DllOverrides {
 
 export type WineDllOverridesType = {[lib: string]: DllOverrides};
 
+/**
+ * Значения оверрайдов в формате реестра Wine. winecfg пишет полные имена
+ * (`native,builtin`), а `WINEDLLOVERRIDES` допускает сокращения (`n,b`);
+ * Wine понимает оба вида, поэтому в `registry.reg` пишем полные имена.
+ */
+const REGISTRY_VALUES: Record<DllOverrides, string> = {
+  [DllOverrides.NATIVE_BUILT_IN]: 'native,builtin',
+  [DllOverrides.BUILT_IN]: 'builtin',
+  [DllOverrides.NATIVE]: 'native',
+  [DllOverrides.BUILT_IN_NATIVE]: 'builtin,native',
+  [DllOverrides.DISABLE]: '',
+};
+
 export default class WineDllOverrides {
   private readonly values: WineDllOverridesType = {};
 
@@ -32,6 +45,11 @@ export default class WineDllOverrides {
     }
 
     return this;
+  }
+
+  /** Значение оверрайда для строки `"lib"="..."` в `registry.reg`. */
+  public static toRegistryValue(override: DllOverrides): string {
+    return REGISTRY_VALUES[override];
   }
 
   public async getEnv(): Promise<EnvType> {

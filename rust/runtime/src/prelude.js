@@ -408,6 +408,15 @@
     sha256File: (path) => call(rawHashJobs, 'sha256File', [path])
   };
 
+  // ── core.snapshot ─────────────────────────────────────────────────
+  // Тяжёлая часть снапшота живёт в Rust: обход дерева, хеши содержимого,
+  // сравнение filelist/regedit и сборка слоя одним заданием.
+  const rawSnapshot = internal.snapshot;
+  core.snapshot = {
+    collect: (options) => call(rawSnapshot, 'collect', [options || {}]),
+    buildLayer: (options) => call(rawSnapshot, 'buildLayer', [options || {}])
+  };
+
   // ── core.os / env ─────────────────────────────────────────────────
   const rawOs = internal.os;
   core.os.getMachineId = () => call(rawOs, 'getMachineId', []);

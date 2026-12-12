@@ -17,6 +17,32 @@ export type CoreProgress = {
   event?: 'copy' | 'extract' | 'packing' | 'download' | 'prefix',
 };
 
+export type CoreSnapshotCollectOptions = {
+  /** Корень drive_c prefix. */
+  driveC: string,
+  folders: string[],
+  /** Каталог внутри drive_c, который не попадает в снапшот (игры). */
+  exclude?: string,
+  outFile: string,
+};
+export type CoreSnapshotLayerOptions = {
+  driveC: string,
+  layerDir: string,
+  beforeDir: string,
+  afterDir: string,
+  /** Каталог пользователя в снапшоте, например users/neiron. */
+  userFolder: string,
+  /** Куда переименовать его в слое, например users/default. */
+  userFolderReplace: string,
+  /** Замены масок в changes.reg по порядку: (значение, маска). */
+  replacements: Array<[string, string]>,
+};
+export type CoreSnapshotLayerReport = {
+  files: number,
+  registry: boolean,
+  overrides: number,
+};
+
 export type CoreStat = {
   size: number,
   mtimeMs: number,
@@ -214,6 +240,10 @@ export type CoreApi = {
     sha256File(path: string): Promise<string>,
   },
   sort: {naturalCompare(a: string, b: string): number},
+  snapshot: {
+    collect(options: CoreSnapshotCollectOptions): Promise<void>,
+    buildLayer(options: CoreSnapshotLayerOptions): Promise<CoreSnapshotLayerReport>,
+  },
   window: {
     list(): Promise<CoreWindowInfo[]>,
     forProcessTree(pid: number, executable?: string, ignoredIds?: number[]): Promise<CoreWindowInfo[]>,

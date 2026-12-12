@@ -157,6 +157,14 @@ VKD3D Proton ставится тем же механизмом из релизо
 `WINEDLLOVERRIDES=d3d12=n;d3d12core=n`.
 Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют
 тот же механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
+Все четыре плагина наследуют `GitHubDllPlugin.getRegistry()`: DLL-оверрайды
+регистрируются в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`, строки
+складываются в `drive_c/registry.reg` и применяются `regedit /S` после
+установки плагинов. Источник значения один — `getDllOverride()`: у VKD3D
+`native` без builtin-фолбэка, у DXVK/D7VK/GXVK — `native,builtin`. То же
+значение уходит в `WINEDLLOVERRIDES`; реестр нужен prefix'у целиком (winecfg
+и запуски мимо ProteWine). Записи пишутся только для установленного плагина,
+чтобы override не ссылался на отсутствующие DLL.
 Карточка красится последней, поэтому её нельзя перекрыть. Зоны занятого
 пространства (`src/client/modules/overlap.svelte.ts`) — полоса корневых
 пунктов меню (`top: 110`, высота 170), выехавшая панель выбора (300 px справа)

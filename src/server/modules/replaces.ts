@@ -90,28 +90,37 @@ export default class Replaces extends AbstractModule {
     return false;
   }
 
-  public async replaceToTemplateByString(text: string): Promise<string> {
+  /**
+   * Замены масок в экспорте реестра по порядку: (значение, маска).
+   *
+   * Порядок применения сохраняется: сначала корень приложения, затем
+   * имя пользователя в кавычках и слэшах, затем hostname. Эти же пары
+   * передаются в Rust при сборке слоя — `changes.reg` формируется там.
+   */
+  public async getTemplateReplaces(): Promise<Array<[string, string]>> {
     const kernel: Kernel = this.kernels.getKernel();
     const username: string = await kernel.getUserName();
     const hostname: string = await this.system.getHostname();
     const root: string = await this.appFolders.getRootDir();
 
-    const replaces: {[mask: string]: string} = {
-      [root]: '{ROOT_DIR}',
+    return [
+      [root, '{ROOT_DIR}'],
 
-      [`'${username}'`]: '\'{USER}\'',
-      [`"${username}"`]: '"{USER}"',
-      [`/${username}/`]: '/{USER}/',
-      [`\\${username}\\`]: '\\{USER}\\',
+      [`'${username}'`, '\'{USER}\''],
+      [`"${username}"`, '"{USER}"'],
+      [`/${username}/`, '/{USER}/'],
+      [`\\${username}\\`, '\\{USER}\\'],
 
-      [`'${hostname}'`]: '\'{HOSTNAME}\'',
-      [`"${hostname}"`]: '"{HOSTNAME}"',
-      [`/${hostname}/`]: '/{HOSTNAME}/',
-      [`\\${hostname}\\`]: '\\{HOSTNAME}\\',
-    };
+      [`'${hostname}'`, '\'{HOSTNAME}\''],
+      [`"${hostname}"`, '"{HOSTNAME}"'],
+      [`/${hostname}/`, '/{HOSTNAME}/'],
+      [`\\${hostname}\\`, '\\{HOSTNAME}\\'],
+    ];
+  }
 
-    for (const mask of Object.keys(replaces)) {
-      text = text.split(mask).join(replaces[mask]);
+  public async replaceToTemplateByString(text: string): Promise<string> {
+    for (const [value, mask] of await this.getTemplateReplaces()) {
+      text = text.split(value).join(mask);
     }
 
     return text;

@@ -16,9 +16,9 @@ import type {EnvType} from '../kernels/environment';
  *     "d3d12core"="native"
  *
  * Установка повторяет эту схему: `x64/` → system32, `x86/` → syswow64
- * (в 32-битном prefix — system32), а `getRegistry()` отдаёт те же строки
- * для общего `registry.reg`. `WINEDLLOVERRIDES` для запуска игры тоже
- * получает `d3d12=n` и `d3d12core=n`.
+ * (в 32-битном prefix — system32), а `getDllOverride()` отдаёт `native`
+ * для обеих библиотек. То же значение получают `WINEDLLOVERRIDES` при
+ * запуске игры и строки общего `registry.reg`, как в скрипте релиза.
  */
 export default class Vkd3dProton extends GitHubDllPlugin {
   protected readonly code: string = 'plugins.vkd3dProton';
@@ -47,28 +47,10 @@ export default class Vkd3dProton extends GitHubDllPlugin {
   /**
    * Скрипт релиза ставит ровно `native`, без builtin-фолбэка: при отсутствии
    * DLL игра должна получить ошибку, а не тихо уйти на встроенную заглушку.
+   * Базовый `GitHubDllPlugin.getRegistry()` пишет это же значение в
+   * `HKEY_CURRENT_USER\Software\Wine\DllOverrides`.
    */
-  public async setDllOverrides(): Promise<void> {
-    for (const library of this.libraries) {
-      this.wineDllOverrides.add(library, DllOverrides.NATIVE);
-    }
-  }
-
-  /**
-   * Регистрация библиотек, как в `setup_vkd3d_proton.sh`. Строки пишутся в
-   * общий `registry.reg` и применяются `regedit /S` после установки плагинов.
-   * Только для установленного плагина: иначе реестр получил бы override на
-   * DLL, которых нет в prefix.
-   */
-  public async getRegistry(): Promise<string[]> {
-    if (!await this.isInstalled()) {
-      return [];
-    }
-
-    return [
-      '\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n',
-      '"d3d12"="native"',
-      '"d3d12core"="native"',
-    ];
+  protected getDllOverride(): DllOverrides {
+    return DllOverrides.NATIVE;
   }
 }

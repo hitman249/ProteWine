@@ -11,6 +11,8 @@ export default class D7vk extends GitHubDllPlugin {
   /**
    * D7VK поставляет один `ddraw.dll`: интерфейсы D3D7 и более ранних версий
    * доступны через него, отдельных `d3d7.dll` и т. п. в релизе нет.
+   * Override — `native,builtin` (README требует «explicitly in that order»),
+   * одно значение для `WINEDLLOVERRIDES` и `DllOverrides` в реестре.
    */
   protected readonly libraries: string[] = ['ddraw'];
 

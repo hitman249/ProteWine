@@ -96,6 +96,8 @@ export default class Dxvk extends GitHubDllPlugin {
    * DLL из `x64/` идут в system32, из `x32/` — в syswow64. `ddraw.dll`
    * DXVK-Sarek тоже копируется, но override ему не ставится: официальная
    * инструкция DXVK добавляет native только для этих пяти библиотек.
+   * Базовый `GitHubDllPlugin` регистрирует их в реестре с тем же значением
+   * (`native,builtin`), что уходит в `WINEDLLOVERRIDES`.
    */
   protected readonly libraries: string[] = ['d3d8', 'd3d9', 'd3d10core', 'd3d11', 'dxgi'];
 

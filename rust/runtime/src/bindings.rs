@@ -141,6 +141,7 @@ pub fn register<'js>(
     register_image(ctx, &internal, &shared.jobs)?;
     register_text(ctx, &internal, &shared.jobs)?;
     register_hash(ctx, &internal, &shared.jobs)?;
+    register_snapshot(ctx, &internal, &shared.jobs)?;
     register_hash_sync(ctx, &core)?;
     register_os(ctx, &internal, &shared.jobs)?;
     register_env(ctx, &internal, &shared.jobs)?;
@@ -653,6 +654,31 @@ fn register_hash<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rq
                 })
             }
             other => return Err(format!("unknown hash operation {other}")),
+        };
+        Ok(work)
+    })
+}
+
+fn register_snapshot<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
+    register_dispatcher(ctx, internal, "snapshot", jobs, |op, args| {
+        let work: Work = match op.as_str() {
+            "collect" => {
+                let options: protewine_core::snapshot::CollectOptions = arg_opt(&args, 0, "snapshot.collect")?;
+                Box::new(move |_| {
+                    protewine_core::snapshot::collect(&options)
+                        .map(|()| unit())
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "buildLayer" => {
+                let options: protewine_core::snapshot::LayerOptions = arg_opt(&args, 0, "snapshot.buildLayer")?;
+                Box::new(move |_| {
+                    let report = protewine_core::snapshot::build_layer(&options)
+                        .map_err(|error| format!("{error:#}"))?;
+                    Ok(JobValue::Json(json(&report)?))
+                })
+            }
+            other => return Err(format!("unknown snapshot operation {other}")),
         };
         Ok(work)
     })

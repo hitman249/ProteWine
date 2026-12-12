@@ -4,9 +4,16 @@ import {TaskEvent} from '../tasks/types.ts';
 import type {EnvType} from '../kernels/environment';
 import {KernelEvent} from '../kernels/abstract-kernel';
 import AbstractPlugin, {PluginType, ValueTemplate} from './abstract-plugin';
-import {DllOverrides} from '../kernels/wine-dll-overrides';
+import WineDllOverrides, {DllOverrides} from '../kernels/wine-dll-overrides';
 
 const RELEASES_API: string = 'https://api.github.com/repos';
+
+/**
+ * Раздел реестра Wine с DLL-оверрайдами: сюда пишут winecfg и winetricks.
+ * Пустая строка перед заголовком отделяет раздел от предыдущего в общем
+ * `registry.reg`.
+ */
+const DLL_OVERRIDES_SECTION: string = '\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n';
 
 /**
  * Ассеты DXVK, Sarek, D7VK и GXVK упакованы в zip или tar. Остальные
@@ -49,12 +56,17 @@ export type PluginDllGroup = {
 /**
  * Плагины, которые ProteWine ставит не через winetricks, а копированием DLL
  * из последнего GitHub-релиза: DXVK (либо DXVK-Sarek при старом Vulkan),
- * D7VK и GXVK.
+ * VKD3D Proton, D7VK и GXVK.
  *
  * Установка повторяет ручную инструкцию DXVK: DLL из `x64/` идут в
  * `drive_c/windows/system32` (64-битная часть prefix), DLL из `x32/` — в
  * `drive_c/windows/syswow64`. В 32-битном prefix каталога syswow64 нет —
  * тогда 32-битные DLL кладутся прямо в system32.
+ *
+ * DLL-оверрайды регистрируются дважды одним значением `getDllOverride()`:
+ * в `WINEDLLOVERRIDES` при запуске игры (`getEnv()`) и в
+ * `HKCU\Software\Wine\DllOverrides` через общий `registry.reg`
+ * (`getRegistry()`), как делали winetricks и `setup_vkd3d_proton.sh`.
  */
 export default abstract class GitHubDllPlugin extends AbstractPlugin {
   protected readonly template: ValueTemplate = ValueTemplate.BOOLEAN;
@@ -65,6 +77,16 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
   protected abstract readonly libraries: string[];
   /** Отдельный подкаталог кэша, чтобы архивы плагинов не смешивались. */
   protected abstract readonly cacheDirName: string;
+
+  /**
+   * Оверрайд библиотек плагина. Одно значение уходит и в `WINEDLLOVERRIDES`
+   * (`Plugins.getEnv()`), и в `registry.reg` (`Plugins.applyRegistry()`),
+   * поэтому окружение запуска и реестр prefix не расходятся.
+   * `undefined` — оверрайд не нужен.
+   */
+  protected getDllOverride(): DllOverrides | undefined {
+    return DllOverrides.NATIVE_BUILT_IN;
+  }
 
   private version: string;
   private remoteVersion: string;
@@ -141,13 +163,39 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
   }
 
   public async setDllOverrides(): Promise<void> {
+    const override: DllOverrides | undefined = this.getDllOverride();
+
+    if (undefined === override) {
+      return;
+    }
+
     for (const library of this.libraries) {
-      this.wineDllOverrides.add(library, DllOverrides.NATIVE_BUILT_IN);
+      this.wineDllOverrides.add(library, override);
     }
   }
 
+  /**
+   * Регистрация DLL-оверрайдов в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`:
+   * та же запись, которую делает winecfg или winetricks. `WINEDLLOVERRIDES`
+   * при запуске игры приоритетнее реестра, но реестр нужен самому prefix:
+   * winecfg видит оверрайды, а игра, запущенная мимо ProteWine (напрямую
+   * через wine, Steam или Lutris с этим prefix), тоже получает native DLL.
+   * Только для установленного плагина: иначе реестр получил бы override на
+   * DLL, которых нет в prefix.
+   */
   public async getRegistry(): Promise<string[]> {
-    return [];
+    const override: DllOverrides | undefined = this.getDllOverride();
+
+    if (undefined === override || !await this.isInstalled()) {
+      return [];
+    }
+
+    const value: string = WineDllOverrides.toRegistryValue(override);
+
+    return [
+      DLL_OVERRIDES_SECTION,
+      ...this.libraries.map((library: string): string => `"${library}"="${value}"`),
+    ];
   }
 
   public async install(): Promise<void> {

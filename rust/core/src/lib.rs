@@ -4,6 +4,7 @@
 //! возвращает результат на JS-потоке через очередь завершений.
 
 pub mod archive;
+pub mod diff;
 pub mod fs;
 pub mod hash;
 pub mod image;
@@ -11,6 +12,7 @@ pub mod net;
 pub mod os;
 pub mod path;
 pub mod process;
+pub mod snapshot;
 pub mod sort;
 pub mod steam;
 pub mod text;

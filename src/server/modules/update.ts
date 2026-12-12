@@ -52,7 +52,7 @@ export default class Update extends AbstractModule {
   }
 
   public async init(): Promise<any> {
-    const bins: string[] = ['unzstd', 'zstd', 'unzip', 'wrestool', 'icotool', 'diff'];
+    const bins: string[] = ['unzstd', 'zstd', 'unzip', 'wrestool', 'icotool'];
     const libs64: string[] = ['libunwind.so', 'libunwind.so.1', 'libunwind.so.1.0', 'libunwind.so.8', 'libunwind.so.8.0.1'];
 
     for await (const bin of bins) {
