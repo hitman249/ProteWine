@@ -4,7 +4,7 @@ import type Kernels from './kernels';
 import type {Kernel} from './kernels';
 import type FileSystem from './file-system';
 import type Replaces from './replaces';
-import type {CoreSnapshotLayerReport} from '../../types/core';
+import type {CoreRegistryExportReport, CoreSnapshotLayerReport} from '../../types/core';
 
 export enum Step {
   BEFORE = 'before',
@@ -84,14 +84,21 @@ export default class Snapshot extends AbstractModule {
    * Обход, хеширование и запись filelist — одно задание Rust. Каталог игр
    * исключается из обхода, симлинки пропускаются: цель ссылки может быть вне
    * prefix (`users/Default/Desktop` → домашний каталог хоста).
+   *
+   * Экспорт реестра — второе задание Rust (`core.registry.export`): он пишет
+   * `regedit.reg` прямо из ветвей prefix за доли секунды. Раньше здесь
+   * запускался `wine regedit /E`, который поднимал wineserver и стоил
+   * несколько секунд на большом prefix. Два задания идут параллельно: обход
+   * дерева и разбор реестра не ждут друг друга.
    */
   private async create(type: Step = Step.BEFORE): Promise<void> {
     const kernel: Kernel = this.kernels.getKernel();
     const driveC: string = await kernel.getDriveCDir();
+    const prefixDir: string = await kernel.getPrefixDir();
 
     const dir: string = await this.getSnapshotDir(type);
     const file: string = await this.getSnapshotFile(type);
-    const reg: string = `${driveC}/regedit.reg`;
+    const reg: string = await this.getSnapshotRegeditFile(type);
 
     const relativeGamesFolder: string = await this.fs.relativePath(await kernel.getGamesDir(), driveC);
 
@@ -101,22 +108,25 @@ export default class Snapshot extends AbstractModule {
 
     await this.fs.mkdir(dir);
 
-    await core.snapshot.collect({
-      driveC,
-      folders: this.folders,
-      exclude: relativeGamesFolder,
-      outFile: file,
-    });
+    const [, report]: [void, CoreRegistryExportReport] = await Promise.all([
+      core.snapshot.collect({
+        driveC,
+        folders: this.folders,
+        exclude: relativeGamesFolder,
+        outFile: file,
+      }),
+      core.registry.export({prefixDir, file: reg}),
+    ]);
 
-    if (await this.fs.exists(reg)) {
-      await this.fs.rm(reg);
+    if (!report.exported || 0 < report.problems.length) {
+      console.warn('[ProteWine] snapshot registry export:', report.problems.join('\n'));
     }
 
-    const process = await kernel.exportRegistry(reg);
-    await process.wait();
-
-    if (await this.fs.exists(reg)) {
-      await this.fs.mv(reg, await this.getSnapshotRegeditFile(type));
+    // Экспорт читает файлы ветвей: жив wineserver может держать в памяти
+    // изменения, ещё не записанные в prefix. Для снапшота это предупреждение,
+    // а не ошибка: слой собирается по сохранённому состоянию реестра.
+    if (report.wineserverPid !== null) {
+      console.warn('[ProteWine] snapshot registry export: wineserver is running, pid=', report.wineserverPid);
     }
   }
 

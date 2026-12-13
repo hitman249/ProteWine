@@ -17,6 +17,59 @@ export type CoreProgress = {
   event?: 'copy' | 'extract' | 'packing' | 'download' | 'prefix',
 };
 
+export type CoreRegistryApplyOptions = {
+  /** Корень WINEPREFIX: там лежат system.reg/user.reg/userdef.reg. */
+  prefixDir: string,
+  /** `.reg`-файлы (REGEDIT4 / Windows Registry Editor Version 5.00) по порядку. */
+  files: string[],
+  /** Разобрать и применить в памяти, но не писать файлы реестра. */
+  dryRun?: boolean,
+};
+export type CoreRegistryFileReport = {
+  path: string,
+  /** Распознанный заголовок файла, `null` — заголовок невалиден. */
+  format: string | null,
+  operations: number,
+  problems: string[],
+};
+export type CoreRegistryApplyReport = {
+  /** false — реестр не тронут: жив wineserver; его надо остановить и повторить. */
+  applied: boolean,
+  writes: string[],
+  files: CoreRegistryFileReport[],
+  /** PID wineserver, держащего блокировку prefix; `null` — сервер не запущен. */
+  wineserverPid: number | null,
+  createdKeys: number,
+  deletedKeys: number,
+  setValues: number,
+  deletedValues: number,
+  problems: string[],
+};
+export type CoreRegistryExportOptions = {
+  /** Корень WINEPREFIX: там лежат system.reg/user.reg/userdef.reg. */
+  prefixDir: string,
+  /** Куда записать `.reg`. */
+  file: string,
+  /** Корневой ключ; пусто — весь реестр (HKLM + HKU), как `regedit /E file`. */
+  key?: string,
+  /** `5.00` (UTF-16LE, по умолчанию) или `REGEDIT4` (ANSI). */
+  format?: string,
+};
+export type CoreRegistryExportReport = {
+  /** false — файл не создан: корень не найден или ветвь недоступна. */
+  exported: boolean,
+  file: string,
+  format: string,
+  encoding: 'utf-16le' | 'ansi',
+  roots: string[],
+  keys: number,
+  values: number,
+  bytes: number,
+  /** PID wineserver: файлы могли отставать от памяти сервера. */
+  wineserverPid: number | null,
+  problems: string[],
+};
+
 export type CoreSnapshotCollectOptions = {
   /** Корень drive_c prefix. */
   driveC: string,
@@ -243,6 +296,10 @@ export type CoreApi = {
   snapshot: {
     collect(options: CoreSnapshotCollectOptions): Promise<void>,
     buildLayer(options: CoreSnapshotLayerOptions): Promise<CoreSnapshotLayerReport>,
+  },
+  registry: {
+    apply(options: CoreRegistryApplyOptions): Promise<CoreRegistryApplyReport>,
+    export(options: CoreRegistryExportOptions): Promise<CoreRegistryExportReport>,
   },
   window: {
     list(): Promise<CoreWindowInfo[]>,

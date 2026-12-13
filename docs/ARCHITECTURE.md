@@ -159,8 +159,12 @@ VKD3D Proton ставится тем же механизмом из релизо
 тот же механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
 Все четыре плагина наследуют `GitHubDllPlugin.getRegistry()`: DLL-оверрайды
 регистрируются в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`, строки
-складываются в `drive_c/registry.reg` и применяются `regedit /S` после
-установки плагинов. Источник значения один — `getDllOverride()`: у VKD3D
+складываются в `drive_c/registry.reg` и применяются после установки плагинов
+нативно в Rust (`core.registry.apply`, порт импорта regedit): операции
+`.reg` пишутся прямо в `system.reg`/`user.reg`/`userdef.reg` без запуска Wine.
+Если жив wineserver (он держит реестр в памяти и перезаписывает ветви при
+выходе), сервер останавливается `wineserver -k` и импорт повторяется;
+`regedit /S` больше не используется. Источник значения один — `getDllOverride()`: у VKD3D
 `native` без builtin-фолбэка, у DXVK/D7VK/GXVK — `native,builtin`. То же
 значение уходит в `WINEDLLOVERRIDES`; реестр нужен prefix'у целиком (winecfg
 и запуски мимо ProteWine). Записи пишутся только для установленного плагина,
@@ -245,7 +249,9 @@ runner → prefix. Runtime не зависит от установленного
   Окно без фокуса не рендерится вообще (один переходный кадр после FocusOut).
   На программном растеризаторе (llvmpipe/lavapipe) анимация фона выключена:
   шейдер считается один раз в текстуру, дальше кадры её сэмплируют.
-- `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`.
+- `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`,
+  `core.snapshot` (обход, дифф, слой) и `core.registry` (импорт стандартных
+  `.reg` в файлы реестра Wine и экспорт `regedit /E` прямо из ветвей prefix).
 - `rust/http-profile` — Chrome-профиль HTTP/HTTPS для `core.net` и GPUI
   `native_http`: браузерный UA, `Sec-CH-UA`/`Sec-Fetch-*`, порядок cipher
   suite/key share групп Chrome, ALPN `http/1.1`, IPv4-first резолвер.

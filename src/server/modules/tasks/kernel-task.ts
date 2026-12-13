@@ -47,8 +47,6 @@ export default class KernelTask extends AbstractTask {
       this.task = await this.kernel.run(this.cmd, SessionType.RUN, await getEnv({WINEDEBUG: 'fixme-all', ...env}));
     } else if (KernelOperation.CREATE_PREFIX === operation) {
       this.task = await this.kernel.createPrefix(await getEnv(env));
-    } else if (KernelOperation.REGISTER === operation) {
-      this.task = await this.kernel.register(this.cmd);
     } else if (KernelOperation.LIBRARY === operation) {
       this.task = await this.kernel.regsvr32(this.cmd);
     } else if (KernelOperation.WINETRICKS === operation) {

@@ -23,7 +23,6 @@ export enum KernelOperation {
   INSTALL = 'install',
   WINETRICKS = 'winetricks',
   CREATE_PREFIX = 'create-prefix',
-  REGISTER = 'regedit',
   LIBRARY = 'regsvr32',
 }
 
@@ -192,8 +191,6 @@ export default abstract class AbstractKernel extends EventListener {
   }
 
   public abstract kill(): Promise<void>;
-
-  public abstract register(path: string): Promise<WatchProcess>;
 
   public abstract regsvr32(filename: string): Promise<WatchProcess>;
 

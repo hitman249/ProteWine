@@ -417,6 +417,15 @@
     buildLayer: (options) => call(rawSnapshot, 'buildLayer', [options || {}])
   };
 
+  // ── core.registry ────────────────────────────────────────────────
+  // Импорт стандартных `.reg` (REGEDIT4 / Windows Registry Editor Version
+  // 5.00 / Win 3.1) и экспорт `regedit /E` в Rust, без `wine regedit`.
+  const rawRegistry = internal.registry;
+  core.registry = {
+    apply: (options) => call(rawRegistry, 'apply', [options || {}]),
+    export: (options) => call(rawRegistry, 'export', [options || {}])
+  };
+
   // ── core.os / env ─────────────────────────────────────────────────
   const rawOs = internal.os;
   core.os.getMachineId = () => call(rawOs, 'getMachineId', []);

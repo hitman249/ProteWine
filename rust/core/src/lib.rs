@@ -12,6 +12,7 @@ pub mod net;
 pub mod os;
 pub mod path;
 pub mod process;
+pub mod registry;
 pub mod snapshot;
 pub mod sort;
 pub mod steam;

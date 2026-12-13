@@ -142,6 +142,7 @@ pub fn register<'js>(
     register_text(ctx, &internal, &shared.jobs)?;
     register_hash(ctx, &internal, &shared.jobs)?;
     register_snapshot(ctx, &internal, &shared.jobs)?;
+    register_registry(ctx, &internal, &shared.jobs)?;
     register_hash_sync(ctx, &core)?;
     register_os(ctx, &internal, &shared.jobs)?;
     register_env(ctx, &internal, &shared.jobs)?;
@@ -679,6 +680,33 @@ fn register_snapshot<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -
                 })
             }
             other => return Err(format!("unknown snapshot operation {other}")),
+        };
+        Ok(work)
+    })
+}
+
+/// `core.internal.registry.*` — импорт `.reg` в файлы реестра prefix и
+/// экспорт в формате `regedit /E`, без запуска Wine.
+fn register_registry<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
+    register_dispatcher(ctx, internal, "registry", jobs, |op, args| {
+        let work: Work = match op.as_str() {
+            "apply" => {
+                let options: protewine_core::registry::ApplyOptions = arg_opt(&args, 0, "registry.apply")?;
+                Box::new(move |_| {
+                    let report = protewine_core::registry::apply(&options)
+                        .map_err(|error| format!("{error:#}"))?;
+                    Ok(JobValue::Json(json(&report)?))
+                })
+            }
+            "export" => {
+                let options: protewine_core::registry::ExportOptions = arg_opt(&args, 0, "registry.export")?;
+                Box::new(move |_| {
+                    let report = protewine_core::registry::export(&options)
+                        .map_err(|error| format!("{error:#}"))?;
+                    Ok(JobValue::Json(json(&report)?))
+                })
+            }
+            other => return Err(format!("unknown registry operation {other}")),
         };
         Ok(work)
     })

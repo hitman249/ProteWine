@@ -10,10 +10,8 @@ import type Kernels from '../kernels';
 import type {Kernel} from '../kernels';
 import type Settings from '../settings';
 import type {EnvType} from '../kernels/environment';
-import type WatchProcess from '../../helpers/watch-process';
 import Utils from '../../helpers/utils';
 import Dxvk from './dxvk';
-import {KernelOperation, SessionType} from '../kernels/abstract-kernel';
 import Vkd3dProton from './vkd3d-proton';
 import D7vk from './d7vk';
 import Gxvk from './gxvk';
@@ -48,6 +46,7 @@ import Window from './window';
 import Ntsync from './ntsync';
 import Background from './background';
 import Info from './info';
+import type {CoreRegistryApplyReport} from '../../../types/core';
 
 export default class Plugins extends AbstractModule {
   private readonly DXVK: Dxvk;
@@ -237,8 +236,30 @@ export default class Plugins extends AbstractModule {
     await this.applyRegistry(registry);
   }
 
-  private async run(cmd: string): Promise<void> {
-    const process: WatchProcess = await this.tasks.kernel(cmd, KernelOperation.INSTALL, SessionType.RUN_IN_PREFIX);
+  /**
+   * Остановить wineserver prefix'а перед прямой записью ветвей реестра.
+   *
+   * Живой сервер держит реестр в памяти и при выходе перезаписывает файлы,
+   * поэтому запись в `system.reg`/`user.reg`/`userdef.reg` под ним теряется.
+   * `wineserver -k` завершает клиентов и сервер; сервер сохраняет ветви на
+   * выходе, после чего файлы становятся актуальным состоянием реестра.
+   * Если запущена игра, сервер не трогаем: её сессия дороже отложенного
+   * применения — env-override плагинов всё равно уходит в запуск.
+   */
+  private async stopWineserver(): Promise<void> {
+    const kernel: Kernel = this.kernels.getKernel();
+    const wineDir: string = await kernel.findWineDir();
+    const wineserver: string = `${wineDir}/bin/wineserver`;
+
+    if (!await this.fs.exists(wineserver)) {
+      return;
+    }
+
+    const prefix: string = await kernel.getPrefixDir();
+    const process = await core.process.spawn(wineserver, ['-k'], {
+      env: {WINEPREFIX: prefix, WINESERVER: wineserver},
+    });
+
     await process.wait();
   }
 
@@ -268,7 +289,42 @@ export default class Plugins extends AbstractModule {
     }
 
     await this.fs.filePutContents(path, await Utils.encode(['Windows Registry Editor Version 5.00\n', ...registry].join('\n'), 'utf-16'));
-    await this.run(`regedit /S "${path}"`);
+
+    /**
+     * Реестр применяется в Rust прямо в `system.reg`/`user.reg`/`userdef.reg`
+     * без запуска Wine. Пока жив wineserver, он держит реестр в памяти, а при
+     * выходе перезаписывает ветви; поэтому сервер останавливается и импорт
+     * повторяется. `regedit /S` больше не используется.
+     */
+    const prefixDir: string = await kernel.getPrefixDir();
+    const runningGame = this.app.getGames().getRunningGame();
+
+    if (runningGame) {
+      console.warn('[ProteWine] registry apply skipped: game is running');
+      return;
+    }
+
+    let report: CoreRegistryApplyReport = await core.registry.apply({
+      prefixDir,
+      files: [path],
+    });
+
+    if (!report.applied && report.wineserverPid !== null) {
+      await this.stopWineserver();
+
+      report = await core.registry.apply({
+        prefixDir,
+        files: [path],
+      });
+    }
+
+    if (0 < report.problems.length) {
+      console.warn('[ProteWine] registry apply:', report.problems.join('\n'));
+    }
+
+    if (!report.applied) {
+      throw new Error(`Registry apply failed: ${report.problems.join('; ') || 'unknown error'}`);
+    }
   }
 
   public async getEnv(): Promise<EnvType> {

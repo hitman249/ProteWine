@@ -206,10 +206,6 @@ class KernelApi {
     await app.getTasks().kernel('winecfg', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
   }
 
-  public async registry(): Promise<void> {
-    await app.getTasks().kernel('regedit', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
-  }
-
   public async gamepad(): Promise<void> {
     await app.getTasks().kernel('control joy.cpl', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
   }

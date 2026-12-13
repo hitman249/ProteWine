@@ -597,7 +597,7 @@
       const formData: FormData<MenuItem> = new FormData(item);
 
       if (item?.popup) {
-        const blockExit: boolean = [MenuItemId.CONFIG, MenuItemId.REGISTRY, MenuItemId.GAMEPAD].some((id: MenuItemId): boolean => id === item.id);
+        const blockExit: boolean = [MenuItemId.CONFIG, MenuItemId.GAMEPAD].some((id: MenuItemId): boolean => id === item.id);
 
         if (PopupNames.DATABASE === item?.popup) {
           formData.setCallback((): Promise<void> => updateLayerCount());
@@ -609,8 +609,6 @@
 
         if (MenuItemId.CONFIG === item.id) {
           await api.getKernel().config();
-        } else if (MenuItemId.REGISTRY === item.id) {
-          await api.getKernel().registry();
         } else if (MenuItemId.GAMEPAD === item.id) {
           await api.getKernel().gamepad();
         }
