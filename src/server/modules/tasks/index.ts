@@ -12,7 +12,7 @@ import ArchiverTask from './archiver-task';
 import WatchProcessTask from './watch-process-task';
 import {TaskEvent} from './types.ts';
 import Utils from '../../helpers/utils.ts';
-import {TaskType, BodyBus, type TaskRunEvent, type TaskLogEvent, type TaskErrorEvent, type TaskProgressEvent, type TaskExitEvent} from './types.ts';
+import {TaskType, BusModule, LayersEvent, BodyBus, type TaskRunEvent, type TaskLogEvent, type TaskErrorEvent, type TaskProgressEvent, type TaskExitEvent} from './types.ts';
 import CallbackTask from './callback-task';
 import FileSystemTask from './fs-task';
 import RepositoriesTask from './repositories-task';
@@ -20,12 +20,29 @@ import SteamRuntimeTask from './steam-runtime-task';
 import PluginsTask from './plugins-task';
 import UpdatesTask from './updates-task';
 import LayersTask from './layers-task';
+import type Layers from '../layers';
+import type {LayerSaveOptions} from '../layers';
+
+/**
+ * Признаки запуска ядра. `autoLayer` помечает пользовательский запуск
+ * Windows-программы (установщик, winetricks, winecfg, gamepad): при включённой
+ * настройке Auto Layers такой запуск оборачивается парой снапшотов.
+ */
+export type KernelRunOptions = {
+  autoLayer?: boolean,
+};
 
 export default class Tasks extends AbstractModule {
   private readonly command: Command;
   private readonly kernels: Kernels;
   private readonly fs: FileSystem;
   private readonly app: App;
+
+  /**
+   * Цепочки автослоёв выполняются строго одна за другой: второй установщик
+   * не должен перетереть `snapshot/before` первого, пока тот собирает слой.
+   */
+  private autoLayersQueue: Promise<unknown> = Promise.resolve();
 
   private current: KernelTask | ArchiverTask | WatchProcessTask | CallbackTask | FileSystemTask | RepositoriesTask | SteamRuntimeTask | PluginsTask | UpdatesTask | LayersTask;
 
@@ -174,12 +191,158 @@ export default class Tasks extends AbstractModule {
     operation: KernelOperation,
     session: SessionType = SessionType.RUN,
     env: EnvType = {},
+    options: KernelRunOptions = {},
   ): Promise<WatchProcess> {
+    if (!options.autoLayer) {
+      return await this.runKernel(cmd, operation, session, env);
+    }
+
+    return await this.enqueueAutoLayer((): Promise<WatchProcess> => {
+      return this.runKernelWithAutoLayer(cmd, operation, session, env);
+    });
+  }
+
+  /**
+   * Очередь автослоёв даже после ошибки: отклонённая цепочка не блокирует
+   * следующий запуск. Одна очередь на установщики и установку плагинов, потому
+   * что оба вида работ снимают и собирают одни и те же `snapshot`-каталоги.
+   */
+  private async enqueueAutoLayer(execute: () => Promise<WatchProcess>): Promise<WatchProcess> {
+    const result: Promise<WatchProcess> = this.autoLayersQueue.then(execute, execute);
+
+    this.autoLayersQueue = result.then((): void => undefined, (): void => undefined);
+
+    return await result;
+  }
+
+  private async runKernel(
+    cmd: string,
+    operation: KernelOperation,
+    session: SessionType,
+    env: EnvType,
+  ): Promise<WatchProcess> {
+    const task: KernelTask = await this.startKernelTask();
+    return await task.run(cmd, operation, session, env);
+  }
+
+  /**
+   * Цепочка автослоя: снапшот `before` → запуск Windows-программы → снапшот
+   * `after` → сохранение слоя только при обнаруженных изменениях.
+   *
+   * Сбой снапшота не отменяет запрошенный запуск: без слоя установщик всё
+   * равно выполняется. Ручная сессия Layers уже активна — автослой пропускается,
+   * чтобы не перетереть её `before` и не создать второй временный слой.
+   */
+  private async runKernelWithAutoLayer(
+    cmd: string,
+    operation: KernelOperation,
+    session: SessionType,
+    env: EnvType,
+  ): Promise<WatchProcess> {
+    const settings = this.app.getSettings();
+    const layers = this.app.getLayers();
+    const kernel = this.kernels.getKernel();
+
+    if (!settings.isAutoLayers() || !await this.fs.exists(await kernel.getPrefixDir())) {
+      return await this.runKernel(cmd, operation, session, env);
+    }
+
+    if (await layers.isProcessed()) {
+      console.warn('[ProteWine] Auto Layers skipped: a layer session is already active.');
+      return await this.runKernel(cmd, operation, session, env);
+    }
+
+    const beforeTask: LayersTask = await this.startLayerTask();
+    const beforeProcess: WatchProcess = await beforeTask.create();
+
+    await beforeProcess.wait();
+
+    if (beforeTask.getError()) {
+      console.warn('[ProteWine] Auto Layers skipped: the before snapshot failed.');
+      await this.cancelAutoLayerSession(layers);
+      return await this.runKernel(cmd, operation, session, env);
+    }
+
+    const kernelTask: KernelTask = await this.startKernelTask();
+    let process: WatchProcess;
+
+    try {
+      process = await kernelTask.run(cmd, operation, session, env);
+    } catch (error: unknown) {
+      // Процесс не создался: временный слой и снапшоты не должны остаться.
+      await this.cancelAutoLayerSession(layers);
+      throw error;
+    }
+
+    await process.wait();
+
+    /**
+     * Пока установщик работал, другое задание могло вытеснить его через
+     * `Tasks.before()`. Завершать чужую сессию нельзя: `startLayerTask()` убил
+     * бы активное задание, а слой собрался бы из чужого состояния prefix.
+     */
+    if (this.current !== kernelTask) {
+      await this.cancelAutoLayerSession(layers);
+      return process;
+    }
+
+    const afterTask: LayersTask = await this.startLayerTask();
+    const afterProcess: WatchProcess = await afterTask.makeLayer({dropEmpty: true});
+
+    await afterProcess.wait();
+
+    if (afterTask.getError()) {
+      // Незавершённая сборка слоя не должна оставить временный слой в Layers.
+      await this.cancelAutoLayerSession(layers);
+    } else {
+      // Список Layers изменился: меню сбрасывает кэш `LAYERS_LIST` и
+      // пересчитывает счётчик, иначе новый слой не виден до перезагрузки.
+      this.sendBus({module: BusModule.LAYERS, event: LayersEvent.CHANGED, value: undefined});
+    }
+
+    return process;
+  }
+
+  /** Очистка незавершённой автосессии не должна маскировать исходную ошибку. */
+  private async cancelAutoLayerSession(layers: Layers): Promise<void> {
+    try {
+      await layers.cancel();
+    } catch (error: unknown) {
+      console.error('[ProteWine] auto layer cleanup failed:', error);
+    }
+  }
+
+  private async startKernelTask(): Promise<KernelTask> {
     this.before();
-    this.current = new KernelTask(this.command, this.kernels, this.fs, this.app);
+
+    const task: KernelTask = new KernelTask(this.command, this.kernels, this.fs, this.app);
+    this.current = task;
+
     this.after();
 
-    return this.current.run(cmd, operation, session, env);
+    return task;
+  }
+
+  private async startPluginsTask(): Promise<PluginsTask> {
+    this.before();
+
+    const task: PluginsTask = new PluginsTask(this.command, this.kernels, this.fs, this.app);
+    this.current = task;
+
+    this.after();
+
+    return task;
+  }
+
+  private async startLayerTask(): Promise<LayersTask> {
+    this.before();
+
+    const task: LayersTask = new LayersTask(this.command, this.kernels, this.fs, this.app);
+    this.current = task;
+
+    this.after();
+
+    return task;
   }
 
   public async unpack(src: string, dest: string = ''): Promise<WatchProcess> {
@@ -251,15 +414,21 @@ export default class Tasks extends AbstractModule {
   }
 
   /**
-   * `codes` — список плагинов для принудительной переустановки из Updates.
-   * Пустой список — обычная установка всех требуемых модулей.
+   * `codes` — список плагинов для принудительной переустановки из Updates;
+   * пустой список — обычная установка всех требуемых модулей. Каждый плагин
+   * режется на слой внутри `Plugins.install` (`installModuleWithLayer`),
+   * поэтому внешний агрегатный снапшот здесь не создаётся. Очередь нужна
+   * только чтобы установка не пересеклась с идущей цепочкой установщика.
    */
   public async installPlugins(registry: string[] = [], codes: string[] = []): Promise<WatchProcess> {
-    this.before();
-    this.current = new PluginsTask(this.command, this.kernels, this.fs, this.app);
-    this.after();
+    return await this.enqueueAutoLayer((): Promise<WatchProcess> => {
+      return this.runPlugins(registry, codes);
+    });
+  }
 
-    return this.current.install(registry, codes);
+  private async runPlugins(registry: string[], codes: string[]): Promise<WatchProcess> {
+    const task: PluginsTask = await this.startPluginsTask();
+    return await task.install(registry, codes);
   }
 
   public async updateSelf(): Promise<WatchProcess> {
@@ -271,18 +440,12 @@ export default class Tasks extends AbstractModule {
   }
 
   public async layerBefore(): Promise<WatchProcess> {
-    this.before();
-    this.current = new LayersTask(this.command, this.kernels, this.fs, this.app);
-    this.after();
-
-    return this.current.create();
+    const task: LayersTask = await this.startLayerTask();
+    return await task.create();
   }
 
-  public async layerAfter(): Promise<WatchProcess> {
-    this.before();
-    this.current = new LayersTask(this.command, this.kernels, this.fs, this.app);
-    this.after();
-
-    return this.current.makeLayer();
+  public async layerAfter(options: LayerSaveOptions = {}): Promise<WatchProcess> {
+    const task: LayersTask = await this.startLayerTask();
+    return await task.makeLayer(options);
   }
 }

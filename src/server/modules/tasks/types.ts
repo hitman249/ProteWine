@@ -13,6 +13,12 @@ export enum TaskEvent {
 export enum BusModule {
   PREFIX = 'prefix',
   ISO = 'iso',
+  LAYERS = 'layers',
+}
+
+/** События списка Layers, которые приходят через TaskEvent.BUS. */
+export enum LayersEvent {
+  CHANGED = 'changed',
 }
 
 /** События жизненного цикла prefix, которые приходят через TaskEvent.BUS. */

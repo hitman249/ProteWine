@@ -22,7 +22,6 @@ export default class PluginsTask extends AbstractTask {
     this.onLog = this.onLog.bind(this);
     this.onProgress = this.onProgress.bind(this);
     this.onError = this.onError.bind(this);
-    this.onExit = this.onExit.bind(this);
   }
 
   /** `codes` — принудительная переустановка выбранных плагинов из Updates. */
@@ -57,6 +56,11 @@ export default class PluginsTask extends AbstractTask {
       .then((): void => {
         this.unbindEvents();
         this.finish = true;
+
+        // Успешная установка тоже завершает задание: попап и автослой ждут
+        // `EXIT`, а раньше он приходил только при ошибке.
+        this.fireEvent(TaskEvent.EXIT);
+
         task.resolve('');
       })
       .catch((error: unknown): void => {
@@ -84,7 +88,6 @@ export default class PluginsTask extends AbstractTask {
     this.plugins.off(TaskEvent.LOG, this.onLog);
     this.plugins.off(TaskEvent.PROGRESS, this.onProgress);
     this.plugins.off(TaskEvent.ERROR, this.onError);
-    this.plugins.off(TaskEvent.EXIT, this.onExit);
   }
 
   private bindEvents(): void {
@@ -98,7 +101,6 @@ export default class PluginsTask extends AbstractTask {
     this.plugins.on(TaskEvent.LOG, this.onLog);
     this.plugins.on(TaskEvent.PROGRESS, this.onProgress);
     this.plugins.on(TaskEvent.ERROR, this.onError);
-    this.plugins.on(TaskEvent.EXIT, this.onExit);
   }
 
   private onRun(event: TaskEvent.RUN, cmd: string): void {
@@ -117,7 +119,4 @@ export default class PluginsTask extends AbstractTask {
     this.fireEvent(TaskEvent.ERROR, error);
   }
 
-  private onExit(): void {
-    this.fireEvent(TaskEvent.EXIT);
-  }
 }

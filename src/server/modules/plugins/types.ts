@@ -75,4 +75,5 @@ export enum Backgrounds {
 export enum SettingsCode {
   BACKGROUND = 'background',
   INFO = 'info',
+  AUTO_LAYERS = 'autoLayers',
 }

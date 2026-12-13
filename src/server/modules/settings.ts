@@ -15,6 +15,11 @@ export type SettingsType = {
    * и в подготовке prefix не участвует.
    */
   info: boolean,
+  /**
+   * Автоматическое создание слоя вокруг каждого запуска Windows-программы и
+   * внутренней установки плагинов. Включено по умолчанию.
+   */
+  autoLayers: boolean,
   plugins: {
     /**
      * Режим DXVK: выключено, обычная сборка или async-сборка. Один ключ
@@ -69,6 +74,14 @@ export default class Settings extends AbstractModule {
 
   public isInfo(): boolean {
     return this.get('info', true) as boolean;
+  }
+
+  /**
+   * Автослои: перед запуском exe/msi/bat/cmd снимается снапшот prefix,
+   * после запуска — второй, и слой сохраняется только при обнаружении отличий.
+   */
+  public isAutoLayers(): boolean {
+    return this.get('autoLayers', true) as boolean;
   }
 
   private async load(): Promise<void> {
@@ -239,6 +252,7 @@ export default class Settings extends AbstractModule {
       windowsVersion: 'win10',  // Windows version (win11, win10, win7, winxp, win2k),
       background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
       info: true,              // Блок информации о системе в правом верхнем углу
+      autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
       plugins: {
         dxvk: DxvkModes.ENABLE, // Enable, Enable & Async (SAO/GPLALL) или Disable
         d7vk: false,

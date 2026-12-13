@@ -17,7 +17,7 @@
   import type {GpuixEvent} from 'gpuix-svelte';
   import {get_background, set_background, commit} from 'gpuix-svelte';
   import {SettingsCode} from '../../server/modules/plugins/types.ts';
-  import {TaskEvent, TaskType, type TaskExitEvent} from '../../server/modules/tasks/types.ts';
+  import {BusModule, LayersEvent, TaskEvent, TaskType, type BodyBus, type TaskExitEvent} from '../../server/modules/tasks/types.ts';
   import ListMath, {type ListPosition} from './list/list-math.ts';
   import {set_zone, ZoneName, type Rect} from '../modules/overlap.svelte.ts';
   import {set_info_enabled, invalidate_system_info} from '../modules/system-info.svelte.ts';
@@ -218,6 +218,23 @@
 
     updateWineVersion().catch((error: unknown): void => {
       console.error('[ProteWine] runner version failed:', error);
+    });
+  };
+
+  /**
+   * Автослой меняет список Layers внутри попапа выполнения, поэтому кэш
+   * `LAYERS_LIST` и счётчик колонки обновляются через шину заданий. Без этого
+   * новый слой был бы виден только после перезапуска приложения.
+   */
+  const on_task_bus = (event: TaskEvent.BUS, body: BodyBus): void => {
+    if (BusModule.LAYERS !== body.module || LayersEvent.CHANGED !== body.event) {
+      return;
+    }
+
+    menu.clearLayers();
+
+    updateLayerCount().catch((error: unknown): void => {
+      console.error('[ProteWine] layer count failed:', error);
     });
   };
 
@@ -656,6 +673,36 @@
             return;
           }
 
+          if (SettingsCode.AUTO_LAYERS === item.id) {
+            // Режим меняет состав Layers: при Enable ручная сессия `Add layer`
+            // скрывается, при Disable — возвращается. Колонку перезагружаем,
+            // чтобы её `MenuItem` пересобрались из нового значения settings.json.
+            await api.getSettings().set(item.id, value.value);
+            menu.clearPrefixPlugins();
+            await refresh_inner_list();
+
+            const layers_column: MenuItem | undefined = menu.getItems()[2];
+
+            if (layers_column) {
+              await layers_column.reload();
+
+              // Индекс мог указывать на скрытый `Add layer`: после перезагрузки
+              // прижимаем его к последней существующей строке, иначе список
+              // остался бы без выбранного пункта.
+              const index: number = Math.max(0, Math.min(
+                layers_column.getCurrentIndex(),
+                layers_column.getItems().length - 1,
+              ));
+
+              layers_column.setCurrentIndex(index);
+              verticalList[2]?.update();
+              verticalList[2]?.changeIndex(index);
+            }
+
+            closeSelect();
+            return;
+          }
+
           if (-1 !== menu.getPluginsKeys().indexOf(item.id)) {
             await api.getSettings().set(item.id, value.value);
             menu.clearPrefixPlugins();
@@ -775,7 +822,10 @@
           }
 
           if (MenuItemKind.UPDATE === item.item?.type) {
-            popup.open(PopupNames.EXECUTING, formData);
+            // Плагинные обновления ставятся через `installPlugins`, который
+            // при Auto Layers оборачивается слоем; помечаем попап, чтобы его
+            // не приняли за ручную сессию Layers.
+            popup.open(PopupNames.EXECUTING, formData, {autoLayers: true});
             api.getUpdate().update(item.id).then(async (): Promise<void> => {
               menu.clearUpdates();
               // Обновлённый графический компонент должен попасть в карточку Info.
@@ -1001,6 +1051,7 @@
   onMount(() => {
     bindEvents();
     tasks.on(TaskEvent.EXIT, on_task_exit);
+    tasks.on(TaskEvent.BUS, on_task_bus);
     animate.setOffset(0);
     updateWineVersion().catch((error: unknown): void => console.error('[ProteWine] runner version failed:', error));
     updateLayerCount().catch((error: unknown): void => console.error('[ProteWine] layer count failed:', error));
@@ -1016,6 +1067,7 @@
   onDestroy(() => {
     unbindEvents();
     tasks.off(TaskEvent.EXIT, on_task_exit);
+    tasks.off(TaskEvent.BUS, on_task_bus);
     animate.stop();
     cancel_select_list_cleanup(select_cleanup);
 

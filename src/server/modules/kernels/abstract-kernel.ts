@@ -30,6 +30,7 @@ export enum FileType {
   EXE = 'exe',
   MSI = 'msi',
   BAT = 'bat',
+  CMD = 'cmd',
 }
 
 export enum SessionType {
@@ -156,6 +157,7 @@ export default abstract class AbstractKernel extends EventListener {
       case FileType.EXE:
         return 'start /wait /unix';
       case FileType.BAT:
+      case FileType.CMD:
         return 'cmd /c';
       case FileType.MSI:
         return 'msiexec /i';
@@ -173,6 +175,8 @@ export default abstract class AbstractKernel extends EventListener {
       type = FileType.EXE;
     } else if (lowerCmd.indexOf('.bat') !== -1) {
       type = FileType.BAT;
+    } else if (lowerCmd.indexOf('.cmd') !== -1) {
+      type = FileType.CMD;
     } else if (lowerCmd.indexOf('.msi') !== -1) {
       type = FileType.MSI;
     }

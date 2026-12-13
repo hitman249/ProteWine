@@ -53,7 +53,26 @@
   const formData: FormData<MenuItem | any> = client.getPopup().getData();
   const item: MenuItem = formData.getData();
   const operation: GameOperation = formData.getOperation();
-  const args: {blockExit?: boolean} = client.getPopup().getArguments() || {};
+  const args: {blockExit?: boolean, autoLayers?: boolean} = client.getPopup().getArguments() || {};
+  /**
+   * Операции, которые могут получить автослой: установщик, winetricks, Debug
+   * (в том числе установка плагинов), prefix (внутри ставит плагины),
+   * Config/Gamepad (`blockExit`) и Updates (`autoLayers` в аргументах).
+   */
+  const layers_pipeline: boolean = Boolean(args?.autoLayers)
+    || Boolean(args?.blockExit)
+    || GameOperation.PREFIX === operation
+    || GameOperation.INSTALL_FILE === operation
+    || GameOperation.WINETRICKS === operation
+    || GameOperation.DEBUG === operation;
+
+  /**
+   * Попап ручной сессии Layers (`Add layer`) не задаёт `operation`, не просит
+   * `blockExit` и не помечен как автослой: только там `EXIT` задания Layers
+   * означает конец операции. В автослоях за снапшотом `before` ещё идёт
+   * основная задача, а за снапшотом `after` — сохранение слоя.
+   */
+  const manual_layers: boolean = undefined === operation && !args?.blockExit && !Boolean(args?.autoLayers);
   const api = client.getApi();
   const tasks = api.getTasks();
 
@@ -88,6 +107,13 @@
    * была ровно одна строка).
    */
   let follow_tail: boolean = $state(true);
+  /**
+   * Основная задача цепочки уже завершилась (`KernelTask`, `PluginsTask`,
+   * `UpdatesTask`). В автослоях `EXIT` снапшота `before` приходит до неё, а
+   * `EXIT` снапшота `after` — после. Только второй должен разрешать выход из
+   * попапа вместе с завершением основной работы.
+   */
+  let main_done: boolean = false;
 
   const content_height: number = $derived(Math.max(0, viewport_height - 197));
 
@@ -278,6 +304,13 @@
       running = true;
       push_line('Kernel start.');
       push_line(data.cmd);
+
+      // Установка плагинов не отменяется закрытием попапа: `PluginsTask` не
+      // убивается по `kill()`. Блокируем выход, пока идут плагинные автослои,
+      // чтобы пользователь не запустил вторую операцию поверх снапшотов.
+      if (TaskType.PLUGINS === data.type) {
+        block_exit = true;
+      }
     }
 
     if (TaskType.FILE_SYSTEM === data.type) {
@@ -329,7 +362,16 @@
     // В инициализации prefix ошибка может быть промежуточной: попап
     // закрывают `PrefixEvent.CREATED/FAILED`, а не отдельный TaskEvent.ERROR.
     if (GameOperation.PREFIX !== operation) {
-      complete_operation();
+      /**
+       * Сбой снапшота автослоя не отменяет запрошенную программу: после него
+       * всё равно запускается kernel, и попап должен остаться закрываемым
+       * только по настоящему завершению задачи.
+       */
+      const auto_layer_error: boolean = TaskType.LAYERS === data.type && layers_pipeline && !manual_layers;
+
+      if (!auto_layer_error) {
+        complete_operation();
+      }
     }
   }
 
@@ -389,16 +431,40 @@
     if (TaskType.KERNEL === data.type || TaskType.PLUGINS === data.type) {
       push_line('Kernel exit.');
 
-      // Ошибка установки плагина даёт только PLUGINS EXIT: попап должен
-      // стать закрываемым и без успешного коллбэка Menu.
+      main_done = true;
+
+      // PLUGINS EXIT приходит и при успехе, и при ошибке: попап должен
+      // стать закрываемым и без коллбэка Menu.
       if (GameOperation.INSTALL_DISK_IMAGE !== operation && GameOperation.PREFIX !== operation) {
         complete_operation();
       }
     }
 
+    if (TaskType.LAYERS === data.type) {
+      push_line('Layer operation complete.');
+
+      /**
+       * Ручная сессия закрывается по своему `EXIT`. В автослоях `EXIT`
+       * снапшота `before` не закрывает попап, а `EXIT` снапшота `after`
+       * закрывает его уже после завершения основной задачи. Без второго
+       * условия `LAYERS RUN` снапшота `after` снова ставил `block_exit=true`
+       * и попап оставался навсегда с «Press any key to exit» и заблокированным
+       * выходом. Prefix не закрывается по Layers: его закрывает PrefixEvent.
+       */
+      if (GameOperation.PREFIX !== operation && (manual_layers || (layers_pipeline && main_done))) {
+        complete_operation();
+      }
+
+      return;
+    }
+
     if ((TaskType.FILE_SYSTEM === data.type || TaskType.REPOSITORIES === data.type
-      || TaskType.UPDATES === data.type || TaskType.LAYERS === data.type)
+      || TaskType.UPDATES === data.type)
       && GameOperation.PREFIX !== operation) {
+      if (TaskType.UPDATES === data.type) {
+        main_done = true;
+      }
+
       push_line('Complete.');
       complete_operation();
     }
@@ -544,12 +610,12 @@
   {/snippet}
 
   {#snippet footer()}
-    {#if completed}
+    {#if running}
+      <Loader style="margin-top: 10px;" />
+    {:else if completed}
       <div style="display: flex; justify-content: center; align-items: center; width: 100%;">
         <text style="font-size: 18px; line-height: 27px;">Press any key to exit.</text>
       </div>
-    {:else if running}
-      <Loader style="margin-top: 10px;" />
     {/if}
   {/snippet}
 </PopupFrame>

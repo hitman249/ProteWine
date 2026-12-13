@@ -248,6 +248,11 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
     return this.version;
   }
 
+  /** Версия релиза уже записана в метаданные после копирования DLL. */
+  public async getLayerVersion(): Promise<string> {
+    return await this.getVersion();
+  }
+
   public async isInstalled(): Promise<boolean> {
     return Boolean(await this.getVersion());
   }

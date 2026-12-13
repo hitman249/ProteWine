@@ -197,19 +197,19 @@ class KernelApi {
   }
 
   public async install(cmd: string): Promise<void> {
-    await app.getTasks().kernel(cmd, KernelOperation.INSTALL);
+    await app.getTasks().kernel(cmd, KernelOperation.INSTALL, SessionType.RUN, {}, {autoLayer: true});
   }
 
   public async winetricks(cmd: string): Promise<void> {
-    await app.getTasks().kernel(cmd, KernelOperation.WINETRICKS);
+    await app.getTasks().kernel(cmd, KernelOperation.WINETRICKS, SessionType.RUN, {}, {autoLayer: true});
   }
 
   public async config(): Promise<void> {
-    await app.getTasks().kernel('winecfg', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
+    await app.getTasks().kernel('winecfg', KernelOperation.RUN, SessionType.RUN_IN_PREFIX, {}, {autoLayer: true});
   }
 
   public async gamepad(): Promise<void> {
-    await app.getTasks().kernel('control joy.cpl', KernelOperation.RUN, SessionType.RUN_IN_PREFIX);
+    await app.getTasks().kernel('control joy.cpl', KernelOperation.RUN, SessionType.RUN_IN_PREFIX, {}, {autoLayer: true});
   }
 }
 
@@ -431,6 +431,11 @@ class SettingsApi {
 
   public async get(): Promise<SettingsType> {
     return app.getSettings().toConfig();
+  }
+
+  /** Режим автослоёв нужен меню при сборке раздела Layers. */
+  public async getAutoLayers(): Promise<boolean> {
+    return app.getSettings().isAutoLayers();
   }
 
   public async set(path: string, value: string | boolean | number): Promise<void> {

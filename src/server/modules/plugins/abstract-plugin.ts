@@ -91,6 +91,30 @@ export default abstract class AbstractPlugin extends AbstractModule {
     return this.code;
   }
 
+  /** Имя плагина для пункта меню и названия автослоя. */
+  public getName(): string {
+    return this.name;
+  }
+
+  /**
+   * Версия установленного плагина для названия автослоя. Плагины без версии
+   * (winetricks-компоненты) возвращают пустую строку, и слой называется по имени.
+   */
+  public async getLayerVersion(): Promise<string> {
+    return '';
+  }
+
+  /**
+   * Заголовок слоя: `<имя> <версия>` для версионируемых плагинов и только имя
+   * для компонентов, у которых версия не сохраняется в метаданных.
+   */
+  public async getLayerTitle(): Promise<string> {
+    const raw: unknown = await this.getLayerVersion();
+    const version: string = String(raw ?? '').trim();
+
+    return version ? `${this.name} ${version}` : this.name;
+  }
+
   public setForceInstall(value: boolean): void {
     this.forced = value;
   }

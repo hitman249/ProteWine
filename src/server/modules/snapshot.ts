@@ -141,8 +141,11 @@ export default class Snapshot extends AbstractModule {
    * заданием: Myers-дифф реестра вместо внешнего `diff`, разность множеств для
    * filelist, параллельное копирование изменённых файлов с переименованием
    * каталога пользователя и `override-dll.reg` для библиотек слоя.
+   *
+   * Возвращает отчёт сборки: вызывающий решает, есть ли в слое реальные
+   * изменения (`files`/`registry`), или каталог пуст и его нужно удалить.
    */
-  public async createAfter(): Promise<void> {
+  public async createAfter(): Promise<CoreSnapshotLayerReport> {
     await this.create(Step.AFTER);
 
     const kernel: Kernel = this.kernels.getKernel();
@@ -174,5 +177,7 @@ export default class Snapshot extends AbstractModule {
         await this.fs.rm(pathFiles);
       }
     }
+
+    return report;
   }
 }

@@ -9,6 +9,7 @@ import type {App} from '../../app';
 import type Kernels from '../kernels';
 import type {Kernel} from '../kernels';
 import type Settings from '../settings';
+import type Layers from '../layers';
 import type {EnvType} from '../kernels/environment';
 import Utils from '../../helpers/utils';
 import Dxvk from './dxvk';
@@ -24,7 +25,7 @@ import Sound from './sound';
 import NoCrashDialog from './no-crash-dialog';
 import Focus from './focus';
 import MouseWarpOverride from './mouse-warp-override';
-import {TaskEvent} from '../tasks/types.ts';
+import {BusModule, LayersEvent, TaskEvent} from '../tasks/types.ts';
 import type {Progress} from '../archiver';
 import EventListener from '../../helpers/event-listener';
 import D3d8 from './d3d8';
@@ -46,6 +47,7 @@ import Window from './window';
 import Ntsync from './ntsync';
 import Background from './background';
 import Info from './info';
+import AutoLayers from './auto-layers';
 import type {CoreRegistryApplyReport} from '../../../types/core';
 
 export default class Plugins extends AbstractModule {
@@ -79,6 +81,7 @@ export default class Plugins extends AbstractModule {
   private readonly BIAS_MODE: BiasMode;
   private readonly BACKGROUND: Background;
   private readonly INFO: Info;
+  private readonly AUTO_LAYERS: AutoLayers;
 
   private readonly modules: AbstractPlugin[] = [];
 
@@ -135,6 +138,7 @@ export default class Plugins extends AbstractModule {
     this.BIAS_MODE = new BiasMode(this);
     this.BACKGROUND = new Background(this);
     this.INFO = new Info(this);
+    this.AUTO_LAYERS = new AutoLayers(this);
 
     this.modules.push(
       // plugin
@@ -149,6 +153,7 @@ export default class Plugins extends AbstractModule {
       // settings
       this.BACKGROUND,
       this.INFO,
+      this.AUTO_LAYERS,
       this.WINDOWS_VERSION,
       this.SOUND,
       this.NO_CRASH_DIALOG,
@@ -227,13 +232,119 @@ export default class Plugins extends AbstractModule {
           module.logConfigure();
         }
 
-        await module.install();
+        await this.installModuleWithLayer(module);
 
         this.unbindEvents(module);
       }
     }
 
     await this.applyRegistry(registry);
+  }
+
+  /**
+   * Установка одного плагина внутри отдельного слоя. Имя слоя известно заранее:
+   * `getLayerTitle()` даёт `<имя> <версия>` для DXVK/VKD3D/D7VK/GXVK и просто
+   * имя для winetricks-компонентов без сохранённой версии.
+   *
+   * Сбой снапшота не отменяет установку плагина: слой пропускается, а сам
+   * плагин ставится. Сбой самой установки отменяет незавершённую сессию.
+   */
+  private async installModuleWithLayer(module: AbstractPlugin): Promise<void> {
+    const layers: Layers = this.app.getLayers();
+    // Слои режутся для плагинов (`DXVK`, `D7VK`, `GXVK`, winetricks-плагины).
+    // Настройки (`Windows version`, `Sound`, `Mono` и т. п.) устанавливаются
+    // без слоя: их registry-изменения применяются после цикла и не дают файлов.
+    const autoLayer: boolean = 'plugin' === module.getType() && await this.canAutoLayer();
+
+    if (autoLayer) {
+      this.bindEvents(layers);
+    }
+
+    let sessionStarted: boolean = false;
+
+    if (autoLayer) {
+      try {
+        await layers.create();
+        sessionStarted = true;
+      } catch (error: unknown) {
+        console.warn(`[ProteWine] Auto layer for "${module.getName()}" skipped:`, error);
+        this.onLog(TaskEvent.LOG, `Auto layer for "${module.getName()}" skipped: ${Utils.formatError(error)}`);
+        await this.cancelAutoLayer(layers);
+      }
+    }
+
+    try {
+      await module.install();
+    } catch (error: unknown) {
+      if (sessionStarted) {
+        await this.cancelAutoLayer(layers);
+      }
+
+      if (autoLayer) {
+        this.unbindEvents(layers);
+      }
+
+      throw error;
+    }
+
+    if (sessionStarted) {
+      let created: boolean = false;
+      let title: string = module.getName();
+
+      try {
+        title = await module.getLayerTitle();
+      } catch (error: unknown) {
+        // Версия могла не прочитаться из метаданных: слой всё равно нужен,
+        // поэтому имя плагина остаётся запасным заголовком.
+        console.warn(`[ProteWine] Plugin layer title for "${module.getName()}" failed:`, error);
+      }
+
+      try {
+        await layers.makeLayer({dropEmpty: true, title});
+        created = true;
+      } catch (error: unknown) {
+        console.warn(`[ProteWine] Auto layer for "${module.getName()}" failed:`, error);
+        this.onLog(TaskEvent.LOG, `Auto layer for "${module.getName()}" failed: ${Utils.formatError(error)}`);
+        await this.cancelAutoLayer(layers);
+      }
+
+      if (created) {
+        // Меню сбрасывает кэш `LAYERS_LIST` и пересчитывает счётчик сразу после
+        // каждого плагинного слоя, не дожидаясь конца всей установки.
+        this.tasks.sendBus({module: BusModule.LAYERS, event: LayersEvent.CHANGED, value: undefined});
+      }
+    }
+
+    if (autoLayer) {
+      this.unbindEvents(layers);
+    }
+  }
+
+  /**
+   * Автослой возможен только при включённой настройке, существующем prefix и
+   * отсутствии незавершённой ручной сессии Layers.
+   */
+  private async canAutoLayer(): Promise<boolean> {
+    if (!this.settings.isAutoLayers()) {
+      return false;
+    }
+
+    const prefixDir: string = await this.kernels.getKernel().getPrefixDir();
+
+    if (!await this.fs.exists(prefixDir)) {
+      return false;
+    }
+
+    return !await this.app.getLayers().isProcessed();
+  }
+
+  /** Очистка незавершённой автосессии не должна маскировать исходную ошибку. */
+  private async cancelAutoLayer(layers: Layers): Promise<void> {
+    try {
+      await layers.cancel();
+    } catch (error: unknown) {
+      console.error('[ProteWine] plugin auto layer cleanup failed:', error);
+    }
   }
 
   public async applyRegistry(registry: string[] = []): Promise<void> {

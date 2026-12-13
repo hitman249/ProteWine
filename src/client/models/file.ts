@@ -29,7 +29,7 @@ const MUSIC: string[] = ['flac', 'm3u8', 'mp3', 'ogg', 'wav'];
 const DISK_IMAGE: string[] = ['iso', 'nrg', 'mdf', 'img'];
 const VIDEO: string[] = ['avi', 'flv', 'mkv', 'mp4', 'mpeg', 'mpg', 'mts', 'webm'];
 const TEXT: string[] = ['c', 'cfg', 'conf', 'cpp', 'crt', 'doc', 'docx', 'dsc', 'h', 'html', 'ino', 'js', 'json', 'jsx', 'key', 'log', 'odt', 'ts', 'tsx', 'txt', 'xls', 'xml', 'yaml', 'ini', 'info', 'desktop'];
-const EXECUTION: string[] = ['appimage', 'bat', 'com', 'deb', 'exe', 'msi', 'pkg', 'rpm', 'sh'];
+const EXECUTION: string[] = ['appimage', 'bat', 'cmd', 'com', 'deb', 'exe', 'msi', 'pkg', 'rpm', 'sh'];
 
 export default class File {
   public readonly basename: string;

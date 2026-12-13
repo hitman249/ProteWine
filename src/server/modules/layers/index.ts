@@ -13,6 +13,21 @@ import type System from '../system';
 import Database from './database';
 import Replaces from '../replaces';
 
+import type {CoreSnapshotLayerReport} from '../../../types/core';
+
+export type LayerSaveOptions = {
+  /**
+   * Удалять слой, если снапшот не обнаружил изменений. Используется автослоями:
+   * пустой запуск Windows-программы не должен оставлять слой в списке Layers.
+   */
+  dropEmpty?: boolean,
+  /**
+   * Название слоя. Для установки плагинов слой называется по имени плагина
+   * и его версии, например `DXVK 2.7.1`; каталог переименовывается kebab-case.
+   */
+  title?: string,
+};
+
 export default class Layers extends AbstractModule {
   private index: number = 0;
   private layersDir: string;
@@ -69,32 +84,40 @@ export default class Layers extends AbstractModule {
     }
 
     this.fireEvent(TaskEvent.LOG, 'Snapshot "before" created successfully.');
-    this.fireEvent(TaskEvent.EXIT);
   }
 
-  public async makeLayer(): Promise<void> {
+  public async makeLayer(options: LayerSaveOptions = {}): Promise<void> {
     this.fireEvent(TaskEvent.RUN, 'Start creating layer.');
+    this.fireEvent(TaskEvent.LOG, 'Creating snapshot prefix. Step: after prefix changes.');
 
     const layer: Layer = await this.getTmpLayer();
 
     if (!layer) {
       this.fireEvent(TaskEvent.LOG, 'Error. Session not started.');
-      this.fireEvent(TaskEvent.EXIT);
       return;
     }
 
-    this.fireEvent(TaskEvent.LOG, 'Creating snapshot prefix. Step: after prefix changes.');
-
-    await this.snapshot.createAfter();
+    const report: CoreSnapshotLayerReport = await this.snapshot.createAfter();
     const layerDir: string = await this.snapshot.getLayerDir();
 
     if (!await this.fs.exists(layerDir)) {
       this.fireEvent(TaskEvent.LOG, 'The snapshot creation failed.');
-      this.fireEvent(TaskEvent.EXIT);
       return;
     }
 
     this.fireEvent(TaskEvent.LOG, 'Snapshot "after" created successfully.');
+
+    // Реальных изменений нет: файловые диффы пусты и реестр не изменился.
+    // Слой, состоящий только из пустого каталога, в Layers не сохраняется.
+    if (options.dropEmpty && 0 === report.files && !report.registry) {
+      this.fireEvent(TaskEvent.LOG, 'No changes detected. The empty layer was removed.');
+
+      await this.fs.rm(layerDir);
+      await layer.remove();
+      await this.snapshot.clear();
+
+      return;
+    }
 
     if (await this.fs.exists(layer.getFolder())) {
       await this.fs.rm(layer.getFolder());
@@ -105,11 +128,29 @@ export default class Layers extends AbstractModule {
     layer.set('created', true);
     layer.set('size', await this.fs.size(layer.getFolder()));
 
+    if (options.title) {
+      layer.set('title', options.title);
+    }
+
     await layer.save();
+
+    // `setTitle()` переименовывает каталог в kebab-case имени; если такой
+    // каталог уже существует, заголовок сохраняется, но имя каталога не
+    // меняется, чтобы не перетереть чужой слой. Ошибка переименования не
+    // отменяет уже сохранённый слой: заголовок остаётся в `layer.json`.
+    if (options.title) {
+      try {
+        await layer.setTitle(options.title);
+      } catch (error: unknown) {
+        console.warn('[ProteWine] layer rename failed:', error);
+      }
+    }
+
     await this.snapshot.clear();
 
-    this.fireEvent(TaskEvent.LOG, 'Layer created successfully.');
-    this.fireEvent(TaskEvent.EXIT);
+    this.fireEvent(TaskEvent.LOG, options.title
+      ? `Layer "${options.title}" created successfully.`
+      : 'Layer created successfully.');
   }
 
   public async cancel(): Promise<void> {

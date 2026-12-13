@@ -383,16 +383,29 @@ export default class Menu extends EventListener {
       id: MenuItemId.LAYERS,
       icon: 'layers',
       title: 'Layers',
-      items: (): Promise<MenuItemType[]> => Promise.resolve([
-        {id: MenuItemId.LAYERS_LIST, icon: 'layers-list', title: 'Layers', items: this.fetchLayers},
-        {
-          id: MenuItemId.LAYERS_ADD,
-          icon: 'layers-add',
-          title: 'Add layer',
-          value: {hidden: true, value: false, labels: ValueLabels.LAYERS, type: ValueTypes.SELECT},
-        },
-        {id: MenuItemId.DATABASE, icon: 'database', title: 'Database', popup: PopupNames.DATABASE},
-      ]),
+      /**
+       * Состав колонки зависит от `Auto Layers`: при включённом режиме ручная
+       * сессия (`Add layer`) скрыта, потому что слои создаются автоматически.
+       * Загрузчик асинхронный: режим читается из `settings.json` при каждом
+       * перезагрузе колонки, в том числе после переключения настройки.
+       */
+      items: async (): Promise<MenuItemType[]> => {
+        const layers: MenuItemType[] = [
+          {id: MenuItemId.LAYERS_LIST, icon: 'layers-list', title: 'Layers', items: this.fetchLayers},
+          {id: MenuItemId.DATABASE, icon: 'database', title: 'Database', popup: PopupNames.DATABASE},
+        ];
+
+        if (!await client.getApi().getSettings().getAutoLayers()) {
+          layers.splice(1, 0, {
+            id: MenuItemId.LAYERS_ADD,
+            icon: 'layers-add',
+            title: 'Add layer',
+            value: {hidden: true, value: false, labels: ValueLabels.LAYERS, type: ValueTypes.SELECT},
+          });
+        }
+
+        return layers;
+      },
     },
     {
       id: MenuItemId.UPDATES,

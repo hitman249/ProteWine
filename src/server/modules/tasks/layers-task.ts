@@ -1,5 +1,6 @@
 import AbstractTask from './abstract-task';
-import type WatchProcess from '../../helpers/watch-process';
+import WatchProcess from '../../helpers/watch-process';
+import Utils from '../../helpers/utils';
 import type Command from '../command';
 import type Kernels from '../kernels';
 import type FileSystem from '../file-system';
@@ -8,11 +9,12 @@ import {TaskEvent} from './types.ts';
 import {TaskType} from './types';
 import type {Progress} from '../archiver';
 import type Layers from '../layers';
+import type {LayerSaveOptions} from '../layers';
 
 export default class LayersTask extends AbstractTask {
   protected type: TaskType = TaskType.LAYERS;
-  private finish: boolean = false;
   private layers: Layers;
+  private error: string | undefined;
 
   constructor(command: Command, kernels: Kernels, fs: FileSystem, app: App) {
     super(command, kernels, fs, app);
@@ -21,48 +23,49 @@ export default class LayersTask extends AbstractTask {
     this.onLog = this.onLog.bind(this);
     this.onProgress = this.onProgress.bind(this);
     this.onError = this.onError.bind(this);
-    this.onExit = this.onExit.bind(this);
   }
 
-  private makeDummyProcess(): WatchProcess {
-    let resolve: (text: string) => void;
-
-    const promise: Promise<void> = new Promise((success: () => void) => (resolve = success));
-
-    this.task = {
-      resolve,
-      isFinish: (): boolean => this.finish,
-      wait: (): Promise<void> => promise,
-      kill: (): void => undefined,
-    } as unknown as WatchProcess;
-
-    return this.task;
+  /** Ошибка последней операции (`undefined`, если снапшот/слой создан успешно). */
+  public getError(): string | undefined {
+    return this.error;
   }
 
   public async create(): Promise<WatchProcess> {
-    this.unbindEvents();
-    this.layers = this.app.getLayers();
-    this.bindEvents();
-
-
-    this.layers.create().then(() => {
-      this.unbindEvents();
-    });
-
-    return this.makeDummyProcess();
+    return await this.run((): Promise<void> => this.layers.create());
   }
 
-  public async makeLayer(): Promise<WatchProcess> {
+  public async makeLayer(options: LayerSaveOptions = {}): Promise<WatchProcess> {
+    return await this.run((): Promise<void> => this.layers.makeLayer(options));
+  }
+
+  /**
+   * Одна операция Layers как задание. `WatchProcess.fromPromise` связывает
+   * задание с настоящим результатом: раньше `layers.create()` запускался без
+   * `catch`/`await`, и сбой снапшота оставлял `wait()` висящим навсегда.
+   * `EXIT` теперь выпускает задание, а не сам модуль Layers, поэтому ошибка
+   * и успех завершают процесс ровно один раз.
+   */
+  private async run(action: () => Promise<void>): Promise<WatchProcess> {
     this.unbindEvents();
     this.layers = this.app.getLayers();
     this.bindEvents();
 
+    this.error = undefined;
 
-    this.layers.makeLayer().then(() => {
-      this.unbindEvents();
-    });
+    const promise: Promise<void> = action()
+      .catch((error: unknown): void => {
+        this.error = Utils.formatError(error);
+        console.error('[ProteWine] layer operation failed:', error);
+        this.fireEvent(TaskEvent.ERROR, this.error);
+      })
+      .finally((): void => {
+        this.fireEvent(TaskEvent.EXIT);
+        this.unbindEvents();
+      });
 
-    return this.makeDummyProcess();
+    this.task = WatchProcess.fromPromise(promise);
+
+    return this.task;
   }
 
   private unbindEvents(): void {
@@ -74,7 +77,6 @@ export default class LayersTask extends AbstractTask {
     this.layers.off(TaskEvent.LOG, this.onLog);
     this.layers.off(TaskEvent.PROGRESS, this.onProgress);
     this.layers.off(TaskEvent.ERROR, this.onError);
-    this.layers.off(TaskEvent.EXIT, this.onExit);
   }
 
   private bindEvents(): void {
@@ -88,11 +90,9 @@ export default class LayersTask extends AbstractTask {
     this.layers.on(TaskEvent.LOG, this.onLog);
     this.layers.on(TaskEvent.PROGRESS, this.onProgress);
     this.layers.on(TaskEvent.ERROR, this.onError);
-    this.layers.on(TaskEvent.EXIT, this.onExit);
   }
 
   private onRun(event: TaskEvent.RUN, cmd: string): void {
-    this.finish = false;
     this.fireEvent(TaskEvent.RUN, cmd);
   }
 
@@ -108,9 +108,4 @@ export default class LayersTask extends AbstractTask {
     this.fireEvent(TaskEvent.ERROR, error);
   }
 
-  private onExit(): void {
-    this.finish = true;
-    this.task.resolve('');
-    this.fireEvent(TaskEvent.EXIT);
-  }
 }

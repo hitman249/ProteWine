@@ -176,6 +176,34 @@ VKD3D Proton ставится тем же механизмом из релизо
 (`onlayout`) она плавно гаснет через нативный `motion` и возвращается, когда
 угол снова свободен.
 
+## Автоматические слои
+
+Настройка `Prefix → Settings → Auto Layers` (`autoLayers` в `settings.json`,
+по умолчанию включена, подпись `Enable`/`Disable`, описание
+`Automatic creation of layers`) оборачивает пользовательские запуски
+Windows-программ вне `Storage → Games` и внутреннюю установку плагинов в
+механику сессии Layers. Запуски установщиков `.exe`/`.msi`/`.bat`/`.cmd`
+(`KernelApi.install`), в том числе выбранных из образа диска, winetricks,
+`Prefix → Config` (`winecfg`) и `Prefix → Gamepad` (`control joy.cpl`)
+вызывают `Tasks.kernel(..., {autoLayer: true})`. Внутренняя установка
+плагинов режется на отдельные слои внутри `Plugins.install`:
+`installModuleWithLayer()` оборачивает каждый `module.install()` парой
+снапшотов, включая внутренние winetricks `mfc42`/`mf`/`cnc_ddraw`.
+Заголовок слоя берётся из `AbstractPlugin.getLayerTitle()`; для
+DXVK/VKD3D/D7VK/GXVK это `<имя> <версия>` из метаданных, для
+winetricks-компонентов без версии — имя плагина. Цепочка: `Layers.create()` снимает
+снапшот `before` и создаёт временный слой, затем выполняется команда,
+`Layers.makeLayer({dropEmpty: true})` снимает `after` и собирает слой. Если
+`core.snapshot.buildLayer` вернул `files=0` и `registry=false`, временный слой
+удаляется, снапшоты очищаются и слой в Layers не попадает. Пуск игры и её
+Debug из `Storage → Games` идут без `autoLayer` и слой не создают. При
+активной ручной сессии автослой пропускается, чтобы не перетереть её
+`snapshot/before`; при включённой настройке пункт `Layers → Add layer`
+скрывается (состав колонки Layers собирается загрузчиком меню по значению
+настройки). Автоцепочки установщиков и плагинов сериализуются общей
+очередью. Сбой снапшота не отменяет запрошенную программу: запуск
+выполняется без слоя, а незавершённая сессия очищается.
+
 ## Источники runner
 
 `Prefix → Runner change` собирает каталог из `src/server/modules/repositories/`:
