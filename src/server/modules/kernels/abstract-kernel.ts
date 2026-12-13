@@ -192,6 +192,31 @@ export default abstract class AbstractKernel extends EventListener {
 
   public abstract kill(): Promise<void>;
 
+  public abstract findWineDir(): Promise<string>;
+
+  /**
+   * Остановить wineserver prefix'а перед прямой записью ветвей реестра.
+   *
+   * Живой сервер держит реестр в памяти и при выходе перезаписывает файлы.
+   * `wineserver -k` завершает клиентов; сервер сохраняет ветви на выходе,
+   * после чего `system.reg`/`user.reg`/`userdef.reg` актуальны.
+   */
+  public async stopWineserver(): Promise<void> {
+    const wineDir: string = await this.findWineDir();
+    const wineserver: string = `${wineDir}/bin/wineserver`;
+
+    if (!await this.fs.exists(wineserver)) {
+      return;
+    }
+
+    const prefix: string = await this.getPrefixDir();
+    const process = await core.process.spawn(wineserver, ['-k'], {
+      env: {WINEPREFIX: prefix, WINESERVER: wineserver},
+    });
+
+    await process.wait();
+  }
+
   public abstract regsvr32(filename: string): Promise<WatchProcess>;
 
   public abstract version(): Promise<string>;

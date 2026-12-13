@@ -25,6 +25,7 @@ export enum MenuItemId {
   PLUGINS = 'plugins',
   SETTINGS = 'settings',
   CONFIG = 'config',
+  REGISTRY = 'registry',
   GAMEPAD = 'gamepad',
   RESET = 'reset',
   LAYERS_LIST = 'layers-list',
@@ -368,6 +369,7 @@ export default class Menu extends EventListener {
         {id: MenuItemId.PLUGINS, icon: 'settings', title: 'Plugins', items: this.fetchPlugins},
         {id: MenuItemId.SETTINGS, icon: 'settings', title: 'Settings', items: this.fetchSettings},
         {id: MenuItemId.CONFIG, icon: 'config', title: 'Config', popup: PopupNames.EXECUTING},
+        {id: MenuItemId.REGISTRY, icon: 'registry', title: 'Registry', popup: PopupNames.REGISTRY},
         {id: MenuItemId.GAMEPAD, icon: 'gamepad', title: 'Gamepad', popup: PopupNames.EXECUTING},
         {
           id: MenuItemId.RESET,

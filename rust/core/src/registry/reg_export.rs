@@ -43,6 +43,15 @@ const CLASS_NAMES: [(Hive, &str); 2] = [
     (Hive::User, "HKEY_USERS"),
 ];
 
+/// Корни, которые показывает редактор реестра.
+const EDITOR_ROOTS: [&str; 5] = [
+    "HKEY_LOCAL_MACHINE",
+    "HKEY_CURRENT_USER",
+    "HKEY_CLASSES_ROOT",
+    "HKEY_CURRENT_CONFIG",
+    "HKEY_USERS",
+];
+
 /// Параметры экспорта. `key` пустой/отсутствует — весь реестр, как
 /// `regedit /E file` (HKLM + HKU). `format` — `5.00` (по умолчанию) или
 /// `REGEDIT4`.
@@ -74,6 +83,47 @@ pub struct ExportReport {
     pub values: usize,
     pub bytes: u64,
     /// PID wineserver, если он живёт: файлы могли отставать от памяти сервера.
+    pub wineserver_pid: Option<u32>,
+    pub problems: Vec<String>,
+}
+
+/// Параметры чтения одного ключа для редактора реестра. Пустой `key` —
+/// список корней HKLM/HKCU/HKCR/HKCC/HKU.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueryOptions {
+    pub prefix_dir: String,
+    pub key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryValue {
+    /// Имя значения; пустое — значение по умолчанию (`@`).
+    pub name: String,
+    /// `REG_SZ`, `REG_EXPAND_SZ`, `REG_DWORD`, `REG_BINARY`, ...
+    pub type_name: String,
+    /// Текст для строки и hex для бинарных данных (обрезается для UI).
+    pub display: String,
+    /// Начальное значение для редактора; `None` — тип не редактируется.
+    pub edit_value: Option<String>,
+    pub editable: bool,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryReport {
+    pub found: bool,
+    /// Текущий путь в том виде, как его передал редактор.
+    pub key: String,
+    /// Корни, когда `key` пустой.
+    pub roots: Vec<String>,
+    /// Конечный ключ — симлинк: удаление такого ключа затронуло бы цель.
+    pub symlink: bool,
+    /// Подключи текущего ключа.
+    pub subkeys: Vec<String>,
+    pub values: Vec<QueryValue>,
     pub wineserver_pid: Option<u32>,
     pub problems: Vec<String>,
 }
@@ -130,6 +180,13 @@ struct Branches {
 
 impl Branches {
     fn load(prefix: &Path) -> Result<Self> {
+        Self::load_hives(prefix, &Hive::all())
+    }
+
+    /// Разобрать только нужные ветви. Редактор читает HKLM из `system.reg`,
+    /// HKCU/пользователя — из `user.reg`; парсить все 3 файла на каждый шаг
+    /// навигации незачем.
+    fn load_hives(prefix: &Path, hives: &[Hive]) -> Result<Self> {
         let mut branches = Branches {
             machine: None,
             user: None,
@@ -138,7 +195,7 @@ impl Branches {
             problems: Vec::new(),
         };
 
-        for hive in Hive::all() {
+        for hive in hives {
             let path = prefix.join(hive.file_name());
             let raw = match fs::read(&path) {
                 Ok(raw) => raw,
@@ -167,7 +224,7 @@ impl Branches {
                     continue;
                 }
             };
-            if hive == Hive::User {
+            if *hive == Hive::User {
                 branches.sid = branch_sid(&branch);
             }
             match hive {
@@ -235,6 +292,17 @@ impl Branches {
     /// Разрешить путь, разворачивая симлинки на любом уровне. Возвращает
     /// ветвь и фактический путь уже без симлинков.
     fn resolve(&self, hive: Hive, path: &[String], depth: usize) -> Option<(Hive, Vec<String>)> {
+        self.resolve_at(hive, path, depth)
+            .map(|(hive, path, _)| (hive, path))
+    }
+
+    /// То же разрешение, но с признаком «конечный ключ — симлинк».
+    fn resolve_at(
+        &self,
+        hive: Hive,
+        path: &[String],
+        depth: usize,
+    ) -> Option<(Hive, Vec<String>, bool)> {
         if depth > MAX_SYMLINK_DEPTH {
             return None;
         }
@@ -248,15 +316,38 @@ impl Branches {
             if child.symlink {
                 let target = child.symlink_target()?;
                 let (target_hive, target_path) = self.absolute(&target)?;
+                let final_segment = index == path.len() - 1;
                 let mut full = target_path;
                 full.extend_from_slice(&path[index + 1..]);
-                return self.resolve(target_hive, &full, depth + 1);
+                let (hive, path, linked) = self.resolve_at(target_hive, &full, depth + 1)?;
+                return Some((hive, path, linked || final_segment));
             }
             resolved.push(segment.clone());
             key = child;
         }
 
-        Some((hive, resolved))
+        Some((hive, resolved, false))
+    }
+
+    /// Есть ли симлинк на пути до ключа. Если да, цель может лежать в
+    /// другой ветви, поэтому selective-load надо расширить до всех файлов.
+    fn path_has_symlink(&self, hive: Hive, path: &[String]) -> bool {
+        let Some(mut key) = self.root(hive) else {
+            return false;
+        };
+
+        for segment in path {
+            let Some(position) = key.find_subkey(segment) else {
+                return false;
+            };
+            let child = &key.subkeys[position];
+            if child.symlink {
+                return true;
+            }
+            key = child;
+        }
+
+        false
     }
 
     fn key_at(&self, hive: Hive, path: &[String]) -> Option<&Key> {
@@ -546,9 +637,7 @@ fn export_node(
 
 /// `HKEY_USERS`: синтетический корень над `.Default` (`userdef.reg`) и
 /// текущим SID (`user.reg`) в регистронезависимом порядке.
-fn export_users_root(branches: &Branches, display: &str, out: &mut Output) -> Result<()> {
-    out.key_header(display)?;
-
+fn users_children(branches: &Branches) -> Vec<(String, Hive)> {
     let mut children: Vec<(String, Hive)> = Vec::new();
     for hive in [Hive::UserDef, Hive::User] {
         let Some(branch) = branches.branch(hive) else {
@@ -557,8 +646,13 @@ fn export_users_root(branches: &Branches, display: &str, out: &mut Output) -> Re
         children.push((branch.root.name.clone(), hive));
     }
     children.sort_by(|left, right| hive::ci_cmp(&left.0, &right.0));
+    children
+}
 
-    for (name, hive) in children {
+fn export_users_root(branches: &Branches, display: &str, out: &mut Output) -> Result<()> {
+    out.key_header(display)?;
+
+    for (name, hive) in users_children(branches) {
         let child_display = format!("{display}\\{name}");
         export_node(branches, hive, &[], &child_display, out)?;
     }
@@ -822,6 +916,289 @@ pub fn export(options: &ExportOptions) -> Result<ExportReport> {
         wineserver_pid,
         problems,
     })
+}
+
+fn registry_type_name(ty: u32) -> &'static str {
+    match ty {
+        0 => "REG_NONE",
+        1 => "REG_SZ",
+        2 => "REG_EXPAND_SZ",
+        3 => "REG_BINARY",
+        4 => "REG_DWORD",
+        5 => "REG_DWORD_BIG_ENDIAN",
+        6 => "REG_LINK",
+        7 => "REG_MULTI_SZ",
+        11 => "REG_QWORD",
+        _ => "REG_UNKNOWN",
+    }
+}
+
+fn display_text(data: &[u8]) -> String {
+    string_units(data)
+        .replace('\0', "\\0")
+        .replace('\r', "\\r")
+        .replace('\n', "\\n")
+}
+
+fn multi_string(data: &[u8]) -> String {
+    let mut units: Vec<u16> = data
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut current: Vec<u16> = Vec::new();
+    for unit in units {
+        if unit == 0 {
+            parts.push(String::from_utf16_lossy(&current));
+            current.clear();
+        } else {
+            current.push(unit);
+        }
+    }
+    if !current.is_empty() {
+        parts.push(String::from_utf16_lossy(&current));
+    }
+
+    parts.join(" | ")
+}
+
+fn truncate(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+
+    let mut out: String = text.chars().take(max_chars).collect();
+    out.push('…');
+    out
+}
+
+fn hex_preview(data: &[u8]) -> String {
+    const MAX_BYTES: usize = 32;
+    let shown = data.len().min(MAX_BYTES);
+    let mut out: String = String::with_capacity(shown * 2 + 4);
+    for byte in &data[..shown] {
+        out.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    if data.len() > shown {
+        out.push('…');
+    }
+    out
+}
+
+/// Ветви, необходимые для запроса ключа редактора. Корни без ключа и
+/// волатильный `HKEY_DYN_DATA` не требуют чтения файлов.
+fn editor_hives(key: Option<&str>) -> Vec<Hive> {
+    let Some(key) = key.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Vec::new();
+    };
+    let Some((root, path)) = parse_reg_path(key) else {
+        return Vec::new();
+    };
+
+    match root {
+        Root::Machine | Root::ClassesRoot | Root::CurrentConfig => vec![Hive::Machine],
+        Root::CurrentUser => vec![Hive::User],
+        Root::Users => {
+            if path.is_empty() {
+                vec![Hive::UserDef, Hive::User]
+            } else if hive::ci_eq(&path[0], ".Default") {
+                vec![Hive::UserDef]
+            } else {
+                vec![Hive::User]
+            }
+        }
+        Root::DynData => Vec::new(),
+    }
+}
+
+fn query_value(value: &Value) -> QueryValue {
+    let type_name = registry_type_name(value.ty).to_string();
+    let (display, edit_value, editable) = match value.ty {
+        REG_SZ => {
+            let text = display_text(&value.data);
+            (truncate(&text, 80), Some(string_units(&value.data)), true)
+        }
+        REG_DWORD if value.data.len() == 4 => {
+            let raw: [u8; 4] = [value.data[0], value.data[1], value.data[2], value.data[3]];
+            let number = u32::from_le_bytes(raw);
+            (
+                format!("{number} (0x{number:08x})"),
+                Some(number.to_string()),
+                true,
+            )
+        }
+        REG_EXPAND_SZ => (truncate(&display_text(&value.data), 80), None, false),
+        REG_MULTI_SZ => (
+            truncate(
+                &multi_string(&value.data)
+                    .replace('\r', "\\r")
+                    .replace('\n', "\\n"),
+                80,
+            ),
+            None,
+            false,
+        ),
+        _ => (hex_preview(&value.data), None, false),
+    };
+
+    QueryValue {
+        name: value.name.clone(),
+        type_name,
+        display,
+        edit_value,
+        editable,
+        size: value.data.len(),
+    }
+}
+
+/// Прочитать ключ для редактора реестра. Возвращает корни для пустого `key`
+/// и подключи/значения для выбранного ключа.
+pub fn query(options: &QueryOptions) -> Result<QueryReport> {
+    let prefix_text = options.prefix_dir.trim_end_matches('/');
+    if prefix_text.is_empty() {
+        bail!("registry.query: prefixDir is empty");
+    }
+    let prefix = PathBuf::from(prefix_text);
+    let key_text = options
+        .key
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let mut branches = Branches::load_hives(&prefix, &editor_hives(key_text))?;
+    let mut problems: Vec<String> = branches.problems.clone();
+    let wineserver_pid = super::wineserver_pid_of(&prefix);
+
+    let Some(key_text) = key_text else {
+        return Ok(QueryReport {
+            found: true,
+            key: String::new(),
+            roots: EDITOR_ROOTS.iter().map(|root| root.to_string()).collect(),
+            symlink: false,
+            subkeys: Vec::new(),
+            values: Vec::new(),
+            wineserver_pid,
+            problems,
+        });
+    };
+
+    let mut scope = scope_of(&branches, Some(key_text), &mut problems);
+
+    // Симлинк может вести в другую ветвь. Для обычных путей selective-load
+    // остаётся дешёвым; редкие пути со ссылками догружаются полностью.
+    if let Some(Scope::Key { hive, path, .. }) = &scope
+        && branches.path_has_symlink(*hive, path)
+    {
+        branches = Branches::load(&prefix)?;
+        problems = branches.problems.clone();
+        scope = scope_of(&branches, Some(key_text), &mut problems);
+    }
+
+    let Some(scope) = scope else {
+        return Ok(QueryReport {
+            found: false,
+            key: key_text.to_string(),
+            roots: Vec::new(),
+            symlink: false,
+            subkeys: Vec::new(),
+            values: Vec::new(),
+            wineserver_pid,
+            problems,
+        });
+    };
+
+    match scope {
+        Scope::All => Ok(QueryReport {
+            found: true,
+            key: String::new(),
+            roots: EDITOR_ROOTS.iter().map(|root| root.to_string()).collect(),
+            symlink: false,
+            subkeys: Vec::new(),
+            values: Vec::new(),
+            wineserver_pid,
+            problems,
+        }),
+        Scope::Users { display } => {
+            if !hive_available(&branches, Hive::UserDef) && !hive_available(&branches, Hive::User) {
+                problems.push("HKEY_USERS: both user registry files are missing".to_string());
+                return Ok(QueryReport {
+                    found: false,
+                    key: display,
+                    roots: Vec::new(),
+                    symlink: false,
+                    subkeys: Vec::new(),
+                    values: Vec::new(),
+                    wineserver_pid,
+                    problems,
+                });
+            }
+
+            Ok(QueryReport {
+                found: true,
+                key: display,
+                roots: Vec::new(),
+                symlink: false,
+                subkeys: users_children(&branches)
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .collect(),
+                values: Vec::new(),
+                wineserver_pid,
+                problems,
+            })
+        }
+        Scope::Key {
+            hive,
+            path,
+            display,
+        } => {
+            let Some((hive, resolved, symlink)) = branches.resolve_at(hive, &path, 0) else {
+                problems.push(format!("cannot open key {display}"));
+                return Ok(QueryReport {
+                    found: false,
+                    key: display,
+                    roots: Vec::new(),
+                    symlink: false,
+                    subkeys: Vec::new(),
+                    values: Vec::new(),
+                    wineserver_pid,
+                    problems,
+                });
+            };
+            let Some(key) = branches.key_at(hive, &resolved) else {
+                problems.push(format!("cannot open key {display}"));
+                return Ok(QueryReport {
+                    found: false,
+                    key: display,
+                    roots: Vec::new(),
+                    symlink: false,
+                    subkeys: Vec::new(),
+                    values: Vec::new(),
+                    wineserver_pid,
+                    problems,
+                });
+            };
+
+            Ok(QueryReport {
+                found: true,
+                key: display,
+                roots: Vec::new(),
+                symlink,
+                subkeys: key
+                    .subkeys
+                    .iter()
+                    .map(|subkey| subkey.name.clone())
+                    .collect(),
+                values: key.values.iter().map(query_value).collect(),
+                wineserver_pid,
+                problems,
+            })
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1186,6 +1563,272 @@ mod tests {
         }
 
         fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    fn query_report(prefix: &Path, key: Option<&str>) -> QueryReport {
+        query(&QueryOptions {
+            prefix_dir: prefix.to_string_lossy().into_owned(),
+            key: key.map(str::to_string),
+        })
+        .unwrap()
+    }
+
+    fn find_value<'a>(report: &'a QueryReport, name: &str) -> &'a QueryValue {
+        report
+            .values
+            .iter()
+            .find(|value| value.name == name)
+            .unwrap_or_else(|| panic!("value {name:?} not found: {:?}", report.values))
+    }
+
+    #[test]
+    fn query_roots_lists_editor_roots() {
+        let prefix = sample_prefix("query-roots");
+        let report = query_report(&prefix, None);
+        assert!(report.found);
+        assert_eq!(report.key, "");
+        assert_eq!(report.roots, EDITOR_ROOTS);
+        assert!(report.subkeys.is_empty());
+        assert!(report.values.is_empty());
+        assert!(report.problems.is_empty());
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_key_lists_subkeys_and_typed_values() {
+        let prefix = sample_prefix("query-key");
+        let report = query_report(&prefix, Some("HKEY_LOCAL_MACHINE\\Software\\Test"));
+        assert!(report.found);
+        assert_eq!(report.key, "HKEY_LOCAL_MACHINE\\Software\\Test");
+        assert!(report.subkeys.is_empty());
+        assert_eq!(report.values.len(), 6);
+
+        let default = find_value(&report, "");
+        assert_eq!(default.type_name, "REG_SZ");
+        assert_eq!(default.display, "root-default");
+        assert_eq!(default.edit_value.as_deref(), Some("root-default"));
+        assert!(default.editable);
+
+        let dword = find_value(&report, "Dw");
+        assert_eq!(dword.type_name, "REG_DWORD");
+        assert_eq!(dword.display, "1537 (0x00000601)");
+        assert_eq!(dword.edit_value.as_deref(), Some("1537"));
+        assert!(dword.editable);
+
+        let binary = find_value(&report, "Bin");
+        assert_eq!(binary.type_name, "REG_BINARY");
+        assert_eq!(binary.display, "0001ff");
+        assert_eq!(binary.edit_value, None);
+        assert!(!binary.editable);
+
+        let empty = find_value(&report, "Empty");
+        assert_eq!(empty.display, "");
+
+        let long = find_value(&report, "Long");
+        assert_eq!(long.display, "aabbccddee0011223344");
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_lists_subkeys_of_software() {
+        let prefix = sample_prefix("query-software");
+        let report = query_report(&prefix, Some("HKEY_LOCAL_MACHINE\\Software"));
+        assert!(report.found);
+        assert_eq!(report.subkeys, vec!["Classes", "Test"]);
+        assert!(report.values.is_empty());
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_follows_cross_hive_user_symlink() {
+        let prefix = sample_prefix("query-cross-link");
+        let target = "\\Registry\\Machine\\Software\\Test";
+        let bytes: String = target
+            .encode_utf16()
+            .flat_map(|unit| unit.to_le_bytes())
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<String>>()
+            .join(",");
+        let mut user = fs::read_to_string(prefix.join("user.reg")).unwrap();
+        user.push_str(&format!(
+            "\n[Link] 1796490105\n#time=1dd84da4f0ed5ac\n#link\n\"SymbolicLinkValue\"=hex(6):{bytes}\n"
+        ));
+        write_file(&prefix.join("user.reg"), &user);
+
+        // HKCU загружает только user.reg; ссылка ведёт в system.reg, поэтому
+        // query обязан догрузить остальные ветви.
+        let report = query_report(&prefix, Some("HKEY_CURRENT_USER\\Link"));
+        assert!(report.found, "{:?}", report.problems);
+        assert!(report.symlink);
+        let default = find_value(&report, "");
+        assert_eq!(default.display, "root-default");
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_follows_symlinked_current_control_set() {
+        let prefix = sample_prefix("query-symlink");
+        let link = query_report(
+            &prefix,
+            Some("HKEY_LOCAL_MACHINE\\System\\CurrentControlSet"),
+        );
+        assert!(link.found);
+        assert!(link.symlink);
+        assert_eq!(link.subkeys, vec!["Control", "Hardware Profiles"]);
+
+        let report = query_report(
+            &prefix,
+            Some("HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control"),
+        );
+        assert!(report.found);
+        assert!(!report.symlink);
+        assert!(report.subkeys.is_empty());
+        assert_eq!(report.values.len(), 1);
+        assert_eq!(report.values[0].name, "Current");
+        assert_eq!(report.values[0].display, "yes");
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_users_root_and_default_profile() {
+        let prefix = sample_prefix("query-users");
+        let users = query_report(&prefix, Some("HKEY_USERS"));
+        assert!(users.found);
+        assert!(users.values.is_empty());
+        assert!(users.subkeys.iter().any(|name: &String| name == ".Default"));
+        assert!(
+            users
+                .subkeys
+                .iter()
+                .any(|name: &String| name.starts_with("S-"))
+        );
+
+        let default = query_report(&prefix, Some("HKEY_USERS\\.Default"));
+        assert!(default.found);
+        assert_eq!(default.subkeys, vec!["Software"]);
+
+        let explorer = query_report(
+            &prefix,
+            Some("HKEY_USERS\\.Default\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"),
+        );
+        assert!(explorer.found);
+        assert_eq!(explorer.values.len(), 1);
+        assert_eq!(explorer.values[0].display, "C:\\users\\Default\\Desktop");
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_reads_only_needed_hives() {
+        let prefix = sample_prefix("query-needed");
+        fs::remove_file(prefix.join("system.reg")).unwrap();
+
+        // HKCU живёт в user.reg: отсутствие system.reg не должно мешать.
+        let user = query_report(
+            &prefix,
+            Some("HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides"),
+        );
+        assert!(user.found, "{:?}", user.problems);
+        assert!(user.problems.is_empty(), "{:?}", user.problems);
+
+        // HKLM требует system.reg и должен явно сообщить о пропаже.
+        let machine = query_report(&prefix, Some("HKEY_LOCAL_MACHINE"));
+        assert!(!machine.found);
+        assert!(
+            machine
+                .problems
+                .iter()
+                .any(|problem: &String| problem.contains("system.reg"))
+        );
+
+        // Список корней не читает ветви вообще.
+        let roots = query_report(&prefix, None);
+        assert!(roots.found);
+        assert!(roots.problems.is_empty());
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_missing_key_reports_problem() {
+        let prefix = sample_prefix("query-missing");
+        let report = query_report(&prefix, Some("HKEY_LOCAL_MACHINE\\Software\\NoSuchKey"));
+        assert!(!report.found);
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|problem: &String| problem.contains("cannot open key"))
+        );
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    #[test]
+    fn query_multi_string_is_joined_read_only() {
+        let prefix = sample_prefix("query-multi");
+        write_file(
+            &prefix.join("user.reg"),
+            "WINE REGISTRY Version 2\n;; All keys relative to REGISTRY\\\\User\\\\S-1-5-21-0-0-0-1000\n\n#arch=win64\n\n[Software\\\\Multi] 1796490105\n#time=1dd84da4f0ed5ac\n\"List\"=hex(7):61,00,00,00,62,00,00,00,00,00\n",
+        );
+
+        let report = query_report(&prefix, Some("HKEY_CURRENT_USER\\Software\\Multi"));
+        assert!(report.found);
+        assert_eq!(report.values.len(), 1);
+        assert_eq!(report.values[0].type_name, "REG_MULTI_SZ");
+        assert_eq!(report.values[0].display, "a | b");
+        assert_eq!(report.values[0].edit_value, None);
+        assert!(!report.values[0].editable);
+
+        fs::remove_dir_all(&prefix).unwrap();
+    }
+
+    /// Чтение настоящего prefix: реальный user.reg с SID и симлинк
+    /// CurrentControlSet. Тест пропускается, если dist/prefix не собран.
+    #[test]
+    fn query_real_dist_prefix() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let prefix = root.join("dist/prefix");
+        if !prefix.join("system.reg").exists()
+            || !prefix.join("user.reg").exists()
+            || !prefix.join("userdef.reg").exists()
+        {
+            eprintln!("dist/prefix отсутствует: тест query_real_dist_prefix пропущен");
+            return;
+        }
+
+        let roots = query_report(&prefix, None);
+        assert!(roots.found);
+        assert_eq!(roots.roots, EDITOR_ROOTS);
+
+        let overrides = query_report(
+            &prefix,
+            Some("HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides"),
+        );
+        assert!(overrides.found, "{:?}", overrides.problems);
+        assert!(
+            overrides
+                .values
+                .iter()
+                .any(|value: &QueryValue| value.name.starts_with("*d3d"))
+        );
+
+        let link = query_report(
+            &prefix,
+            Some("HKEY_LOCAL_MACHINE\\System\\CurrentControlSet"),
+        );
+        assert!(link.found, "{:?}", link.problems);
+        assert!(link.symlink);
+        assert!(link.subkeys.iter().any(|name: &String| name == "Control"));
+
+        let users = query_report(&prefix, Some("HKEY_USERS"));
+        assert!(users.found);
+        assert!(users.subkeys.iter().any(|name: &String| name == ".Default"));
     }
 
     /// Паритет с живым `wine regedit /E` на сохранённых ключах, где Wine не

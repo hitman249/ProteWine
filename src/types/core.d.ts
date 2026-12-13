@@ -70,6 +70,35 @@ export type CoreRegistryExportReport = {
   problems: string[],
 };
 
+export type CoreRegistryQueryOptions = {
+  /** Корень WINEPREFIX: там лежат system.reg/user.reg/userdef.reg. */
+  prefixDir: string,
+  /** Ключ; пусто — список корней HKLM/HKCU/HKCR/HKCC/HKU. */
+  key?: string,
+};
+export type CoreRegistryQueryValue = {
+  /** Пустое имя — значение по умолчанию (`@`). */
+  name: string,
+  typeName: string,
+  display: string,
+  /** Начальное значение для редактора; `null` — тип не редактируется. */
+  editValue: string | null,
+  editable: boolean,
+  size: number,
+};
+export type CoreRegistryQueryReport = {
+  found: boolean,
+  /** Текущий путь; пусто, когда запрошены корни. */
+  key: string,
+  roots: string[],
+  /** Текущий ключ — симлинк; удаление затронуло бы цель, а не ссылку. */
+  symlink: boolean,
+  subkeys: string[],
+  values: CoreRegistryQueryValue[],
+  wineserverPid: number | null,
+  problems: string[],
+};
+
 export type CoreSnapshotCollectOptions = {
   /** Корень drive_c prefix. */
   driveC: string,
@@ -300,6 +329,7 @@ export type CoreApi = {
   registry: {
     apply(options: CoreRegistryApplyOptions): Promise<CoreRegistryApplyReport>,
     export(options: CoreRegistryExportOptions): Promise<CoreRegistryExportReport>,
+    query(options: CoreRegistryQueryOptions): Promise<CoreRegistryQueryReport>,
   },
   window: {
     list(): Promise<CoreWindowInfo[]>,

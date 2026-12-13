@@ -13,6 +13,7 @@
   import PopupRunners from './components/popups/PopupRunners.svelte';
   import PopupConfig from './components/popups/PopupConfig.svelte';
   import PopupDatabase from './components/popups/PopupDatabase.svelte';
+  import PopupRegistry from './components/popups/PopupRegistry.svelte';
   import SystemInfo from './components/SystemInfo.svelte';
   import {client} from './modules/runtime.ts';
   import {set_full_zone, ZoneName} from './modules/overlap.svelte.ts';
@@ -149,6 +150,8 @@
       <PopupRunners />
     {:else if PopupNames.DATABASE === name_popup}
       <PopupDatabase />
+    {:else if PopupNames.REGISTRY === name_popup}
+      <PopupRegistry />
     {/if}
   {/if}
 

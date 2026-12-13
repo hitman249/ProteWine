@@ -29,6 +29,7 @@ import Steam from './modules/steam';
 import NativeKeyboard from './modules/native-keyboard';
 import Replaces from './modules/replaces';
 import Snapshot from './modules/snapshot';
+import RegistryEditor from './modules/registry';
 import Layers from './modules/layers';
 import WineAddons from './modules/wine-addons';
 import SystemInfo from './modules/system-info';
@@ -80,6 +81,7 @@ export class App {
   private readonly REPLACES: Replaces;
   private readonly SNAPSHOT: Snapshot;
   private readonly LAYERS: Layers;
+  private readonly REGISTRY_EDITOR: RegistryEditor;
   private readonly WINE_ADDONS: WineAddons;
   private MOUNT_WINE: Mount;
   private MOUNT_DATA: Mount;
@@ -103,6 +105,7 @@ export class App {
     this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.KERNELS);
     this.TASKS = new Tasks(this.COMMAND, this.KERNELS, this.FILE_SYSTEM, this);
     this.GAMES = new Games(this.APP_FOLDERS, this.FILE_SYSTEM, this.SETTINGS, this.NETWORK, this.TASKS, this.MONITOR, this);
+    this.REGISTRY_EDITOR = new RegistryEditor(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this);
     this.WINETRICKS = new WineTricks(this.APP_FOLDERS, this.FILE_SYSTEM, this.UPDATE, this.NETWORK);
     this.REPOSITORIES = new Repositories(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this);
     this.PLUGINS = new Plugins(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this, this.SETTINGS);
@@ -127,6 +130,7 @@ export class App {
       this.LINK_INFO,
       this.TASKS,
       this.GAMES,
+      this.REGISTRY_EDITOR,
       this.PREFIX,
       this.GALLERY,
       this.WINETRICKS,
@@ -402,6 +406,10 @@ export class App {
 
   public getSnapshot(): Snapshot {
     return this.SNAPSHOT;
+  }
+
+  public getRegistryEditor(): RegistryEditor {
+    return this.REGISTRY_EDITOR;
   }
 
   public getLayers(): Layers {

@@ -18,7 +18,9 @@ pub mod hive;
 mod reg_export;
 mod regfile;
 
-pub use reg_export::{export, ExportOptions, ExportReport};
+pub use reg_export::{
+    ExportOptions, ExportReport, QueryOptions, QueryReport, QueryValue, export, query,
+};
 
 use std::fs;
 use std::io::Write;

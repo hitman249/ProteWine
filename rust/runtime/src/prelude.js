@@ -423,7 +423,8 @@
   const rawRegistry = internal.registry;
   core.registry = {
     apply: (options) => call(rawRegistry, 'apply', [options || {}]),
-    export: (options) => call(rawRegistry, 'export', [options || {}])
+    export: (options) => call(rawRegistry, 'export', [options || {}]),
+    query: (options) => call(rawRegistry, 'query', [options || {}])
   };
 
   // ── core.os / env ─────────────────────────────────────────────────

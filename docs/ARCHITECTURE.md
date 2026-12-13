@@ -252,6 +252,9 @@ runner → prefix. Runtime не зависит от установленного
 - `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`,
   `core.snapshot` (обход, дифф, слой) и `core.registry` (импорт стандартных
   `.reg` в файлы реестра Wine и экспорт `regedit /E` прямо из ветвей prefix).
+  Встроенный редактор (`src/server/modules/registry.ts`,
+  `PopupRegistry.svelte`) читает ключ через `core.registry.query`,
+  собирает изменение в обычный `.reg` и применяет `core.registry.apply`.
 - `rust/http-profile` — Chrome-профиль HTTP/HTTPS для `core.net` и GPUI
   `native_http`: браузерный UA, `Sec-CH-UA`/`Sec-Fetch-*`, порядок cipher
   suite/key share групп Chrome, ALPN `http/1.1`, IPv4-first резолвер.

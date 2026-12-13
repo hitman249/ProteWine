@@ -706,6 +706,14 @@ fn register_registry<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -
                     Ok(JobValue::Json(json(&report)?))
                 })
             }
+            "query" => {
+                let options: protewine_core::registry::QueryOptions = arg_opt(&args, 0, "registry.query")?;
+                Box::new(move |_| {
+                    let report = protewine_core::registry::query(&options)
+                        .map_err(|error| format!("{error:#}"))?;
+                    Ok(JobValue::Json(json(&report)?))
+                })
+            }
             other => return Err(format!("unknown registry operation {other}")),
         };
         Ok(work)

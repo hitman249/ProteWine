@@ -14,6 +14,8 @@ import type AbstractPlugin from '../../server/modules/plugins/abstract-plugin';
 import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
 import type {WineTrickItemType} from '../../server/modules/winetricks';
 import type {SettingsType} from '../../server/modules/settings';
+import type {RegistryValueKind} from '../../server/modules/registry';
+import type {CoreRegistryQueryReport} from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ConfigType} from '../../server/modules/games/config';
 import type Tasks from '../../server/modules/tasks';
@@ -795,6 +797,35 @@ class LayersApi {
   }
 }
 
+class RegistryApi {
+  public async init(): Promise<void> {
+  }
+
+  public async get(key?: string): Promise<CoreRegistryQueryReport> {
+    return await app.getRegistryEditor().get(key);
+  }
+
+  public async setValue(key: string, name: string, kind: RegistryValueKind, value: string): Promise<void> {
+    await app.getRegistryEditor().setValue(key, name, kind, value);
+  }
+
+  public async addValue(key: string, name: string, value: string): Promise<void> {
+    await app.getRegistryEditor().addValue(key, name, value);
+  }
+
+  public async deleteValue(key: string, name: string): Promise<void> {
+    await app.getRegistryEditor().deleteValue(key, name);
+  }
+
+  public async addKey(parent: string, name: string): Promise<void> {
+    await app.getRegistryEditor().addKey(parent, name);
+  }
+
+  public async deleteKey(key: string): Promise<void> {
+    await app.getRegistryEditor().deleteKey(key);
+  }
+}
+
 class NativeKeyboardApi {
   public async init(): Promise<void> {
   }
@@ -825,6 +856,7 @@ export default class Api {
   private readonly UPDATE: UpdateApi = new UpdateApi();
   private readonly LAYERS: LayersApi = new LayersApi();
   private readonly NATIVE_KEYBOARD: NativeKeyboardApi = new NativeKeyboardApi();
+  private readonly REGISTRY: RegistryApi = new RegistryApi();
 
   public async init(): Promise<void> {
     const modules: Array<{init(): Promise<void>}> = [
@@ -844,6 +876,7 @@ export default class Api {
       this.UPDATE,
       this.LAYERS,
       this.NATIVE_KEYBOARD,
+      this.REGISTRY,
     ];
 
     for await (const module of modules) {
@@ -867,5 +900,6 @@ export default class Api {
   public getUpdate(): UpdateApi { return this.UPDATE; }
   public getLayers(): LayersApi { return this.LAYERS; }
   public getNativeKeyboard(): NativeKeyboardApi { return this.NATIVE_KEYBOARD; }
+  public getRegistry(): RegistryApi { return this.REGISTRY; }
   public getAppFolders(): AppFoldersApi { return this.APP_FOLDERS; }
 }

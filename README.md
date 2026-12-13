@@ -122,6 +122,7 @@ The `Prefix` section is where the Windows environment is configured:
 - **Plugins** — graphics translation (DXVK, VKD3D Proton, D7VK for Direct3D 3/5/6/7, GXVK for 3Dfx Glide), Direct3D 8/9/10/11/12 behavior, FSR upscaling and sharpening, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, focus and mouse fixes, sound fixes and more. DXVK is installed directly from its GitHub releases; on Vulkan 1.2 and older ProteWine installs DXVK-Sarek from `pythonlover02/dxvk-sarek` instead. VKD3D Proton is also installed directly, from `HansKristian-Work/vkd3d-proton` releases: `x64/d3d12*.dll` go to `system32`, `x86/d3d12*.dll` to `syswow64`, and native overrides for `d3d12`/`d3d12core` are registered in Wine's `DllOverrides`. DXVK, D7VK and GXVK register their own DLL overrides the same way (`native,builtin`) when installed. The DXVK item offers three modes: **Enable**, **Enable & Async** (async builds from `Digger1955/dxvk-sao` on Vulkan 1.2 and older or `Digger1955/dxvk-gplall` on Vulkan 1.3 and newer, picking the build variant that matches the CPU instruction sets) and **Disable**. Only one mode is stored, so both DXVK variants cannot be enabled at once.
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
+- **Registry** — opens the built-in registry editor: browse HKLM/HKCU/HKCR/HKCC/HKU, edit string and DWORD values, create or delete subkeys and values. Changes are applied by ProteWine's native Rust registry importer, without launching `regedit`.
 - **Gamepad** — opens `joy.cpl` to set up controllers.
 - **Prefix reset** — deletes and recreates the Windows environment. Your games in `data/games` and your saves in `data/saves` stay in place.
 
@@ -142,6 +143,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Install Windows components such as .NET (Mono), Gecko, GStreamer, Media Foundation and Visual C++ libraries through Winetricks.
 - Keep separate settings for every game, including its own arguments and graphics options.
 - Create desktop, application-menu and Steam shortcuts.
+- Edit the Windows registry in a built-in editor without Wine's `regedit`.
 - Save reusable layers of a prepared Windows environment.
 - Keep game saves in a separate folder, so resetting the Windows environment does not delete them.
 - Update ProteWine itself and the graphics components from the `Updates` section.

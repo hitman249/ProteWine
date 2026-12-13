@@ -13,6 +13,7 @@ export enum PopupNames {
   RUNNER = 'runner',
   CONFIG = 'config',
   DATABASE = 'database',
+  REGISTRY = 'registry',
 }
 
 export enum PopupEvents {

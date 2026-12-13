@@ -236,33 +236,6 @@ export default class Plugins extends AbstractModule {
     await this.applyRegistry(registry);
   }
 
-  /**
-   * Остановить wineserver prefix'а перед прямой записью ветвей реестра.
-   *
-   * Живой сервер держит реестр в памяти и при выходе перезаписывает файлы,
-   * поэтому запись в `system.reg`/`user.reg`/`userdef.reg` под ним теряется.
-   * `wineserver -k` завершает клиентов и сервер; сервер сохраняет ветви на
-   * выходе, после чего файлы становятся актуальным состоянием реестра.
-   * Если запущена игра, сервер не трогаем: её сессия дороже отложенного
-   * применения — env-override плагинов всё равно уходит в запуск.
-   */
-  private async stopWineserver(): Promise<void> {
-    const kernel: Kernel = this.kernels.getKernel();
-    const wineDir: string = await kernel.findWineDir();
-    const wineserver: string = `${wineDir}/bin/wineserver`;
-
-    if (!await this.fs.exists(wineserver)) {
-      return;
-    }
-
-    const prefix: string = await kernel.getPrefixDir();
-    const process = await core.process.spawn(wineserver, ['-k'], {
-      env: {WINEPREFIX: prefix, WINESERVER: wineserver},
-    });
-
-    await process.wait();
-  }
-
   public async applyRegistry(registry: string[] = []): Promise<void> {
     const kernel: Kernel = this.kernels.getKernel();
     let path: string = `${await kernel.getDriveCDir()}/registry.reg`;
@@ -310,7 +283,7 @@ export default class Plugins extends AbstractModule {
     });
 
     if (!report.applied && report.wineserverPid !== null) {
-      await this.stopWineserver();
+      await kernel.stopWineserver();
 
       report = await core.registry.apply({
         prefixDir,

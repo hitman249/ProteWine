@@ -122,6 +122,7 @@ chmod +x start
 - **Plugins** — перевод графики (DXVK, VKD3D Proton, D7VK для Direct3D 3/5/6/7, GXVK для 3Dfx Glide), поведение Direct3D 8/9/10/11/12, увеличение и повышение резкости через FSR, Esync/Fsync/NTSync, Mono/.NET, Gecko, GStreamer, Media Foundation, Nvapi, исправления фокуса, мыши и звука и многое другое. DXVK ставится напрямую из своих релизов на GitHub; на Vulkan 1.2 и ниже ProteWine вместо него ставит DXVK-Sarek из `pythonlover02/dxvk-sarek`. VKD3D Proton также ставится напрямую — из релизов `HansKristian-Work/vkd3d-proton`: `x64/d3d12*.dll` идут в `system32`, `x86/d3d12*.dll` — в `syswow64`, а native-override для `d3d12`/`d3d12core` регистрируется в `DllOverrides` Wine. DXVK, D7VK и GXVK при установке регистрируют свои DLL-оверрайды (`native,builtin`) тем же способом. Пункт DXVK предлагает три режима: **Enable**, **Enable & Async** (async-сборки из `Digger1955/dxvk-sao` на Vulkan 1.2 и ниже или `Digger1955/dxvk-gplall` на Vulkan 1.3 и выше с выбором варианта под поддерживаемые инструкции CPU) и **Disable**. Хранится только один режим, поэтому включить обе версии DXVK одновременно нельзя.
 - **Settings** — версия Windows, оформление фона, карточка информации о системе в правом верхнем углу и общие исправления.
 - **Config** — открывает `winecfg` для изменения настроек Windows.
+- **Registry** — открывает встроенный редактор реестра: просмотр HKLM/HKCU/HKCR/HKCC/HKU, изменение строковых значений и DWORD, создание и удаление подключей и значений. Изменения применяются нативным Rust-импортом ProteWine, без запуска `regedit`.
 - **Gamepad** — открывает `joy.cpl` для настройки геймпадов.
 - **Prefix reset** — удаляет и заново создаёт окружение Windows. Ваши игры в `data/games` и сохранения в `data/saves` остаются на месте.
 
@@ -142,6 +143,7 @@ Layers полезны, когда нескольким играм нужны о�
 - Устанавливать компоненты Windows: .NET (Mono), Gecko, GStreamer, Media Foundation и библиотеки Visual C++ через Winetricks.
 - Хранить отдельные настройки для каждой игры, включая её аргументы запуска и параметры графики.
 - Создавать ярлыки на рабочем столе, в меню приложений и в Steam.
+- Редактировать реестр Windows во встроенном редакторе без `regedit`.
 - Сохранять многоразовые слои подготовленного окружения Windows.
 - Держать сохранения игр в отдельной папке, чтобы сброс окружения Windows их не удалял.
 - Обновлять сам ProteWine и графические компоненты из раздела `Updates`.

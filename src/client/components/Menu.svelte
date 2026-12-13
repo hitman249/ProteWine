@@ -601,7 +601,12 @@
 
         if (PopupNames.DATABASE === item?.popup) {
           formData.setCallback((): Promise<void> => updateLayerCount());
-        } else {
+        } else if (PopupNames.REGISTRY !== item.popup) {
+          /**
+           * Закрытие редактора реестра не меняет runner. `updateWineVersion()`
+           * при пустом кеше запускает `wine --version` и поднимает wineserver
+           * уже после записи реестра — этого в редакторе не нужно.
+           */
           formData.setCallback((): Promise<void> => updateWineVersion());
         }
 

@@ -32,6 +32,7 @@ export enum ValueLabels {
   BIAS_MODE = 'biasMode',
   MOUSE_OVERRIDE_ACCELERATION = 'mouseOverrideAcceleration',
   BACKGROUND = 'background',
+  REGISTRY = 'registry',
 }
 
 export enum ValueTypes {
@@ -91,6 +92,15 @@ export enum DbLayersAction {
   ADD_LAYERS = 'add-layers',
   REMOVE_LAYERS = 'remove-layers',
   DB_REMOVE = 'db-remove',
+}
+
+export enum RegistryAction {
+  EDIT_VALUE = 'edit-value',
+  DELETE_VALUE = 'delete-value',
+  ADD_KEY = 'add-key',
+  ADD_VALUE = 'add-value',
+  ADD_DWORD = 'add-dword',
+  DELETE_KEY = 'delete-key',
 }
 
 export default class Value {
@@ -218,6 +228,14 @@ export default class Value {
       {value: FileManagerAction.INSTALL, title: 'Install'},
     ],
     [ValueLabels.OPERATION]: [],
+    [ValueLabels.REGISTRY]: [
+      {value: RegistryAction.EDIT_VALUE, title: 'Edit value'},
+      {value: RegistryAction.DELETE_VALUE, title: 'Delete value'},
+      {value: RegistryAction.ADD_KEY, title: 'New subkey'},
+      {value: RegistryAction.ADD_VALUE, title: 'New string value'},
+      {value: RegistryAction.ADD_DWORD, title: 'New DWORD value'},
+      {value: RegistryAction.DELETE_KEY, title: 'Delete this key'},
+    ],
   };
 
   private value: ValueData;
