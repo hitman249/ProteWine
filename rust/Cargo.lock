@@ -4559,6 +4559,7 @@ dependencies = [
  "cipher",
  "crc32fast",
  "encoding_rs",
+ "env_logger",
  "flate2",
  "getrandom 0.3.4",
  "glob",
@@ -4569,6 +4570,7 @@ dependencies = [
  "log",
  "md-5",
  "rsa",
+ "rustls",
  "seahash",
  "serde",
  "serde_json",
@@ -5577,6 +5579,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "socks"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0c3dbbd9ae980613c6dd8e28a9407b50509d3803b57624d5dfe8315218cd58b"
+dependencies = [
+ "byteorder",
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "spike"
 version = "0.1.0"
 dependencies = [
@@ -6343,6 +6356,7 @@ dependencies = [
  "once_cell",
  "rustls",
  "rustls-pki-types",
+ "socks",
  "url",
  "webpki-roots 0.26.11",
 ]

@@ -19,13 +19,38 @@ pub struct Spawned {
     pub child: Child,
 }
 
+/// Общий запуск `sh -c` с дополнительным окружением.
+fn shell_output(cmd: &str, env: &HashMap<String, String>) -> std::io::Result<std::process::Output> {
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(cmd);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output()
+}
+
 pub fn exec(cmd: &str) -> anyhow::Result<String> {
-    let output = Command::new("sh").arg("-c").arg(cmd).output()?;
+    let env = HashMap::new();
+    let output = shell_output(cmd, &env)?;
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// `exec` с явным окружением: прокси-подсистема добавляет `ALL_PROXY`, не
+/// трогая глобальный env процесса.
+pub fn exec_env(cmd: &str, env: &HashMap<String, String>) -> anyhow::Result<String> {
+    let output = shell_output(cmd, env)?;
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 pub fn exec_bytes(cmd: &str) -> anyhow::Result<Vec<u8>> {
-    let output = Command::new("sh").arg("-c").arg(cmd).output()?;
+    let env = HashMap::new();
+    let output = shell_output(cmd, &env)?;
+    Ok(output.stdout)
+}
+
+/// `exec_bytes` с явным окружением (те же прокси-переменные, что у spawn).
+pub fn exec_bytes_env(cmd: &str, env: &HashMap<String, String>) -> anyhow::Result<Vec<u8>> {
+    let output = shell_output(cmd, env)?;
     Ok(output.stdout)
 }
 
@@ -74,7 +99,10 @@ pub fn spawn(cmd: &str, args: &[String], options: &SpawnOptions) -> anyhow::Resu
     for (key, value) in &options.env {
         command.env(key, value);
     }
-    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
     // setsid делает дочерний процесс лидером своей группы: killTree шлёт сигнал всей группе.
     unsafe {

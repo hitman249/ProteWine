@@ -358,6 +358,17 @@
     setDnsServers: () => undefined
   };
 
+  // ── core.proxy ────────────────────────────────────────────────────
+  const rawProxy = internal.proxy;
+  core.proxy = {
+    start: (options) => call(rawProxy, 'start', [options || {}]),
+    stop: () => call(rawProxy, 'stop', []),
+    status: () => call(rawProxy, 'status', []),
+    ensure: (target, waitMs) => call(rawProxy, 'ensure', [target, waitMs || 0]),
+    route: (url) => call(rawProxy, 'route', [url]),
+    env: () => call(rawProxy, 'env', [])
+  };
+
   // ── core.image ────────────────────────────────────────────────────
   const rawImage = internal.image;
   core.image = {

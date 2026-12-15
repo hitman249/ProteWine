@@ -6,11 +6,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use http_profile::{apply_chrome_headers, agent_builder, ChromeRequestKind};
+use http_profile::{ChromeRequestKind, agent_builder, apply_chrome_headers};
 use md5::Digest as _;
-use ureq::Agent;
+use ureq::{Agent, Proxy};
 
 use crate::progress::Progress;
+use crate::proxy::{self, Route, classify_transport_error, is_suspicious_status};
 
 #[derive(Debug, Clone, Default)]
 pub struct FetchOptions {
@@ -44,41 +45,140 @@ const DOWNLOAD_ATTEMPTS: u32 = 4;
 const REPORT_INTERVAL: Duration = Duration::from_millis(120);
 const BUFFER_SIZE: usize = 256 * 1024;
 
-/// Проверка сети без DNS-сервиса: TCP-коннект к 8.8.8.8:53.
+/// Проверка сети без DNS-сервиса: TCP-коннект к нескольким публичным
+/// адресам. Провайдер может резать один из них (например, DNS на 53), но
+/// не все — тогда сеть считается живой.
 pub fn is_connected() -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
-    let Ok(mut addresses) = "8.8.8.8:53".to_socket_addrs() else {
-        return false;
-    };
-    addresses.any(|address| TcpStream::connect_timeout(&address, Duration::from_secs(3)).is_ok())
+
+    const ENDPOINTS: [&str; 3] = ["8.8.8.8:53", "1.1.1.1:443", "9.9.9.9:53"];
+    ENDPOINTS.iter().any(|endpoint: &&str| {
+        let Ok(mut addresses) = endpoint.to_socket_addrs() else {
+            return false;
+        };
+        addresses
+            .any(|address| TcpStream::connect_timeout(&address, Duration::from_secs(2)).is_ok())
+    })
 }
+
+/// Сколько ждём готовности прокси перед повтором запроса. Поиск идёт
+/// фоном, поэтому первый сбой домена может стоить нескольких десятков
+/// секунд — это цена работы в сети с провайдерским фильтром.
+const PROXY_RETRY_WAIT: Duration = Duration::from_secs(12);
+/// HTTP-коды, при которых скачивание уходит через прокси.
+const BLOCKED_HTTP_MARKERS: [&str; 2] = ["HTTP 403", "HTTP 451"];
 
 pub fn set_download_limit(bytes_per_second: u64) {
     DOWNLOAD_LIMIT.store(bytes_per_second, Ordering::Release);
 }
 
-fn agent(ignore_cert: bool) -> Agent {
+/// Агент с маршрутом: напрямую или через локальный SOCKS5.
+///
+/// Через локальный сервер ходим только для проблемных доменов и
+/// пользовательского прокси. Прямой путь не тратит лишний хоп и остаётся
+/// быстрым для GitHub/CDN, которые не фильтруются.
+fn agent_for(ignore_cert: bool, route: Route) -> Agent {
     // rustls в ureq проверяет сертификаты; ignore_cert принимается API,
     // но не отключает проверку — это осознанное ограничение первой версии.
     if ignore_cert {
         log::warn!("net: ignoreCert is not supported by the rustls transport, verifying anyway");
     }
-    // Раньше здесь стоял `.timeout(60 s)`: это общий таймаут всего запроса,
-    // включая чтение тела. На медленном канале скачивание Proton GE (1–2 GB)
-    // не успевало за 60 секунд и падало с `timed out reading response`,
-    // хотя байты продолжали приходить. Общий таймаут для скачивания не нужен:
-    // ограничиваем только соединение и простой чтения.
-    //
-    // Базовый агент приходит из http-profile: Chrome User-Agent, TLS-рукопожатие
-    // и IPv4-first резолвер. Таймауты и лимит редиректов задаются здесь.
-    agent_builder()
+
+    let builder = agent_builder()
         .timeout_connect(CONNECT_TIMEOUT)
-        .timeout_read(READ_TIMEOUT)
-        .build()
+        .timeout_read(READ_TIMEOUT);
+
+    if route == Route::Proxy
+        && let Some(local) = proxy::local_socks_url()
+    {
+        match Proxy::new(&local) {
+            Ok(proxy) => return builder.proxy(proxy).build(),
+            Err(error) => log::warn!("net: bad local proxy url {local}: {error}"),
+        }
+    }
+
+    builder.build()
+}
+
+fn agent(ignore_cert: bool) -> Agent {
+    agent_for(ignore_cert, Route::Direct)
 }
 
 pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse> {
-    let agent = agent(options.ignore_cert);
+    let mut route = proxy::route_for_url(url);
+    let mut wait_done = false;
+    let mut direct_failed = false;
+
+    for attempt in 1..=3 {
+        match fetch_once(url, options, route) {
+            Ok(response) => {
+                if route == Route::Proxy && direct_failed && !is_suspicious_status(response.status)
+                {
+                    // Прямой запрос до этого упал — прокси доказал фильтр.
+                    proxy::confirm_blocked(url);
+                } else if route == Route::Direct && !is_suspicious_status(response.status) {
+                    proxy::confirm_direct(url);
+                }
+
+                // 403/451 напрямую часто означают провайдерский фильтр.
+                // Один повтор через прокси отличает фильтр от честного 403.
+                if route == Route::Direct && is_suspicious_status(response.status) && attempt < 3 {
+                    let message = format!("HTTP {}", response.status);
+                    if proxy::report_url_failure(url, &message) {
+                        route = Route::Proxy;
+                        direct_failed = true;
+                        if !wait_done {
+                            proxy::wait_for_url(url, PROXY_RETRY_WAIT);
+                            wait_done = true;
+                        }
+                        continue;
+                    }
+                }
+
+                return Ok(response);
+            }
+            Err(error) => {
+                if attempt >= 3 {
+                    return Err(error);
+                }
+
+                let message = format!("{error:#}");
+                // Обрыв уже после первых байтов — это качество канала, а не
+                // фильтр домена: не запускаем поиск прокси по такому сбою.
+                let transport_blocked = classify_transport_error(&message)
+                    && !message.contains("interrupted at")
+                    && !message.contains("body ended at");
+                if route == Route::Direct
+                    && transport_blocked
+                    && proxy::report_url_failure(url, &message)
+                {
+                    log::warn!(
+                        "net: fetch {url} blocked directly, retrying through proxy: {message}"
+                    );
+                    route = Route::Proxy;
+                    direct_failed = true;
+                    if !wait_done {
+                        proxy::wait_for_url(url, PROXY_RETRY_WAIT);
+                        wait_done = true;
+                    }
+                    continue;
+                }
+
+                if route == Route::Proxy {
+                    // Локальный сервер выберет другой upstream на новом соединении.
+                    continue;
+                }
+
+                return Err(error);
+            }
+        }
+    }
+
+    Err(anyhow::anyhow!("fetch {url}: retries exhausted"))
+}
+
+fn fetch_once(url: &str, options: &FetchOptions, route: Route) -> anyhow::Result<FetchResponse> {
+    let agent = agent_for(options.ignore_cert, route);
     let method = if options.method.is_empty() {
         "GET".to_string()
     } else {
@@ -138,7 +238,75 @@ pub fn download(
     ignore_cert: bool,
     progress: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
-    let agent = agent(ignore_cert);
+    let mut route = proxy::route_for_url(url);
+    let mut direct_failed = false;
+
+    for attempt in 1..=3 {
+        match download_stream(url, dest, expected_md5, ignore_cert, route, progress) {
+            Ok(()) => {
+                if route == Route::Proxy && direct_failed {
+                    proxy::confirm_blocked(url);
+                } else if route == Route::Direct {
+                    proxy::confirm_direct(url);
+                }
+                return Ok(());
+            }
+            Err(error) => {
+                let message = format!("{error:#}");
+                if attempt >= 3 {
+                    // Файл мог остаться пустым/частичным после HTTP-кода:
+                    // готовым он не должен считаться.
+                    let _ = crate::fs::rm(dest);
+                    return Err(error);
+                }
+
+                // Обрыв уже после первых байтов — это не фильтр домена, а
+                // качество канала/прокси. Прокси-путь повторяем, но новый
+                // поиск по такому сообщению не запускаем.
+                // 403/451 на скачивании — тоже повод уйти через прокси:
+                // провайдер может резать не только TLS, но и отдавать код.
+                let blocked = (classify_transport_error(&message)
+                    && !message.contains("interrupted at")
+                    && !message.contains("body ended at")
+                    && !message.contains("md5 mismatch"))
+                    || BLOCKED_HTTP_MARKERS
+                        .iter()
+                        .any(|marker: &&str| message.contains(*marker));
+
+                if route == Route::Direct && blocked && proxy::report_url_failure(url, &message) {
+                    log::warn!("net: download {url} blocked directly, retrying through proxy");
+                    let _ = crate::fs::rm(dest);
+                    route = Route::Proxy;
+                    direct_failed = true;
+                    proxy::wait_for_url(url, PROXY_RETRY_WAIT);
+                    continue;
+                }
+
+                if route == Route::Proxy {
+                    // Повтор через локальный сервер попадает на другой upstream.
+                    let _ = crate::fs::rm(dest);
+                    continue;
+                }
+
+                let _ = crate::fs::rm(dest);
+                return Err(error);
+            }
+        }
+    }
+
+    let _ = crate::fs::rm(dest);
+    Err(anyhow::anyhow!("download {url}: retries exhausted"))
+}
+
+fn download_stream(
+    url: &str,
+    dest: &str,
+    expected_md5: Option<&str>,
+    ignore_cert: bool,
+    route: Route,
+    progress: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    let agent = agent_for(ignore_cert, route);
 
     if let Some(parent) = Path::new(dest).parent() {
         std::fs::create_dir_all(parent)?;
@@ -365,7 +533,10 @@ pub fn upload(
     let agent = agent(ignore_cert);
     let request = apply_chrome_headers(agent.post(url), ChromeRequestKind::Fetch);
     let response = request
-        .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
         .send_bytes(&body);
     match response {
         Ok(response) => Ok(response.status() < 400),

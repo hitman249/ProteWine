@@ -5,10 +5,20 @@ import Command from './command';
 import type WatchProcess from '../helpers/watch-process';
 import {AbstractModule} from './abstract-module';
 import type {Progress} from './archiver';
+import type Proxy from './proxy';
+import type {CoreFetchResponse} from '../../types/core';
+import type {ProxyEnsureReport} from './proxy';
+import {ProxyEnsureState, PROXY_WAIT_MS} from './proxy';
 
 type KeyValue = {[key: string]: string};
 type KeyValueAny = {[key: string]: any};
 type RequestOptions = {headers: KeyValue};
+
+/** HTTP-коды, которые чаще всего означают провайдерский/сайтовый фильтр. */
+const HTTP_FORBIDDEN: number = 403;
+const HTTP_UNAVAILABLE_FOR_LEGAL_REASONS: number = 451;
+/** Сколько разных upstream'ов пробуем на один запрос через прокси. */
+const PROXY_RETRY_ATTEMPTS: number = 5;
 
 /**
  * Браузерный профиль запросов. Версия Chrome должна совпадать с
@@ -46,6 +56,8 @@ export default class Network extends AbstractModule {
   private connected: boolean | undefined;
   private torify: boolean;
   private blockedRegion: boolean;
+  /** Прокси-подсистема; `undefined`, пока App не связал модули. */
+  private proxy: Proxy | undefined;
 
   private readonly fileSettings: KeyValueAny = {
     flags: 'w',
@@ -62,13 +74,27 @@ export default class Network extends AbstractModule {
   public async init(): Promise<any> {
   }
 
+  public setProxy(proxy: Proxy): void {
+    this.proxy = proxy;
+  }
+
   public async isConnected(): Promise<void> {
     if (true === this.connected) {
       return;
     }
 
     if (!await core.net.isConnected()) {
-      throw new Error('offline');
+      // Провайдер может резать пробные TCP-адреса, но пускать HTTPS через
+      // прокси. Если прокси-подсистема жива — считаем сеть доступной.
+      let proxyReady: boolean = false;
+      try {
+        proxyReady = await this.isProxyActive();
+      } catch (error: unknown) {
+        console.warn('[network] proxy status failed:', Utils.formatError(error));
+      }
+      if (!proxyReady) {
+        throw new Error('offline');
+      }
     }
 
     this.connected = true;
@@ -102,18 +128,83 @@ export default class Network extends AbstractModule {
     return result;
   }
 
-  private async request(url: string, headers: KeyValue): Promise<string> {
+  /**
+   * Запустить поиск прокси для проблемного домена и дождаться готовности.
+   * Возвращает отчёт; повторяем запрос только при `state === 'ready'`.
+   */
+  private async waitForProxy(url: string, waitMs: number = PROXY_WAIT_MS): Promise<ProxyEnsureReport | undefined> {
+    if (!this.proxy) {
+      return undefined;
+    }
+
+    try {
+      return await this.proxy.ensure(url, waitMs);
+    } catch (error: unknown) {
+      console.error('[network] proxy ensure failed:', Utils.formatError(error));
+      return undefined;
+    }
+  }
+
+  private async fetchOnce(url: string, headers: KeyValue): Promise<CoreFetchResponse> {
+    return await core.net.fetch(url, {headers});
+  }
+
+  /**
+   * Запрос с одним повтором через прокси.
+   *
+   * Rust внутри `core.net.fetch` уже помечает домен как проблемный и
+   * запускает сканер. Здесь мы даём сканеру больше времени и повторяем
+   * запрос, когда появился хотя бы один рабочий upstream. Иначе заблокированный
+   * домен никогда не дождётся постера/иконки.
+   */
+  public async fetch(url: string, headers: KeyValue): Promise<CoreFetchResponse> {
     await this.isConnected();
 
     try {
-      const response = await core.net.fetch(url, {headers});
-      return response.body;
+      let response: CoreFetchResponse = await this.fetchOnce(url, headers);
+
+      // 403/451 от цели/провайдера: Rust уже пометил домен и запустил поиск,
+      // но возвращает ответ, а не ошибку. Дожидаемся прокси и пробуем разные
+      // upstream'ы: бесплатные прокси часто забанены Cloudflare, но не все.
+      if (HTTP_FORBIDDEN === response.status || HTTP_UNAVAILABLE_FOR_LEGAL_REASONS === response.status) {
+        for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS; attempt += 1) {
+          const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, 0 === attempt ? PROXY_WAIT_MS : 0);
+          if (!report || ProxyEnsureState.READY !== report.state) {
+            break;
+          }
+          const retry: CoreFetchResponse = await this.fetchOnce(url, headers);
+          if (HTTP_FORBIDDEN !== retry.status && HTTP_UNAVAILABLE_FOR_LEGAL_REASONS !== retry.status) {
+            return retry;
+          }
+          response = retry;
+        }
+      }
+
+      return response;
     } catch (error: unknown) {
-      const message: string = Utils.formatError(error);
+      let message: string = Utils.formatError(error);
+
+      for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS; attempt += 1) {
+        const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, 0 === attempt ? PROXY_WAIT_MS : 0);
+        if (!report || ProxyEnsureState.READY !== report.state) {
+          break;
+        }
+        try {
+          return await this.fetchOnce(url, headers);
+        } catch (retryError: unknown) {
+          message = Utils.formatError(retryError);
+        }
+      }
+
       // ureq уже включает URL в текст транспортной ошибки; добавляем его
       // только если источник URL не назвал (JSON-разбор, локальные сбои).
       throw new Error(message.includes(url) ? message : `${url}: ${message}`);
     }
+  }
+
+  public async request(url: string, headers: KeyValue): Promise<string> {
+    const response: CoreFetchResponse = await this.fetch(url, headers);
+    return response.body;
   }
 
   public async get(url: string): Promise<string> {
@@ -173,6 +264,34 @@ export default class Network extends AbstractModule {
   public async download(url: string, filepath: string, progress?: (value: Progress) => void): Promise<void> {
     await this.isConnected();
 
+    try {
+      await this.downloadOnce(url, filepath, progress);
+    } catch (error: unknown) {
+      let message: string = Utils.formatError(error);
+
+      // Несколько попыток через разные upstream'ы: цель может банить часть
+      // прокси, но пропускать другую.
+      for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS; attempt += 1) {
+        const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, 0 === attempt ? PROXY_WAIT_MS : 0);
+        if (!report || ProxyEnsureState.READY !== report.state) {
+          break;
+        }
+        // Частичный файл от первой попытки не должен остаться под именем
+        // готового: удаляем перед повтором.
+        await core.fs.rm(filepath).catch((): void => undefined);
+        try {
+          await this.downloadOnce(url, filepath, progress);
+          return;
+        } catch (retryError: unknown) {
+          message = Utils.formatError(retryError);
+        }
+      }
+
+      throw new Error(message);
+    }
+  }
+
+  private async downloadOnce(url: string, filepath: string, progress?: (value: Progress) => void): Promise<void> {
     const name: string = core.path.basename(url);
 
     progress?.({
@@ -215,6 +334,15 @@ export default class Network extends AbstractModule {
 
   private async exists(path: string): Promise<boolean> {
     return await core.fs.exists(_.trimEnd(path, '/'));
+  }
+
+  public async isProxyActive(): Promise<boolean> {
+    if (!this.proxy) {
+      return false;
+    }
+    const status: {running: boolean, upstreams: number, external: boolean} = await this.proxy.getStatus();
+    // Живой сервер без upstream'ов не доказывает доступность сети.
+    return status.running && (0 < status.upstreams || status.external);
   }
 
   private async exec(cmd: string): Promise<string> {

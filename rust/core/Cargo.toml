@@ -24,9 +24,11 @@ flate2 = "1"
 bzip2 = "0.6"
 zstd = "0.13"
 xz2 = "0.1"
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
 # Chrome-профиль транспорта: User-Agent, заголовки, TLS-рукопожатие, IPv4-first.
 http-profile = { path = "../http-profile" }
+# TLS для туннелей через прокси: проверка сертификата целевого сервера.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
 x11rb = "0.13"
 aes = "0.8"
@@ -38,3 +40,7 @@ getrandom = "0.3"
 rsa = { version = "0.10.0-rc.18", default-features = false, features = ["std"] }
 sha1 = { version = "0.11", features = ["oid"] }
 seahash = "4"
+
+[dev-dependencies]
+# Логи живого прогона прокси-теста.
+env_logger.workspace = true

@@ -51,6 +51,13 @@ async function quit(): Promise<void> {
   quitting = true;
 
   try {
+    // Остановка прокси пишет пул и политику доменов на диск до выхода.
+    await $app.getProxy().stop();
+  } catch (error: unknown) {
+    console.error('[ProteWine] proxy shutdown failed:', error);
+  }
+
+  try {
     await $app.getSystem().closeApp();
   } catch (error) {
     console.error('[ProteWine] shutdown failed:', error);

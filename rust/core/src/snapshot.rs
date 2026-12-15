@@ -77,7 +77,7 @@ struct Entry {
 const LIBRARY_EXTENSIONS: [&str; 3] = ["dll", "ocx", "exe"];
 
 /// Разделы реестра, которые меняются от запуска к запуску и в слой не идут.
-const SKIP_SECTIONS: [&str; 19] = [
+const SKIP_SECTIONS: [&str; 20] = [
     "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\MMDevices",
     "[HKEY_USERS\\S-1-5-21-0-0-0-1000\\Software\\Microsoft\\Windows\\CurrentVersion",
     "[HKEY_USERS\\S-1-5-21-0-0-0-1000\\Software\\Microsoft\\ActiveMovie\\devenum",
@@ -96,6 +96,7 @@ const SKIP_SECTIONS: [&str; 19] = [
     "[HKEY_USERS\\S-1-5-21-394961726-503532387-1000-1000\\Console",
     "[HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Enum",
     "[HKEY_LOCAL_MACHINE\\System\\ControlSet002\\Enum",
+    "[HKEY_LOCAL_MACHINE\\System\\ControlSet001\\Control\\DeviceClasses",
     "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Enum",
 ];
 

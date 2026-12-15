@@ -143,6 +143,7 @@ pub fn register<'js>(
     register_hash(ctx, &internal, &shared.jobs)?;
     register_snapshot(ctx, &internal, &shared.jobs)?;
     register_registry(ctx, &internal, &shared.jobs)?;
+    register_proxy(ctx, &internal, &shared.jobs)?;
     register_hash_sync(ctx, &core)?;
     register_os(ctx, &internal, &shared.jobs)?;
     register_env(ctx, &internal, &shared.jobs)?;
@@ -534,6 +535,48 @@ struct DownloadOptions {
     ignore_cert: Option<bool>,
 }
 
+fn register_proxy<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
+    register_dispatcher(ctx, internal, "proxy", jobs, |op, args| {
+        let work: Work = match op.as_str() {
+            "start" => {
+                let options: protewine_core::proxy::StartOptions = arg_opt(&args, 0, "proxy.start")?;
+                Box::new(move |_| {
+                    protewine_core::proxy::start(options)
+                        .map(|status: protewine_core::proxy::Status| JobValue::Json(json(&status).unwrap_or_default()))
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "stop" => Box::new(|_| {
+                protewine_core::proxy::stop();
+                Ok(JobValue::Json(json(&protewine_core::proxy::status()).unwrap_or_default()))
+            }),
+            "status" => Box::new(|_| {
+                Ok(JobValue::Json(json(&protewine_core::proxy::status()).unwrap_or_default()))
+            }),
+            "ensure" => {
+                let target = arg_str(&args, 0, "proxy.ensure")?;
+                let wait_ms = args.get(1).and_then(Json::as_u64).unwrap_or(0);
+                Box::new(move |_| {
+                    let report: protewine_core::proxy::EnsureReport =
+                        protewine_core::proxy::ensure(&target, wait_ms);
+                    Ok(JobValue::Json(json(&report).unwrap_or_default()))
+                })
+            }
+            "route" => {
+                let url = arg_str(&args, 0, "proxy.route")?;
+                Box::new(move |_| {
+                    Ok(JobValue::Json(json(&protewine_core::proxy::route_for_url(&url).as_str()).unwrap_or_default()))
+                })
+            }
+            "env" => Box::new(|_| {
+                Ok(JobValue::Json(json(&protewine_core::proxy::env_report()).unwrap_or_default()))
+            }),
+            other => return Err(format!("unknown proxy operation {other}")),
+        };
+        Ok(work)
+    })
+}
+
 fn register_image<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
     register_dispatcher(ctx, internal, "image", jobs, |op, args| {
         let work: Work = match op.as_str() {
@@ -918,9 +961,13 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                       -> rquickjs::Result<()> {
                     let args: Vec<String> = serde_json::from_str(&args_json).unwrap_or_default();
                     let options: SpawnOptionsJson = serde_json::from_str(&options_json).unwrap_or_default();
+                    let mut env: HashMap<String, String> = options.env.unwrap_or_default();
+                    // Весь трафик внешних программ идёт через локальный SOCKS5;
+                    // явные прокси-переменные вызывающего не перетираются.
+                    protewine_core::proxy::inject_env(&mut env);
                     let options = protewine_core::process::SpawnOptions {
                         cwd: options.cwd,
-                        env: options.env.unwrap_or_default(),
+                        env,
                         shell: options.shell.unwrap_or(false),
                         detached: options.detached.unwrap_or(true),
                     };
@@ -1075,7 +1122,9 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                 let resolve = Persistent::save(&resolve_ctx, resolve);
                 let reject = Persistent::save(&reject_ctx, reject);
                 jobs.start(resolve, reject, None, move |_| {
-                    protewine_core::process::exec(&cmd)
+                    let mut env: HashMap<String, String> = HashMap::new();
+                    protewine_core::proxy::inject_env(&mut env);
+                    protewine_core::process::exec_env(&cmd, &env)
                         .map(|text| JobValue::Json(json(&text).unwrap_or_default()))
                         .map_err(|error| format!("{error:#}"))
                 })
@@ -1090,7 +1139,9 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                 let resolve = Persistent::save(&resolve_ctx, resolve);
                 let reject = Persistent::save(&reject_ctx, reject);
                 jobs.start(resolve, reject, None, move |_| {
-                    protewine_core::process::exec_bytes(&cmd)
+                    let mut env: HashMap<String, String> = HashMap::new();
+                    protewine_core::proxy::inject_env(&mut env);
+                    protewine_core::process::exec_bytes_env(&cmd, &env)
                         .map(JobValue::Bytes)
                         .map_err(|error| format!("{error:#}"))
                 })

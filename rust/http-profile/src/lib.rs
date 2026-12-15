@@ -22,22 +22,27 @@
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::sync::{Arc, OnceLock};
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::cipher_suite::{
-    TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
     TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
     TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
     TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+    TLS13_AES_128_GCM_SHA256, TLS13_AES_256_GCM_SHA384, TLS13_CHACHA20_POLY1305_SHA256,
 };
 use rustls::crypto::ring::kx_group::{SECP256R1, SECP384R1, X25519};
 use rustls::crypto::{CryptoProvider, SupportedKxGroup};
-use rustls::{ClientConfig, RootCertStore, SupportedCipherSuite};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme, SupportedCipherSuite,
+};
 use ureq::{Agent, AgentBuilder, Request};
 
 /// Браузерный User-Agent. Версия должна совпадать с `Sec-CH-UA` ниже:
 /// расхождение — заметный признак подделки.
 pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 
-const SEC_CH_UA: &str = "\"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"";
+const SEC_CH_UA: &str =
+    "\"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"";
 const SEC_CH_UA_MOBILE: &str = "?0";
 const SEC_CH_UA_PLATFORM: &str = "\"Linux\"";
 const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
@@ -108,18 +113,19 @@ fn chrome_provider() -> CryptoProvider {
 
 /// TLS-конфигурация Chrome-профиля. Кешируется: сборка ClientConfig не должна
 /// повторяться на каждый запрос.
-fn chrome_tls_config() -> Arc<ClientConfig> {
+pub fn chrome_tls_config() -> Arc<ClientConfig> {
     static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
 
     CONFIG
         .get_or_init(|| {
-            let config: ClientConfig = ClientConfig::builder_with_provider(Arc::new(chrome_provider()))
-                .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-                .expect("ring provider supports TLS 1.2 and TLS 1.3")
-                .with_root_certificates(RootCertStore {
-                    roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-                })
-                .with_no_client_auth();
+            let config: ClientConfig =
+                ClientConfig::builder_with_provider(Arc::new(chrome_provider()))
+                    .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+                    .expect("ring provider supports TLS 1.2 and TLS 1.3")
+                    .with_root_certificates(RootCertStore {
+                        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+                    })
+                    .with_no_client_auth();
 
             let mut config: ClientConfig = config;
             // ureq — HTTP/1.1. Если объявить `h2`, сервер выберет HTTP/2,
@@ -144,6 +150,83 @@ pub fn agent_builder() -> AgentBuilder {
 /// Готовый агент с Chrome-профилем и без дополнительных политик.
 pub fn agent() -> Agent {
     agent_builder().build()
+}
+
+/// Профильная TLS-конфигурация для собственных туннелей (проверка
+/// доступности цели). Возвращает тот же ClientConfig, что и HTTP-агент.
+pub fn tls_config() -> Arc<ClientConfig> {
+    chrome_tls_config()
+}
+
+/// TLS-конфигурация для соединения **с самим прокси**.
+///
+/// HTTPS-прокси в списках заданы IP-адресом, а сертификат выписан на
+/// доменное имя: проверка имени по IP заведомо провалится, и все такие
+/// прокси будут отвергнуты. Проверять сертификат прокси бессмысленно ещё и
+/// потому, что подлинность цели проверяется вложенным TLS с обычным
+/// `tls_config`: подложный прокси не сможет подделать сертификат
+/// SteamGridDB и максимум откажется обслуживать CONNECT.
+pub fn tls_config_any_cert() -> Arc<ClientConfig> {
+    static CONFIG: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+
+    CONFIG
+        .get_or_init(|| {
+            let config: ClientConfig =
+                ClientConfig::builder_with_provider(Arc::new(chrome_provider()))
+                    .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
+                    .expect("ring provider supports TLS 1.2 and TLS 1.3")
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(AcceptAnyCertificate))
+                    .with_no_client_auth();
+
+            let mut config: ClientConfig = config;
+            config.alpn_protocols = vec![b"http/1.1".to_vec()];
+            config.enable_sni = true;
+            Arc::new(config)
+        })
+        .clone()
+}
+
+/// Проверяющий, принимающий любой сертификат. Используется только для
+/// внешнего TLS до прокси; цель внутри туннеля проверяется отдельно.
+#[derive(Debug)]
+struct AcceptAnyCertificate;
+
+impl ServerCertVerifier for AcceptAnyCertificate {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Ok(HandshakeSignatureValid::assertion())
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        chrome_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
 }
 
 /// Заголовки, которые Chrome отправляет независимо от типа запроса.

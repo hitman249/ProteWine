@@ -20,6 +20,14 @@ export type SettingsType = {
    * внутренней установки плагинов. Включено по умолчанию.
    */
   autoLayers: boolean,
+  /**
+   * Автопоиск прокси при провайдерских блокировках. Локальный SOCKS5
+   * поднимается на `proxy.port`. Выключение оставляет только прямой путь.
+   */
+  proxy: {
+    enabled: boolean,
+    port: number,
+  },
   plugins: {
     /**
      * Режим DXVK: выключено, обычная сборка или async-сборка. Один ключ
@@ -82,6 +90,17 @@ export default class Settings extends AbstractModule {
    */
   public isAutoLayers(): boolean {
     return this.get('autoLayers', true) as boolean;
+  }
+
+  /** Прокси-подсистема: по умолчанию включена. */
+  public isProxyEnabled(): boolean {
+    return this.get('proxy.enabled', true) as boolean;
+  }
+
+  public getProxyPort(): number {
+    const value: unknown = _.get(this.config, 'proxy.port', 11088);
+    const port: number = Number(value);
+    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 11088;
   }
 
   private async load(): Promise<void> {
@@ -253,6 +272,10 @@ export default class Settings extends AbstractModule {
       background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
       info: true,              // Блок информации о системе в правом верхнем углу
       autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
+      proxy: {
+        enabled: true,         // Автопоиск прокси при блокировках и локальный SOCKS5
+        port: 11088,           // ALL_PROXY=socks5h://127.0.0.1:11088
+      },
       plugins: {
         dxvk: DxvkModes.ENABLE, // Enable, Enable & Async (SAO/GPLALL) или Disable
         d7vk: false,

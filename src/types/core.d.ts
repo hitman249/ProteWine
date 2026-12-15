@@ -141,6 +141,56 @@ export type CoreWalkEntry = {path: string, kind: CoreWalkKind, size: number};
 export type CoreWalkOptions = {follow?: boolean};
 export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
 export type CoreFetchResponse = {status: number, headers: {[name: string]: string}, body: string};
+/**
+ * Прокси-подсистема: локальный SOCKS5 + автопоиск upstream'ов.
+ * `discovery` — человекочитаемое состояние сканера, `upstreams` — сколько
+ * точек в пуле (кеш + найденные в этом запуске).
+ */
+export type CoreProxyStartOptions = {
+  /** Каталог кеша: списки, пул и политика доменов. */
+  dir?: string,
+  /** Порт локального SOCKS5, по умолчанию 11088. */
+  port?: number,
+  /** Порог остановки сканирования, по умолчанию 10. */
+  minWorking?: number,
+  /** Потолок рабочих прокси, по умолчанию 48. */
+  maxWorking?: number,
+  /** Размер пачки опроса, по умолчанию 500. */
+  batchSize?: number,
+  /** Таймаут одной проверки, мс; по умолчанию 3000. */
+  probeTimeoutMs?: number,
+  /** Параллельных проверок, по умолчанию 500 (размер пачки). */
+  workers?: number,
+  /** Сколько часов живёт кеш списков, по умолчанию 12. */
+  listTtlHours?: number,
+};
+export type CoreProxyStatus = {
+  running: boolean,
+  address: string | null,
+  port: number,
+  upstreams: number,
+  external: boolean,
+  directDomains: number,
+  blockedDomains: number,
+  discovery: string,
+  batches: number,
+  probes: number,
+  added: number,
+  currentProtocol: string | null,
+};
+export type CoreProxyEnsureReport = {
+  target: string,
+  domain: string,
+  port: number,
+  /** ready — есть рабочий прокси; scanning — идёт поиск; failed — поиск исчерпан. */
+  state: 'ready' | 'scanning' | 'failed' | 'direct' | 'disabled' | 'invalid',
+  working: number,
+  external: boolean,
+};
+export type CoreProxyEnvReport = {
+  local: string | null,
+  variables: {[name: string]: string},
+};
 export type CoreSteamBuild = {
   appId: number,
   name: string,
@@ -298,6 +348,16 @@ export type CoreApi = {
     upload(url: string, field: string, path: string, contentType: string): Promise<boolean>,
     setDownloadLimit(bytesPerSecond: number): Promise<void>,
     setDnsServers(servers: string[]): void,
+  },
+  proxy: {
+    start(options?: CoreProxyStartOptions): Promise<CoreProxyStatus>,
+    stop(): Promise<CoreProxyStatus>,
+    status(): Promise<CoreProxyStatus>,
+    /** Запустить поиск для проблемного домена и подождать до `waitMs`. */
+    ensure(target: string, waitMs?: number): Promise<CoreProxyEnsureReport>,
+    /** Текущий маршрут URL: напрямую или через прокси. */
+    route(url: string): Promise<'direct' | 'proxy'>,
+    env(): Promise<CoreProxyEnvReport>,
   },
   image: {
     decode(bytes: Uint8Array): Promise<CoreDecodedImage>,

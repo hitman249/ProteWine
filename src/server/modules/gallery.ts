@@ -4,6 +4,7 @@ import type AppFolders from './app-folders';
 import type FileSystem from './file-system';
 import Utils from '../helpers/utils';
 import Resizer from '../helpers/resizer';
+import type {CoreFetchResponse} from '../../types/core';
 
 export type ImageType = {
   url: string,
@@ -67,9 +68,13 @@ export default class Gallery extends AbstractModule {
   }
 
   private async request<T>(path: string): Promise<T[]> {
-    const response = await core.net.fetch(`${API}${path}`, {
-      headers: {'Authorization': `Bearer ${TOKEN}`},
-    });
+    const headers: {[key: string]: string} = {
+      'Authorization': `Bearer ${TOKEN}`,
+      'Accept': 'application/json',
+    };
+    // Через Network, а не напрямую core.net.fetch: Network ждёт готовности
+    // прокси и повторяет запрос, если SteamGridDB заблокирован провайдером.
+    const response: CoreFetchResponse = await this.network.fetch(`${API}${path}`, headers);
 
     if (response.status < 200 || response.status >= 300) {
       return [];

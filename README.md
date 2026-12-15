@@ -146,6 +146,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Keep separate settings for every game, including its own arguments and graphics options.
 - Create desktop, application-menu and Steam shortcuts.
 - Edit the Windows registry in a built-in editor without Wine's `regedit`.
+- Keep downloads working behind provider blocks: a local SOCKS5 + automatic proxy discovery (HTTPS → HTTP → SOCKS5 → SOCKS4) with load balancing and failover.
 - Save reusable layers of a prepared Windows environment.
 - Keep game saves in a separate folder, so resetting the Windows environment does not delete them.
 - Update ProteWine itself and the graphics components from the `Updates` section.

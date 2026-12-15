@@ -33,6 +33,7 @@ import RegistryEditor from './modules/registry';
 import Layers from './modules/layers';
 import WineAddons from './modules/wine-addons';
 import SystemInfo from './modules/system-info';
+import Proxy from './modules/proxy';
 import type {Resolution} from './modules/monitor';
 
 export interface AppHost {
@@ -68,6 +69,7 @@ export class App {
   private readonly MONITOR: Monitor;
   private readonly KERNELS: Kernels;
   private readonly SETTINGS: Settings;
+  private readonly PROXY: Proxy;
   private readonly LINK_INFO: LinkInfo;
   private readonly TASKS: Tasks;
   private readonly GAMES: Games;
@@ -101,6 +103,9 @@ export class App {
     this.NATIVE_KEYBOARD = new NativeKeyboard(this.COMMAND, this.MONITOR);
     this.KERNELS = new Kernels(this.SYSTEM, this);
     this.SETTINGS = new Settings(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.SYSTEM);
+    /** Прокси стартует после загрузки настроек: порт и включение берутся из `settings.json`. */
+    this.PROXY = new Proxy(this.APP_FOLDERS, this.SETTINGS);
+    this.NETWORK.setProxy(this.PROXY);
     this.WINE_ADDONS = new WineAddons(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS, this.KERNELS);
     this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.KERNELS);
     this.TASKS = new Tasks(this.COMMAND, this.KERNELS, this.FILE_SYSTEM, this);
@@ -126,6 +131,7 @@ export class App {
       this.MONITOR,
       this.KERNELS,
       this.SETTINGS,
+      this.PROXY,
       this.WINE_ADDONS,
       this.LINK_INFO,
       this.TASKS,
@@ -374,6 +380,10 @@ export class App {
 
   public getGallery(): Gallery {
     return this.GALLERY;
+  }
+
+  public getProxy(): Proxy {
+    return this.PROXY;
   }
 
   public getWineTricks(): WineTricks {

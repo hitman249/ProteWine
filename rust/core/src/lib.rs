@@ -10,6 +10,7 @@ pub mod hash;
 pub mod image;
 pub mod net;
 pub mod os;
+pub mod proxy;
 pub mod path;
 pub mod process;
 pub mod registry;
