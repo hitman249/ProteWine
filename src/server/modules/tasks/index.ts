@@ -30,6 +30,8 @@ import type {LayerSaveOptions} from '../layers';
  */
 export type KernelRunOptions = {
   autoLayer?: boolean,
+  /** Заголовок будущего автослоя (для Winetricks — имя устанавливаемого пакета). */
+  layerTitle?: string,
 };
 
 export default class Tasks extends AbstractModule {
@@ -198,7 +200,7 @@ export default class Tasks extends AbstractModule {
     }
 
     return await this.enqueueAutoLayer((): Promise<WatchProcess> => {
-      return this.runKernelWithAutoLayer(cmd, operation, session, env);
+      return this.runKernelWithAutoLayer(cmd, operation, session, env, options);
     });
   }
 
@@ -238,6 +240,7 @@ export default class Tasks extends AbstractModule {
     operation: KernelOperation,
     session: SessionType,
     env: EnvType,
+    options: KernelRunOptions = {},
   ): Promise<WatchProcess> {
     const settings = this.app.getSettings();
     const layers = this.app.getLayers();
@@ -286,8 +289,13 @@ export default class Tasks extends AbstractModule {
       return process;
     }
 
+    // Один запуск Winetricks ставит один пакет, поэтому имя пакета и есть
+    // заголовок будущего слоя (например, `dinput`). Явный `layerTitle`
+    // приоритетнее, команда — запасной источник для Winetricks.
+    const layerTitle: string = (options.layerTitle ?? (KernelOperation.WINETRICKS === operation ? cmd : '')).trim();
+    const layerOptions: LayerSaveOptions = layerTitle ? {dropEmpty: true, title: layerTitle} : {dropEmpty: true};
     const afterTask: LayersTask = await this.startLayerTask();
-    const afterProcess: WatchProcess = await afterTask.makeLayer({dropEmpty: true});
+    const afterProcess: WatchProcess = await afterTask.makeLayer(layerOptions);
 
     await afterProcess.wait();
 

@@ -17,6 +17,7 @@ import type {SettingsType} from '../../server/modules/settings';
 import type {RegistryValueKind} from '../../server/modules/registry';
 import type {CoreRegistryQueryReport} from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
+import type {ProxyStatus} from '../../server/modules/proxy';
 import type {ConfigType} from '../../server/modules/games/config';
 import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
@@ -201,7 +202,7 @@ class KernelApi {
   }
 
   public async winetricks(cmd: string): Promise<void> {
-    await app.getTasks().kernel(cmd, KernelOperation.WINETRICKS, SessionType.RUN, {}, {autoLayer: true});
+    await app.getTasks().kernel(cmd, KernelOperation.WINETRICKS, SessionType.RUN, {}, {autoLayer: true, layerTitle: cmd});
   }
 
   public async config(): Promise<void> {
@@ -510,6 +511,11 @@ class SystemInfoApi {
 
   public async get(): Promise<SystemInfoType> {
     return app.getSystemInfo().get();
+  }
+
+  /** Живое состояние прокси: только его карточка обновляет чаще полного снимка. */
+  public async getProxy(): Promise<ProxyStatus> {
+    return app.getProxy().getStatus();
   }
 }
 

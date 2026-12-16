@@ -528,8 +528,19 @@ fn register_window_functions<'js>(
     action(ctx, &gpui, "minimizeWindow", engine.clone(), |engine, id| engine.minimize_window(id))?;
     action(ctx, &gpui, "zoomWindow", engine.clone(), |engine, id| engine.zoom_window(id))?;
     action(ctx, &gpui, "toggleFullscreen", engine.clone(), |engine, id| engine.toggle_fullscreen(id))?;
+    action(ctx, &gpui, "exitFullscreenToWindowed", engine.clone(), |engine, id| engine.exit_fullscreen_to_windowed(id))?;
     action(ctx, &gpui, "blur", engine.clone(), |engine, id| engine.blur(id))?;
     action(ctx, &gpui, "closeWindow", engine.clone(), |engine, id| engine.close_window(id))?;
+
+    gpui.set(
+        "isFullscreen",
+        Function::new(ctx.clone(), {
+            let engine = engine.clone();
+            move |ctx: Ctx<'_>, id: f64| -> rquickjs::Result<bool> {
+                engine.is_fullscreen(id as u64).map_err(|error| throw(&ctx, error))
+            }
+        })?,
+    )?;
 
     gpui.set(
         "focusElement",

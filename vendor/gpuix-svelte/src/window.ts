@@ -49,6 +49,11 @@ export const activate_window = (): void => win()?.activateWindow?.();
 export const minimize_window = (): void => win()?.minimizeWindow?.();
 export const zoom_window = (): void => win()?.zoomWindow?.();
 export const toggle_fullscreen = (): void => win()?.toggleFullscreen?.();
+/** Esc из fullscreen: снять fullscreen и maximize, вернуть окно в оконный режим. */
+export const exit_fullscreen_to_windowed = (): void => win()?.exitFullscreenToWindowed?.();
+/** Текущее состояние fullscreen; null, когда окна уже нет. */
+export const is_fullscreen = (): boolean | null =>
+	read_native((native: Native) => (native as WindowNative).isFullscreen?.() ?? false);
 export const blur = (): void => win()?.blur?.();
 
 export function focus_element(node: { nativeId?: number | null } | null | undefined): void {

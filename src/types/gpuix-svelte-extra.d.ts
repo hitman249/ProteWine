@@ -35,4 +35,10 @@ declare module 'gpuix-svelte' {
 
   /** Идёт ли хоть одна кадровая анимация: от этого зависит запрос следующего кадра. */
   export function animations_running(): boolean;
+
+  /** Esc из fullscreen: снять fullscreen и maximize, вернуть окно в оконный режим. */
+  export function exit_fullscreen_to_windowed(): void;
+
+  /** Текущее состояние fullscreen; `null`, когда окно уже закрыто. */
+  export function is_fullscreen(): boolean | null;
 }

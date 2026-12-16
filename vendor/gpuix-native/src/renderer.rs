@@ -352,6 +352,10 @@ enum UiCommand {
     MinimizeWindow,
     ZoomWindow,
     ToggleFullscreen,
+    ExitFullscreenToWindowed,
+    IsFullscreen {
+        response: SyncSender<bool>,
+    },
     SetWindowTitle(String),
     UpdateApp(Box<dyn FnOnce(&mut gpui::App) + Send>),
     RegisterFont {
@@ -416,6 +420,23 @@ async fn run_ui_commands(
             UiCommand::ToggleFullscreen => {
                 window.update(cx, |_view, window, _cx| window.toggle_fullscreen())
             }
+            UiCommand::ExitFullscreenToWindowed => window.update(cx, |view, window, cx| {
+                if window.is_fullscreen() {
+                    // Авто-fullscreen по maximize не должен включиться снова,
+                    // пока окно не вернулось в обычное оконное состояние.
+                    view.windowed_requested = true;
+                    window.toggle_fullscreen();
+                }
+                if window.is_maximized() {
+                    view.windowed_requested = true;
+                    window.zoom_window();
+                }
+                cx.notify();
+                window.refresh();
+            }),
+            UiCommand::IsFullscreen { response } => window.update(cx, |_view, window, _cx| {
+                response.send(window.is_fullscreen()).ok();
+            }),
             UiCommand::SetWindowTitle(title) => window.update(cx, move |view, window, cx| {
                 view.window_title = title;
                 cx.notify();
@@ -743,6 +764,14 @@ impl GpuixRenderer {
                                 }
                             };
 
+                            // Первый render ещё не случился: подписка ставится
+                            // сразу после создания окна, до кадрового цикла.
+                            window
+                                .update(cx, |view, window, cx| {
+                                    view.install_bounds_observer(window, cx);
+                                })
+                                .ok();
+
                             cx.spawn(async move |cx| {
                                 run_ui_commands(command_receiver, window, cx).await;
                             })
@@ -1006,6 +1035,53 @@ impl GpuixRenderer {
         Err(Error::from_reason(
             "The production GPUIX renderer does not support this operating system",
         ))
+    }
+
+    /// Esc из fullscreen: снять fullscreen и maximize, вернуть окно в оконный режим.
+    pub fn exit_fullscreen_to_windowed(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        return update_window(|_view, window, _cx| {
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+            if window.is_maximized() {
+                window.zoom_window();
+            }
+        });
+
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+        return self.send_ui_command(UiCommand::ExitFullscreenToWindowed);
+
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "freebsd"
+        )))]
+        Err(Error::from_reason(
+            "The production GPUIX renderer does not support this operating system",
+        ))
+    }
+
+    /// Текущее состояние fullscreen окна.
+    pub fn is_fullscreen(&self) -> Result<bool> {
+        #[cfg(target_os = "macos")]
+        return update_window(|_view, window, _cx| window.is_fullscreen());
+
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+        {
+            let (response, receiver) = sync_channel(1);
+            self.send_ui_command(UiCommand::IsFullscreen { response })?;
+            return recv_ui_response(receiver, "the fullscreen state query");
+        }
+
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "freebsd"
+        )))]
+        Ok(false)
     }
 
     pub fn set_window_title(&self, title: String) -> Result<()> {
@@ -2064,6 +2140,15 @@ pub struct GpuixView {
     /// What `onLayout` and `onScrollChange` last reported, for the elements that
     /// have the listener. Shared with the paint closures that compare against it.
     paint_reports: SharedPaintReports,
+    /// Пользователь вышел из fullscreen на Esc. Пока окно не стало обычным
+    /// оконным, авто-вход по maximize подавлен, иначе Esc возвращал бы в него.
+    windowed_requested: bool,
+    /// Подписка на изменение границ окна зарегистрирована один раз.
+    bounds_observer_installed: bool,
+    /// Разрешение авто-входа в fullscreen по maximize. Окно, открытое сразу
+    /// maximized, не переводим в fullscreen, пока оно не побывало оконным:
+    /// иначе `--fullscreen` и авто-вход могли сработать дважды.
+    auto_fullscreen_ready: bool,
 }
 
 #[derive(Default)]
@@ -2394,6 +2479,52 @@ impl GpuixView {
             clock: crate::host_paint::HostClock::new(),
             highlights: HashMap::new(),
             paint_reports: SharedPaintReports::default(),
+            windowed_requested: false,
+            bounds_observer_installed: false,
+            auto_fullscreen_ready: false,
+        }
+    }
+
+    /// Подписка на maximize: развёрнутое окно должно открываться в настоящем
+    /// fullscreen, а Esc возвращает его в оконный режим.
+    pub(crate) fn install_bounds_observer(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.bounds_observer_installed {
+            return;
+        }
+        self.bounds_observer_installed = true;
+        self.auto_fullscreen_ready = !window.is_maximized();
+        cx.observe_window_bounds(window, |view, window, _cx| {
+            view.on_window_bounds(window);
+        })
+        .detach();
+    }
+
+    fn on_window_bounds(&mut self, window: &mut gpui::Window) {
+        let maximized: bool = window.is_maximized();
+        let fullscreen: bool = window.is_fullscreen();
+
+        if self.windowed_requested {
+            // Пока окно ещё maximized/fullscreen, не входим обратно; сброс —
+            // только когда оно действительно вернулось в оконный режим.
+            if !maximized && !fullscreen {
+                self.windowed_requested = false;
+                self.auto_fullscreen_ready = true;
+            }
+            return;
+        }
+
+        if !maximized && !fullscreen {
+            self.auto_fullscreen_ready = true;
+            return;
+        }
+
+        if self.auto_fullscreen_ready && maximized && !fullscreen {
+            self.auto_fullscreen_ready = false;
+            window.toggle_fullscreen();
         }
     }
 

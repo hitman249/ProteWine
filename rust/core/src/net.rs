@@ -38,6 +38,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// а не всего тела ответа. Медленная закачка большого файла с постоянным
 /// притоком байтов им не обрывается; обрывается только реально мёртвый поток.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Потолок одного `fetch`. API-ответы маленькие; если соединение принято, но
+/// сервер молчит, запрос обязан завершиться ошибкой, а не ждать минутами.
+const FETCH_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Общий бюджет `fetch` вместе с поиском прокси и повтором через него.
+const FETCH_BUDGET: Duration = Duration::from_secs(60);
 /// Сколько попыток без единого прочитанного байта допускается подряд.
 /// Как только байты снова пошли, счётчик сбрасывается: обрыв на середине
 /// возобновляется с текущего смещения, а не с нуля.
@@ -77,16 +82,31 @@ pub fn set_download_limit(bytes_per_second: u64) {
 /// Через локальный сервер ходим только для проблемных доменов и
 /// пользовательского прокси. Прямой путь не тратит лишний хоп и остаётся
 /// быстрым для GitHub/CDN, которые не фильтруются.
-fn agent_for(ignore_cert: bool, route: Route) -> Agent {
+fn agent_for(ignore_cert: bool, route: Route, overall: Option<Duration>) -> Agent {
     // rustls в ureq проверяет сертификаты; ignore_cert принимается API,
     // но не отключает проверку — это осознанное ограничение первой версии.
     if ignore_cert {
         log::warn!("net: ignoreCert is not supported by the rustls transport, verifying anyway");
     }
 
+    // `timeout` у ureq покрывает весь запрос, включая чтение тела, но не DNS:
+    // DNS ограничен резолвером http-profile. Для fetch бюджет ограничивает и
+    // одиночный запрос; для download общий таймаут недопустим — большой файл
+    // качается дольше, там важны connect/read.
+    let (connect, read) = match overall {
+        Some(budget) => (
+            CONNECT_TIMEOUT.min(budget).max(Duration::from_millis(1)),
+            READ_TIMEOUT.min(budget).max(Duration::from_millis(1)),
+        ),
+        None => (CONNECT_TIMEOUT, READ_TIMEOUT),
+    };
     let builder = agent_builder()
-        .timeout_connect(CONNECT_TIMEOUT)
-        .timeout_read(READ_TIMEOUT);
+        .timeout_connect(connect)
+        .timeout_read(read);
+    let builder = match overall {
+        Some(budget) => builder.timeout(budget.max(Duration::from_millis(1))),
+        None => builder,
+    };
 
     if route == Route::Proxy
         && let Some(local) = proxy::local_socks_url()
@@ -101,16 +121,22 @@ fn agent_for(ignore_cert: bool, route: Route) -> Agent {
 }
 
 fn agent(ignore_cert: bool) -> Agent {
-    agent_for(ignore_cert, Route::Direct)
+    agent_for(ignore_cert, Route::Direct, None)
 }
 
 pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse> {
     let mut route = proxy::route_for_url(url);
     let mut wait_done = false;
     let mut direct_failed = false;
+    let deadline = Instant::now() + FETCH_BUDGET;
 
     for attempt in 1..=3 {
-        match fetch_once(url, options, route) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(anyhow::anyhow!("fetch {url}: deadline exceeded"));
+        }
+
+        match fetch_once(url, options, route, remaining.min(FETCH_ATTEMPT_TIMEOUT)) {
             Ok(response) => {
                 if route == Route::Proxy && direct_failed && !is_suspicious_status(response.status)
                 {
@@ -128,7 +154,10 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
                         route = Route::Proxy;
                         direct_failed = true;
                         if !wait_done {
-                            proxy::wait_for_url(url, PROXY_RETRY_WAIT);
+                            proxy::wait_for_url(
+                                url,
+                                PROXY_RETRY_WAIT.min(deadline.saturating_duration_since(Instant::now())),
+                            );
                             wait_done = true;
                         }
                         continue;
@@ -138,7 +167,7 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
                 return Ok(response);
             }
             Err(error) => {
-                if attempt >= 3 {
+                if attempt >= 3 || deadline.saturating_duration_since(Instant::now()).is_zero() {
                     return Err(error);
                 }
 
@@ -158,7 +187,10 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
                     route = Route::Proxy;
                     direct_failed = true;
                     if !wait_done {
-                        proxy::wait_for_url(url, PROXY_RETRY_WAIT);
+                        proxy::wait_for_url(
+                            url,
+                            PROXY_RETRY_WAIT.min(deadline.saturating_duration_since(Instant::now())),
+                        );
                         wait_done = true;
                     }
                     continue;
@@ -177,8 +209,13 @@ pub fn fetch(url: &str, options: &FetchOptions) -> anyhow::Result<FetchResponse>
     Err(anyhow::anyhow!("fetch {url}: retries exhausted"))
 }
 
-fn fetch_once(url: &str, options: &FetchOptions, route: Route) -> anyhow::Result<FetchResponse> {
-    let agent = agent_for(options.ignore_cert, route);
+fn fetch_once(
+    url: &str,
+    options: &FetchOptions,
+    route: Route,
+    budget: Duration,
+) -> anyhow::Result<FetchResponse> {
+    let agent = agent_for(options.ignore_cert, route, Some(budget));
     let method = if options.method.is_empty() {
         "GET".to_string()
     } else {
@@ -306,7 +343,7 @@ fn download_stream(
     route: Route,
     progress: &mut dyn FnMut(Progress),
 ) -> anyhow::Result<()> {
-    let agent = agent_for(ignore_cert, route);
+    let agent = agent_for(ignore_cert, route, None);
 
     if let Some(parent) = Path::new(dest).parent() {
         std::fs::create_dir_all(parent)?;

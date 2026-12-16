@@ -7,6 +7,8 @@ import type {VulkanInfo} from './driver';
 import type Kernels from './kernels';
 import type {RunnerInfo} from './kernels';
 import type Plugins from './plugins';
+import type Proxy from './proxy';
+import type {ProxyStatus} from './proxy';
 
 export type SystemInfoType = {
   cpu: CpuInfo,
@@ -22,6 +24,8 @@ export type SystemInfoType = {
   gxvk: string,
   vkd3d: string,
   runner: RunnerInfo,
+  /** Состояние прокси-подсистемы: активирована ли и сколько upstream'ов живо. */
+  proxy: ProxyStatus,
 };
 
 /** Общий контракт плагина, у которого карточка читает версию. */
@@ -44,14 +48,16 @@ export default class SystemInfo extends AbstractModule {
   private readonly driver: Driver;
   private readonly kernels: Kernels;
   private readonly plugins: Plugins;
+  private readonly proxy: Proxy;
 
-  constructor(system: System, driver: Driver, kernels: Kernels, plugins: Plugins) {
+  constructor(system: System, driver: Driver, kernels: Kernels, plugins: Plugins, proxy: Proxy) {
     super();
 
     this.system = system;
     this.driver = driver;
     this.kernels = kernels;
     this.plugins = plugins;
+    this.proxy = proxy;
   }
 
   public async init(): Promise<any> {
@@ -59,7 +65,7 @@ export default class SystemInfo extends AbstractModule {
 
   public async get(): Promise<SystemInfoType> {
     const plugins: Plugins = this.plugins;
-    const [cpu, ram, vulkan, opengl, ntsync, dxvk, d7vk, gxvk, vkd3d, runner, vram]: [
+    const [cpu, ram, vulkan, opengl, ntsync, dxvk, d7vk, gxvk, vkd3d, runner, vram, proxy]: [
       CpuInfo,
       Ram | undefined,
       VulkanInfo,
@@ -71,6 +77,7 @@ export default class SystemInfo extends AbstractModule {
       string,
       RunnerInfo,
       number,
+      ProxyStatus,
     ] = await Promise.all([
       this.safe('cpu', this.system.getCpuInfo(), {name: '', cores: 0, threads: 0, frequencyMHz: 0}),
       this.safe('ram', this.system.getRam(), undefined),
@@ -83,6 +90,20 @@ export default class SystemInfo extends AbstractModule {
       this.safe('vkd3d', this.getPluginVersion(plugins.getVkd3dProton()), ''),
       this.safe('runner', this.kernels.getRunnerInfo(), {name: '', version: ''}),
       this.safe('vram', this.driver.getVram(), 0),
+      this.safe('proxy', this.proxy.getStatus(), {
+        running: false,
+        address: null,
+        port: 0,
+        upstreams: 0,
+        external: false,
+        directDomains: 0,
+        blockedDomains: 0,
+        discovery: 'disabled',
+        batches: 0,
+        probes: 0,
+        added: 0,
+        currentProtocol: null,
+      }),
     ]);
 
     // `free` может отсутствовать: тогда объём памяти неизвестен, а не нулевой.
@@ -109,6 +130,7 @@ export default class SystemInfo extends AbstractModule {
       gxvk,
       vkd3d,
       runner,
+      proxy,
     };
   }
 

@@ -1,7 +1,7 @@
 import {render, toggle_fullscreen} from 'gpuix-svelte';
 import App from './src/client/App.svelte';
 import type {GpuixEvent} from 'gpuix-svelte';
-import {bootstrap} from './src/setup.ts';
+import {bootstrap, WINDOW_HEIGHT, WINDOW_WIDTH} from './src/setup.ts';
 import {client} from './src/client/modules/runtime.ts';
 
 const app_options = {
@@ -15,8 +15,10 @@ const boot = await bootstrap();
 
 render(App, {
   title: 'ProteWine',
-  width: 1280,
-  height: 720,
+  width: WINDOW_WIDTH,
+  height: WINDOW_HEIGHT,
+  minWidth: WINDOW_WIDTH,
+  minHeight: WINDOW_HEIGHT,
   tabNavigation: false,
   titlebar: boot?.fullscreen ? false : 'auto',
   app: app_options,

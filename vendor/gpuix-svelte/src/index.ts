@@ -34,6 +34,8 @@ export {
 	minimize_window,
 	zoom_window,
 	toggle_fullscreen,
+	exit_fullscreen_to_windowed,
+	is_fullscreen,
 	read_native,
 	blur,
 	focus_element,

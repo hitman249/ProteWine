@@ -1279,6 +1279,8 @@ pub struct Window {
     pub(crate) button_layout_observers: SubscriberSet<(), AnyObserver>,
     active: Rc<Cell<bool>>,
     hovered: Rc<Cell<bool>>,
+    /// Окно свёрнуто. В отличие от `active`, это пауза отрисовки, а не фокус.
+    minimized: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
@@ -1525,6 +1527,7 @@ impl Window {
         let invalidator = WindowInvalidator::new(handle.window_id());
         let active = Rc::new(Cell::new(platform_window.is_active()));
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
+        let minimized = Rc::new(Cell::new(platform_window.is_minimized()));
         let needs_present = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
@@ -1638,15 +1641,11 @@ impl Window {
             let mut cx = cx.to_async();
             let invalidator = invalidator.clone();
             let active = active.clone();
+            let minimized = minimized.clone();
             let needs_present = needs_present.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
-            // Пауза рендера в неактивном окне. Один кадр после смены фокуса
-            // и первый кадр окна всё же рисуем: нужно погасить фокусные стили
-            // и снять анимационные таймеры, иначе окно останется пустым.
-            let mut was_active = active.get();
-            let mut drawn_once = false;
             move |request_frame_options| {
                 #[cfg(feature = "profiler")]
                 let _foreground_turn = profiler::journal::foreground_turn();
@@ -1670,15 +1669,15 @@ impl Window {
                     deferred_force_render |= request_frame_options.force_render;
                     return;
                 }
-                // Полная пауза рендера, пока окно не в фокусе. Разрешены
-                // только первый кадр, обязательная презентация платформы и
-                // один переходный кадр после потери фокуса. Dirty-состояние
-                // и next_frame_callbacks при паузе не трогаем: они дождутся
-                // активации окна.
+                // Пауза рендера только у свёрнутого окна. Потеря фокуса
+                // больше не останавливает кадры: фон в неактивном окне гасит
+                // `background::wave_background`, а прогресс скачивания и
+                // анимации обязаны продолжать обновляться.
                 let is_active = active.get();
+                let is_minimized = minimized.get();
                 let must_present =
                     request_frame_options.require_presentation || needs_present.get();
-                if !is_active && !must_present && !was_active && drawn_once {
+                if is_minimized && !must_present {
                     return;
                 }
 
@@ -1789,11 +1788,6 @@ impl Window {
                     invalidator.wake_platform();
                 }
 
-                // После разрешённого кадра окно может уйти в паузу до
-                // следующей активации; `drawn_once` фиксирует, что контент
-                // уже есть и его нужно сохранить, а не перерисовывать.
-                drawn_once = true;
-                was_active = is_active;
             }
         }));
         invalidator.set_platform_waker(platform_window.frame_waker());
@@ -1843,6 +1837,23 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, cx| {
                         window.active_status_changed(active, cx)
+                    })
+                    .log_err();
+            }
+        }));
+        platform_window.on_minimized_status_change(Box::new({
+            let mut cx = cx.to_async();
+            move |is_minimized| {
+                handle
+                    .update(&mut cx, |_, window, cx| {
+                        window.minimized.set(is_minimized);
+                        if !is_minimized {
+                            // Разворот из свёрнутого состояния обязан вернуть
+                            // кадры: dirty-флаг мог накопиться за время паузы.
+                            window.bounds_changed(cx);
+                            window.platform_window.schedule_frame();
+                            window.invalidator.wake_platform();
+                        }
                     })
                     .log_err();
             }
@@ -1988,6 +1999,7 @@ impl Window {
             button_layout_observers: SubscriberSet::new(),
             active,
             hovered,
+            minimized,
             needs_present,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
@@ -2680,6 +2692,11 @@ impl Window {
     /// Returns whether this window is focused by the operating system (receiving key events).
     pub fn is_window_active(&self) -> bool {
         self.active.get()
+    }
+
+    /// Возвращает `true`, если окно свёрнуто (X11 `_NET_WM_STATE_HIDDEN`).
+    pub fn is_window_minimized(&self) -> bool {
+        self.minimized.get()
     }
 
     /// Returns whether this window is considered to be the window

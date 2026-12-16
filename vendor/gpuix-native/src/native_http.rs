@@ -20,6 +20,8 @@ use http_profile::{ChromeRequestKind, CHROME_USER_AGENT};
 use ureq::Agent;
 
 /// Без таймаута оборванный ответ держал бы строку списка в заглушке вечно.
+/// DNS ограничен резолвером http-profile, поэтому общий таймаут реально
+/// покрывает весь запрос, включая ожидание имени.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Предел переходов по умолчанию: у CDN картинок их обычно не больше двух.
 const DEFAULT_REDIRECT_LIMIT: u32 = 5;
@@ -35,7 +37,9 @@ impl UreqHttpClient {
     pub fn new() -> Self {
         Self {
             user_agent: http::HeaderValue::from_static(USER_AGENT),
-            agent: http_profile::agent_builder()
+            // `asset_agent_builder` добавляет локальный SOCKS5 из прокси-
+            // подсистемы: иначе CDN картинок галереи ходит напрямую и висит.
+            agent: http_profile::asset_agent_builder()
                 .timeout(REQUEST_TIMEOUT)
                 .redirects(DEFAULT_REDIRECT_LIMIT)
                 .build(),
@@ -105,7 +109,7 @@ fn fetch(
     let agent = if redirect_limit == DEFAULT_REDIRECT_LIMIT {
         agent.clone()
     } else {
-        http_profile::agent_builder()
+        http_profile::asset_agent_builder()
             .timeout(REQUEST_TIMEOUT)
             .redirects(redirect_limit)
             .build()

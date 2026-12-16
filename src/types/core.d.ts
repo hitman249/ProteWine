@@ -258,6 +258,10 @@ export type CoreGpuiApi = {
   minimizeWindow(id: number): void,
   zoomWindow(id: number): void,
   toggleFullscreen(id: number): void,
+  /** Esc из fullscreen: снять fullscreen и maximize, вернуть окно в оконный режим. */
+  exitFullscreenToWindowed(id: number): void,
+  /** Текущее состояние fullscreen окна. */
+  isFullscreen(id: number): boolean,
   blur(id: number): void,
   closeWindow(id: number): void,
   focusElement(id: number, elementId: number): void,

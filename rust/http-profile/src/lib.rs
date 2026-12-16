@@ -19,8 +19,12 @@
 //! воспроизвести не может: порядок расширений задан реализацией. Здесь
 //! совпадают те параметры, которыми можно управлять через публичный API.
 
+use std::collections::HashMap;
+use std::io;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::sync::{Arc, OnceLock};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::cipher_suite::{
@@ -35,7 +39,7 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
     ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme, SupportedCipherSuite,
 };
-use ureq::{Agent, AgentBuilder, Request};
+use ureq::{Agent, AgentBuilder, Proxy, Request};
 
 /// Браузерный User-Agent. Версия должна совпадать с `Sec-CH-UA` ниже:
 /// расхождение — заметный признак подделки.
@@ -66,11 +70,66 @@ pub enum ChromeRequestKind {
     Image,
 }
 
+/// Сколько ждём системный DNS. `ToSocketAddrs` умеет висеть вечно на poisoned
+/// DNS у провайдера, а весь HTTP-запрос иначе ждал бы имя без границы.
+const DNS_TIMEOUT: Duration = Duration::from_secs(5);
+/// Кеш имён: картинки галереи идут на один CDN десятками, повторный getaddrinfo
+/// для каждого из них не нужен.
+const DNS_TTL: Duration = Duration::from_secs(60);
+
 /// Резолвер ставит IPv4 раньше IPv6. `ToSocketAddrs` порядок не гарантирует,
 /// а getaddrinfo в сети без IPv6-маршрута может отдать IPv6 первым.
-pub fn ipv4_first(netloc: &str) -> std::io::Result<Vec<SocketAddr>> {
-    let addresses: Vec<SocketAddr> = ToSocketAddrs::to_socket_addrs(netloc)?.collect();
-    Ok(sort_ipv4_first(addresses))
+///
+/// Резолв вынесен в поток: системный вызов нельзя прервать по таймауту, но
+/// результат можно не ждать дольше `DNS_TIMEOUT`.
+pub fn ipv4_first(netloc: &str) -> io::Result<Vec<SocketAddr>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>> = OnceLock::new();
+
+    let key = netloc.to_string();
+    {
+        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let guard = cache.lock().unwrap();
+        if let Some((at, addresses)) = guard.get(&key)
+            && at.elapsed() < DNS_TTL
+        {
+            return Ok(addresses.clone());
+        }
+    }
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let resolver_host = key.clone();
+    let spawned = std::thread::Builder::new()
+        .name("http-dns".to_string())
+        .spawn(move || {
+            let result = ToSocketAddrs::to_socket_addrs(resolver_host.as_str())
+                .map(|addresses| sort_ipv4_first(addresses.collect()));
+            let _ = sender.send(result);
+        });
+
+    if let Err(error) = spawned {
+        return Err(io::Error::other(format!("dns thread: {error}")));
+    }
+
+    let addresses = match receiver.recv_timeout(DNS_TIMEOUT) {
+        Ok(result) => result?,
+        Err(RecvTimeoutError::Timeout) => {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("dns timeout for {netloc}"),
+            ));
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            return Err(io::Error::other("dns resolver disconnected"));
+        }
+    };
+
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    cache
+        .lock()
+        .unwrap()
+        .insert(key, (Instant::now(), addresses.clone()));
+
+    Ok(addresses)
 }
 
 /// Вынесено отдельно, чтобы порядок можно было проверить тестом без DNS.
@@ -138,6 +197,18 @@ pub fn chrome_tls_config() -> Arc<ClientConfig> {
         .clone()
 }
 
+/// Локальный SOCKS5, через который GPUI-транспорт тянет удалённые ассеты.
+/// `core.proxy.start()` выставляет его после bind; `stop()` снимает.
+static ASSET_PROXY: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_asset_proxy(url: Option<String>) {
+    *ASSET_PROXY.lock().unwrap() = url;
+}
+
+fn asset_proxy() -> Option<String> {
+    ASSET_PROXY.lock().unwrap().clone()
+}
+
 /// Строитель агента с Chrome-профилем. Вызывающий добавляет свои таймауты и
 /// лимит редиректов: у core.net и GPUI-транспорта они разные.
 pub fn agent_builder() -> AgentBuilder {
@@ -145,6 +216,22 @@ pub fn agent_builder() -> AgentBuilder {
         .user_agent(CHROME_USER_AGENT)
         .resolver(ipv4_first)
         .tls_config(chrome_tls_config())
+}
+
+/// Агент для удалённых `img` GPUI: при живом локальном SOCKS5 идёт через него,
+/// чтобы заблокированный CDN картинок попадал в прокси-политику и пул, а не
+/// висел напрямую.
+pub fn asset_agent_builder() -> AgentBuilder {
+    let builder = agent_builder();
+
+    let Some(url) = asset_proxy() else {
+        return builder;
+    };
+
+    match Proxy::new(&url) {
+        Ok(proxy) => builder.proxy(proxy),
+        Err(_) => builder,
+    }
 }
 
 /// Готовый агент с Chrome-профилем и без дополнительных политик.

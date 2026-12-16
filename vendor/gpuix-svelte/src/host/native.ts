@@ -130,6 +130,8 @@ interface CoreGpuiApi {
 	minimizeWindow(id: number): void;
 	zoomWindow(id: number): void;
 	toggleFullscreen(id: number): void;
+	exitFullscreenToWindowed(id: number): void;
+	isFullscreen(id: number): boolean;
 	blur(id: number): void;
 	closeWindow(id: number): void;
 	focusElement(id: number, elementId: number): void;
@@ -244,6 +246,15 @@ export class GpuixRenderer {
 
 	toggleFullscreen(): void {
 		runtime_core.gpui.toggleFullscreen(this.id);
+	}
+
+	/** Выйти из fullscreen/maximize в обычный оконный режим (Esc). */
+	exitFullscreenToWindowed(): void {
+		runtime_core.gpui.exitFullscreenToWindowed(this.id);
+	}
+
+	isFullscreen(): boolean {
+		return runtime_core.gpui.isFullscreen(this.id);
 	}
 
 	blur(): void {

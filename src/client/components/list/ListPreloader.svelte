@@ -144,8 +144,28 @@
     }
   });
 
+  /**
+   * Перезагрузка данных пункта не должна оставлять старую прокрутку:
+   * `refresh_inner_list()` меняет `items`, но `scrollIndent` остаётся от
+   * прежнего списка. После удаления/добавления записей это давало элементы
+   * выше верхней кромки; переоткрытие меню чинило положение, потому что
+   * снова вызывало `changeIndex()`. Здесь делаем то же самое сразу.
+   */
   export function update(): void {
-    items = [...(model?.items || [])];
+    const active_model: MenuItem | undefined = model;
+    const next_items: MenuItem[] = [...(active_model?.items || [])];
+    const index: number = active_model?.getCurrentIndex() || 0;
+    const clamped: number = next_items.length > 0
+      ? Math.max(0, Math.min(index, next_items.length - 1))
+      : 0;
+
+    items = next_items;
+
+    if (active_model && active_model.getCurrentIndex() !== clamped) {
+      active_model.setCurrentIndex(clamped);
+    }
+
+    list?.changeIndex(clamped);
   }
 
   export function getIndex(): number {

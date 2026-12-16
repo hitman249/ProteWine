@@ -240,6 +240,21 @@ impl Engine {
         })
     }
 
+    /// Вернуть окно из fullscreen/maximize в обычный оконный режим.
+    pub fn exit_fullscreen_to_windowed(&self, id: RendererId) -> HostResult<()> {
+        self.slot(id, |slot| {
+            slot.renderer()
+                .and_then(|renderer| renderer.exit_fullscreen_to_windowed())
+        })
+    }
+
+    pub fn is_fullscreen(&self, id: RendererId) -> HostResult<bool> {
+        self.slot(id, |slot| {
+            slot.renderer()
+                .and_then(|renderer| renderer.is_fullscreen())
+        })
+    }
+
     pub fn blur(&self, id: RendererId) -> HostResult<()> {
         self.slot(id, |slot| slot.renderer().and_then(|renderer| renderer.blur()))
     }

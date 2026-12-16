@@ -15,7 +15,7 @@
   import type File from '../models/file.ts';
   import type Config from '../models/config.ts';
   import type {GpuixEvent} from 'gpuix-svelte';
-  import {get_background, set_background, commit} from 'gpuix-svelte';
+  import {get_background, set_background, commit, exit_fullscreen_to_windowed, is_fullscreen} from 'gpuix-svelte';
   import {SettingsCode} from '../../server/modules/plugins/types.ts';
   import {BusModule, LayersEvent, TaskEvent, TaskType, type BodyBus, type TaskExitEvent} from '../../server/modules/tasks/types.ts';
   import ListMath, {type ListPosition} from './list/list-math.ts';
@@ -185,7 +185,7 @@
      * списка. Перезагрузка раздела Prefix дёшева (пункты статические) и даёт
      * новые `MenuItem`, после чего версия действительно перерисовывается.
      */
-    const prefix: MenuItem | undefined = menu.getItems()[1];
+    const prefix: MenuItem | undefined = menu.getColumn(MenuItemId.PREFIX);
 
     if (prefix) {
       await prefix.reload();
@@ -284,7 +284,32 @@
 
   export async function updateLayerCount(): Promise<void> {
     await menu.updateLayerCount();
-    items = items.slice();
+  }
+
+  /**
+   * Закрывает дочерний список после исчезновения его данных (удаление
+   * последней игры/слоя). Пустой список не должен оставаться открытым:
+   * колонка возвращается к обычному виду меню.
+   */
+  function close_inner_list(): void {
+    if (!isInnerList) {
+      return;
+    }
+
+    if (inner_timeout) {
+      clearTimeout(inner_timeout);
+      inner_timeout = undefined;
+    }
+
+    menu.backFocus();
+    isInnerList = false;
+
+    tick().then((): void => {
+      inner_timeout = setTimeout((): void => {
+        innerListItem = undefined;
+        inner_timeout = undefined;
+      }, INNER_LIST_CLEANUP_DELAY);
+    });
   }
 
   async function refresh_inner_list(): Promise<void> {
@@ -293,6 +318,13 @@
     }
 
     await innerListItem.reload();
+
+    // Удаление последнего пункта не должно оставлять открытой пустую колонку.
+    if (0 === innerListItem.getItems().length) {
+      close_inner_list();
+      return;
+    }
+
     innerList?.update();
   }
 
@@ -618,6 +650,11 @@
 
         if (PopupNames.DATABASE === item?.popup) {
           formData.setCallback((): Promise<void> => updateLayerCount());
+        } else if (PopupNames.WINETRICKS === item.popup) {
+          // Prefix → Winetricks больше не идёт через `GameOperation`: попап
+          // выбирает действие по `formData.getOperation()`, и без операции
+          // список действий оставался пустым.
+          formData.setOperation(GameOperation.WINETRICKS);
         } else if (PopupNames.REGISTRY !== item.popup) {
           /**
            * Закрытие редактора реестра не меняет runner. `updateWineVersion()`
@@ -681,7 +718,7 @@
             menu.clearPrefixPlugins();
             await refresh_inner_list();
 
-            const layers_column: MenuItem | undefined = menu.getItems()[2];
+            const layers_column: MenuItem | undefined = menu.getColumn(MenuItemId.LAYERS);
 
             if (layers_column) {
               await layers_column.reload();
@@ -914,6 +951,7 @@
                 title: 'Remove game link',
                 description: `To delete the game link "${item.title}" press the confirmation button.`,
               });
+              closeSelect();
             } else if (ManageAction.DESKTOP_LINK === value.value) {
               formData.setCallback(async (): Promise<void> => {
                 await api.getGames().createIcon(item.id, false);
@@ -998,8 +1036,6 @@
 
         if (GameOperation.IMPORT_LINK === operation) {
           popup.open(PopupNames.FIND_LINKS, formData);
-        } else if (GameOperation.WINETRICKS === operation) {
-          popup.open(PopupNames.WINETRICKS, formData);
         } else {
           formData.setFileManagerExecutable(true);
           popup.open(PopupNames.FILE_MANAGER, formData);
@@ -1021,17 +1057,13 @@
       }
 
       if (isInnerList) {
-        menu.backFocus();
-        isInnerList = false;
-
-        tick().then((): void => {
-          inner_timeout = setTimeout((): void => {
-            innerListItem = undefined;
-            inner_timeout = undefined;
-          }, INNER_LIST_CLEANUP_DELAY);
-        });
-
+        close_inner_list();
         return;
+      }
+
+      // Ни один слой меню не открыт: Esc выводит окно из fullscreen.
+      if (KeyboardKey.ESC === key && true === is_fullscreen()) {
+        exit_fullscreen_to_windowed();
       }
     }
   };

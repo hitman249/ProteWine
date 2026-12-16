@@ -56,7 +56,38 @@ export default class Iso extends AbstractModule {
   public async init(): Promise<any> {
     this.folder = (await this.kernels.getKernel().getDosDevicesDir()) + '/d:';
     this.folderMounted = (await this.appFolders.getCacheDir()) + '/iso';
-    this.system.registerShutdownFunction(this.doUnmount);
+    this.system.registerShutdownFunction(this.shutdown.bind(this));
+  }
+
+  /**
+   * Быстрый демонтаж образа при выходе: lazy-unmount и убийство fuseiso без
+   * повторных `fusermount`/ожидания Wine-команды `reg delete`. Иначе выход
+   * через меню задерживался на секунды, как у `Mount.unmount()`.
+   */
+  public async shutdown(): Promise<void> {
+    if (!this.isMounted() && !await this.fs.exists(this.folderMounted)) {
+      return;
+    }
+
+    if (await this.fs.exists(this.folderMounted)) {
+      await this.command.exec(`fusermount -uz "${this.folderMounted}"`);
+    }
+
+    await this.killProcess();
+
+    if (await this.fs.exists(this.folderMounted)) {
+      await this.fs.rm(this.folderMounted).catch((error: unknown): void => {
+        console.error('[ProteWine] iso shutdown cleanup failed:', error);
+      });
+    }
+
+    if (await this.fs.exists(this.folder)) {
+      await this.fs.rm(this.folder).catch((error: unknown): void => {
+        console.error('[ProteWine] iso drive cleanup failed:', error);
+      });
+    }
+
+    this.mounted = false;
   }
 
   private async doUnmount(): Promise<void> {

@@ -114,7 +114,7 @@ export class App {
     this.WINETRICKS = new WineTricks(this.APP_FOLDERS, this.FILE_SYSTEM, this.UPDATE, this.NETWORK);
     this.REPOSITORIES = new Repositories(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this);
     this.PLUGINS = new Plugins(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SYSTEM, this.TASKS, this.KERNELS, this, this.SETTINGS);
-    this.SYSTEM_INFO = new SystemInfo(this.SYSTEM, this.DRIVER, this.KERNELS, this.PLUGINS);
+    this.SYSTEM_INFO = new SystemInfo(this.SYSTEM, this.DRIVER, this.KERNELS, this.PLUGINS, this.PROXY);
     this.REPLACES = new Replaces(this.APP_FOLDERS, this.SYSTEM, this.FILE_SYSTEM, this.MONITOR, this.KERNELS);
     this.SNAPSHOT = new Snapshot(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this.REPLACES);
     this.LAYERS = new Layers(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this.SNAPSHOT, this.COMMAND, this.SYSTEM, this.REPLACES);

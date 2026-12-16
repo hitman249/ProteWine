@@ -54,6 +54,7 @@ pub(crate) struct Callbacks {
     input: Option<Box<dyn FnMut(gpui::PlatformInput) -> gpui::DispatchEventResult>>,
     active_status_change: Option<Box<dyn FnMut(bool)>>,
     hover_status_change: Option<Box<dyn FnMut(bool)>>,
+    minimized_status_change: Option<Box<dyn FnMut(bool)>>,
     resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
     moved: Option<Box<dyn FnMut()>>,
     should_close: Option<Box<dyn FnMut() -> bool>>,
@@ -94,6 +95,8 @@ struct InProgressConfigure {
     size: Option<Size<Pixels>>,
     fullscreen: bool,
     maximized: bool,
+    /// `xdg_toplevel.state.suspended`: окно свёрнуто/композитор его не показывает.
+    suspended: bool,
     resizing: bool,
     tiling: Tiling,
 }
@@ -120,6 +123,8 @@ pub struct WaylandWindowState {
     background_appearance: WindowBackgroundAppearance,
     fullscreen: bool,
     maximized: bool,
+    /// `xdg_toplevel.state.suspended`: окно свёрнуто/композитор его не показывает.
+    suspended: bool,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
     client: WaylandClientStatePtr,
@@ -753,6 +758,7 @@ impl WaylandWindowState {
             background_appearance: WindowBackgroundAppearance::Opaque,
             fullscreen: false,
             maximized: false,
+            suspended: false,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
             in_progress_configure: None,
@@ -1198,6 +1204,7 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
         if let xdg_surface::Event::Configure { serial } = event {
+            let mut minimized_change: Option<bool> = None;
             {
                 let mut state = self.state.borrow_mut();
                 if let Some(window_controls) = state.in_progress_window_controls.take() {
@@ -1215,6 +1222,10 @@ impl WaylandWindowStatePtr {
 
                 if let Some(mut configure) = state.in_progress_configure.take() {
                     let got_unmaximized = state.maximized && !configure.maximized;
+                    if state.suspended != configure.suspended {
+                        minimized_change = Some(configure.suspended);
+                        state.suspended = configure.suspended;
+                    }
                     state.fullscreen = configure.fullscreen;
                     state.maximized = configure.maximized;
                     state.tiling = configure.tiling;
@@ -1242,6 +1253,13 @@ impl WaylandWindowStatePtr {
                     if let Some(size) = configure.size {
                         self.resize(size);
                     }
+                }
+            }
+            if let Some(minimized) = minimized_change {
+                let callback = self.callbacks.borrow_mut().minimized_status_change.take();
+                if let Some(mut fun) = callback {
+                    fun(minimized);
+                    self.callbacks.borrow_mut().minimized_status_change = Some(fun);
                 }
             }
             let state = self.state.borrow_mut();
@@ -1331,6 +1349,7 @@ impl WaylandWindowStatePtr {
                 let mut tiling = Tiling::default();
                 let mut fullscreen = false;
                 let mut maximized = false;
+                let mut suspended = false;
                 let mut resizing = false;
 
                 for state in states {
@@ -1354,6 +1373,9 @@ impl WaylandWindowStatePtr {
                         xdg_toplevel::State::TiledBottom => {
                             tiling.bottom = true;
                         }
+                        xdg_toplevel::State::Suspended => {
+                            suspended = true;
+                        }
                         _ => {
                             // noop
                         }
@@ -1369,6 +1391,7 @@ impl WaylandWindowStatePtr {
                     size,
                     fullscreen,
                     maximized,
+                    suspended,
                     resizing,
                     tiling,
                 });
@@ -1443,6 +1466,7 @@ impl WaylandWindowStatePtr {
                     size,
                     fullscreen: false,
                     maximized: false,
+                    suspended: false,
                     resizing: false,
                     tiling: Tiling::default(),
                 });
@@ -1477,6 +1501,7 @@ impl WaylandWindowStatePtr {
                     size,
                     fullscreen: false,
                     maximized: false,
+                    suspended: false,
                     resizing: false,
                     tiling: Tiling::default(),
                 });
@@ -1921,6 +1946,10 @@ impl PlatformWindow for WaylandWindow {
         self.borrow().active
     }
 
+    fn is_minimized(&self) -> bool {
+        self.borrow().suspended
+    }
+
     fn is_hovered(&self) -> bool {
         self.borrow().hovered
     }
@@ -2005,6 +2034,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
         self.0.callbacks.borrow_mut().active_status_change = Some(callback);
+    }
+
+    fn on_minimized_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.0.callbacks.borrow_mut().minimized_status_change = Some(callback);
     }
 
     fn on_hover_status_change(&self, callback: Box<dyn FnMut(bool)>) {

@@ -1,6 +1,12 @@
 <script lang="ts" module>
   let lastIndex: number = 0;
   let promise: Promise<void> = Promise.resolve();
+  /**
+   * Подтверждённое удаление: попап пересоздаётся возвратом из YES_NO, поэтому
+   * признак «это удаление, а не обычное открытие» живёт в модуле, а не в
+   * локальной переменной уничтоженного экземпляра.
+   */
+  let removal: Promise<void> | undefined;
 </script>
 
 <script lang="ts">
@@ -51,6 +57,8 @@
   let data: LayerDatabaseItemType[] | undefined = $state();
   let input_value: string = $state('');
   let loading: boolean = $state(true);
+  /** `dbList().then` не должен трогать попап после размонтирования компонента. */
+  let alive: boolean = true;
 
   const value: Value = new Value({value: 'select', labels: ValueLabels.DB_LAYERS, type: ValueTypes.SELECT});
   let select_list: SelectHandle | undefined = $state();
@@ -164,8 +172,10 @@
 
           lastIndex = index - 1 > 0 ? index - 1 : 0;
 
-          removeFormData.setCallback(async (): Promise<void> => {
-            promise = api.getLayers().dbRemove(item.id);
+          removeFormData.setCallback((): void => {
+            const pending: Promise<void> = api.getLayers().dbRemove(item.id);
+            removal = pending;
+            promise = pending;
           });
 
           removeFormData.setRejectCallback(async (): Promise<void> => {
@@ -244,16 +254,42 @@
     });
 
     void (async (): Promise<void> => {
-      await promise;
+      const pending_removal: Promise<void> | undefined = removal;
+      let remove_failed: boolean = false;
+
+      // Неудачное удаление не должно считаться поводом закрыть попап.
+      await promise.catch((error: unknown): void => {
+        remove_failed = true;
+        console.error('[ProteWine] layer database remove failed:', error);
+      });
+
+      if (pending_removal && removal === pending_removal) {
+        removal = undefined;
+      }
 
       api.getLayers().dbList().then((items: LayerDatabaseItemType[]): void => {
+        if (!alive) {
+          return;
+        }
+
         data = items;
         loading = false;
+
+        // Удаление последней записи не оставляет попап на пустом списке.
+        if (pending_removal && !remove_failed && 0 === items.length) {
+          unbindEvents();
+          client.getPopup().back();
+          return;
+        }
 
         tick().then((): void => {
           list?.changeIndex(lastIndex);
         });
       }).catch((error: unknown): void => {
+        if (!alive) {
+          return;
+        }
+
         console.error('[ProteWine] layer database load failed:', error);
         loading = false;
       });
@@ -262,6 +298,8 @@
 
   onDestroy(() => {
     unbindEvents();
+    // Поздний `dbList().then` не должен трогать попап после размонтирования.
+    alive = false;
     formData.runCallback();
     api.getNativeKeyboard().close().catch((error: unknown): void => {
       console.error('[ProteWine] on-screen keyboard close failed:', error);

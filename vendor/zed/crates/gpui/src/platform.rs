@@ -875,6 +875,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn request_attention(&self) {}
     fn is_active(&self) -> bool;
     fn is_hovered(&self) -> bool;
+    /// Окно свёрнуто (X11 `_NET_WM_STATE_HIDDEN`). Пока окно свёрнуто,
+    /// отрисовку можно остановить целиком; потеря фокуса такой паузой не является.
+    fn is_minimized(&self) -> bool {
+        false
+    }
+    fn on_minimized_status_change(&self, _callback: Box<dyn FnMut(bool)>) {}
     fn background_appearance(&self) -> WindowBackgroundAppearance;
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);

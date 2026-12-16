@@ -36,24 +36,37 @@ export default class Mount extends AbstractModule {
   }
 
   public async init(): Promise<any> {
-    this.system.registerShutdownFunction(async () => {
-      let start: boolean = false;
+    this.system.registerShutdownFunction(this.shutdown.bind(this));
+  }
 
-      if (this.isMounted()) {
-        start = true;
-        this.fireEvent(MountEvents.MOUNT, this.fs.basename(this.folder));
-      }
+  /**
+   * Быстрый демонтаж при выходе из приложения. Обычный `unmount()` повторяет
+   * `fusermount` до 9 раз с секундной паузой — на выходе это давало заметную
+   * задержку. Lazy-unmount (`-uz`) отцепляет точку сразу, даже если открытые
+   * файлы ещё держат ФС, поэтому окно закрывается без ожидания соединений.
+   */
+  public async shutdown(): Promise<void> {
+    if (!this.isMounted()) {
+      return;
+    }
 
-      return this.unmount().then(() => {
-        if (start) {
-          if (this.isMounted()) {
-            this.fireEvent(MountEvents.MOUNTED, this.fs.basename(this.folder));
-          } else {
-            this.fireEvent(MountEvents.UNMOUNTED, this.fs.basename(this.folder));
-          }
-        }
+    const mounted: boolean = await this.fs.exists(this.squashfs) && await this.fs.exists(this.folder);
+
+    if (!mounted) {
+      this.mounted = false;
+      return;
+    }
+
+    await this.command.exec('fusermount -uz ' + Utils.quote(this.folder));
+    await this.killProcess(false);
+
+    if (await this.fs.exists(this.folder)) {
+      await this.fs.rm(this.folder).catch((error: unknown): void => {
+        console.error('[ProteWine] mount shutdown cleanup failed:', Utils.formatError(error));
       });
-    });
+    }
+
+    this.mounted = false;
   }
 
   public isMounted(): boolean {
@@ -150,7 +163,7 @@ export default class Mount extends AbstractModule {
     return this.squashfs;
   }
 
-  public async killProcess(): Promise<void> {
+  public async killProcess(wait: boolean = true): Promise<void> {
     const pids: string[] = (await this.command.exec('pidof squashfuse'))
       .split(' ')
       .map((s: string) => s.trim())
@@ -169,6 +182,8 @@ export default class Mount extends AbstractModule {
       }
     }
 
-    await Utils.sleep(1000);
+    if (wait) {
+      await Utils.sleep(1000);
+    }
   }
 }

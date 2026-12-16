@@ -13,6 +13,7 @@
   import {PopupNames} from '../../modules/popup.ts';
   import type {ImageType} from '../../../server/modules/gallery.ts';
   import type {ListPosition} from '../list/list-math.ts';
+  import {invalidate_system_info} from '../../modules/system-info.svelte.ts';
 
   const ITEM_SIZE: number = 280;
 
@@ -152,9 +153,13 @@
     promise.then((images: ImageType[]): void => {
       data = [new Image({type: 'file', url: '', thumb: ''}), ...images.map((image: ImageType): Image => new Image(image))];
       loading = false;
+      // Галерея могла запустить автопоиск прокси для CDN картинок: карточка
+      // Info должна показать актуальное состояние, а не снимок со старта.
+      invalidate_system_info();
     }).catch((error: unknown): void => {
       console.error('[ProteWine] gallery lookup failed:', error);
       loading = false;
+      invalidate_system_info();
     });
   });
 

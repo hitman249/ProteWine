@@ -32,7 +32,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 image = { version = "0.25.1", default-features = false, features = ["png"] }
 # Транспорт для HTTP-картинок GPUI: тот же профиль, что в Rust-core
 # (Chrome-заголовки и TLS-рукопожатие).
-ureq = { version = "2", default-features = false, features = ["tls"] }
+ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
 http-profile = { path = "../../rust/http-profile" }
 
 # GPUI из вендоренного форка zed (ветка gpuix). Только Linux-фичи.

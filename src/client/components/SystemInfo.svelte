@@ -3,6 +3,7 @@
   import Utils from '../../server/helpers/utils';
   import type {CpuInfo} from '../../server/modules/system';
   import type {SystemInfoType} from '../../server/modules/system-info';
+  import {client} from '../modules/runtime.ts';
   import {system_info, load_system_info} from '../modules/system-info.svelte.ts';
   import {is_occluded, type Rect} from '../modules/overlap.svelte.ts';
 
@@ -13,13 +14,13 @@
   const PANEL_RIGHT: number = 24;
   const PANEL_WIDTH: number = 320;
   /**
-   * Высота строки карточки. С D7VK, GXVK и NTSync полный набор достигает
-   * 14 строк, а карточка обязана остаться выше колонок меню:
-   * 14 * 15 + 43 = 253 px, низ карточки 24 + 253 = 277 < 280.
+   * Высота строки карточки. С D7VK, GXVK, NTSync и Proxy полный набор
+   * достигает 15 строк, а карточка обязана остаться выше колонок меню:
+   * 15 * 14 + 43 = 253 px, низ карточки 24 + 253 = 277 < 280.
    */
-  const ROW_HEIGHT: number = 15;
+  const ROW_HEIGHT: number = 14;
   /**
-   * Высота карточки при полном наборе полей (14 строк по 15px ≈ 253px):
+   * Высота карточки при полном наборе полей (15 строк по 14px ≈ 253px):
    * 24 + 253 = 277, а колонки меню начинаются с 280
    * (`headersDummy * 110 + itemSpace`), поэтому карточка не задевает список
    * даже до точного `onlayout`.
@@ -39,6 +40,8 @@
    */
   let viewport_width: number = $state(0);
   let card_height: number = $state(PANEL_GUESS_HEIGHT);
+  /** Последний живой статус прокси; `undefined` — используем снимок карточки. */
+  let live_proxy: SystemInfoType['proxy'] | undefined = $state();
 
   function on_window_layout(event: GpuixEvent): void {
     viewport_width = event.width || 0;
@@ -67,6 +70,37 @@
   const visible: boolean = $derived(
     system_info.enabled && Boolean(system_info.data) && !is_occluded(panel_rect)
   );
+
+  /**
+   * Живой статус прокси. Полный снимок пересобирать каждые 3 s нельзя: он
+   * читает CPU/GPU/Vulkan; дешёвый `core.proxy.status()` обновляет только
+   * строку Proxy, пока карточка видима.
+   */
+  $effect((): (() => void) | undefined => {
+    if (!visible) {
+      return undefined;
+    }
+
+    let cancelled: boolean = false;
+
+    const refresh = (): void => {
+      client.getApi().getSystemInfo().getProxy().then((status: SystemInfoType['proxy']): void => {
+        if (!cancelled) {
+          live_proxy = status;
+        }
+      }).catch((error: unknown): void => {
+        console.error('[ProteWine] proxy status failed:', error);
+      });
+    };
+
+    refresh();
+    const timer: ReturnType<typeof setInterval> = setInterval(refresh, 3000);
+
+    return (): void => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  });
 
   /**
    * Убирает из модели хвосты, которые уже показаны отдельными строками:
@@ -158,6 +192,30 @@
     return runner.version || runner.name || 'n/a';
   }
 
+  /**
+   * Прокси-подсистема: `off` — не запущена, `active` — есть живой upstream,
+   * `scanning` — идёт автопоиск, `idle` — сервер жив, рабочих точек нет.
+   * Живой статус обновляется отдельно от тяжёлого снимка CPU/GPU: автопоиск
+   * запускается из нативного транспорта картинок без события в JS.
+   */
+  function proxy_label(proxy: SystemInfoType['proxy']): string {
+    if (!proxy.running) {
+      return 'off';
+    }
+
+    if (proxy.external) {
+      return 'active · external';
+    }
+
+    if (proxy.upstreams > 0) {
+      return `active · ${proxy.upstreams} upstream${1 === proxy.upstreams ? '' : 's'}`;
+    }
+
+    return proxy.discovery.startsWith('scanning') ? `scanning · ${proxy.blockedDomains} blocked` : 'idle';
+  }
+
+  const proxy_state: SystemInfoType['proxy'] | undefined = $derived(live_proxy || system_info.data?.proxy);
+
   const rows: InfoRow[] = $derived.by((): InfoRow[] => {
     const data: SystemInfoType | undefined = system_info.data;
 
@@ -196,6 +254,7 @@
     }
 
     result.push({label: 'Runner', value: runner_label(data.runner)});
+    result.push({label: 'Proxy', value: proxy_state ? proxy_label(proxy_state) : 'n/a'});
 
     return result;
   });

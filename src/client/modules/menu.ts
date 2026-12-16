@@ -4,8 +4,8 @@ import {PopupNames} from './popup.ts';
 import type Config from '../models/config.ts';
 import type {LayerType} from '../../server/modules/layers/layer';
 import {GameOperation} from '../models/form-data';
-import _ from 'lodash';
 import {client} from './runtime.ts';
+import {getLayerCount, setLayerCount} from './layer-count.svelte.ts';
 import packageInfo from '../../../package.json';
 
 export enum MenuItemKind {
@@ -20,6 +20,7 @@ export enum MenuItemId {
   EXIT = 'exit',
   PREFIX = 'prefix',
   WINE = 'wine',
+  WINETRICKS = 'winetricks',
   LAYERS = 'layers',
   UPDATES = 'updates',
   PLUGINS = 'plugins',
@@ -174,7 +175,15 @@ export class MenuItem {
   public getId(): string { return this.id; }
   public getIndex(): number { return this.index; }
   public getIcon(): string { return this.icon; }
-  public getCount(): number { return this.item?.count || 0; }
+
+  public getCount(): number {
+    if (MenuItemId.LAYERS === this.id) {
+      return getLayerCount();
+    }
+
+    return this.item?.count || 0;
+  }
+
   public getTitle(): string { return this.title; }
   public setDescription(value: string): void { this.description = value; }
   public setCurrentIndex(index: number): void { this.currentIndex = index; }
@@ -256,6 +265,8 @@ export default class Menu extends EventListener {
   public static ITEM_HEIGHT: number = 110;
 
   private currentIndex: number = 0;
+  /** Номер последнего запроса счётчика: поздний ответ не перебивает свежий. */
+  private layer_count_generation: number = 0;
 
   /**
    * Счётчик поколений кэша игр: `clearGames()` обрывает уже начатый запрос, и
@@ -339,7 +350,6 @@ export default class Menu extends EventListener {
           items: (): Promise<MenuItemType[]> => Promise.resolve([
             {id: GameOperation.INSTALL_FILE, title: 'Install file', icon: 'executable'},
             {id: GameOperation.IMPORT_LINK, title: 'Import game link from *.lnk files', icon: 'link'},
-            {id: GameOperation.WINETRICKS, title: 'Winetricks', icon: 'wine'},
             {id: GameOperation.INSTALL_DISK_IMAGE, title: 'Install file from disk image', description: '.iso, .nrg, .mdf, .img', icon: 'disk-image'},
             {id: GameOperation.COPY_GAME, title: 'Copy existing game folder', icon: 'copy'},
             {id: GameOperation.MOVE_GAME, title: 'Move existing game folder', icon: 'move'},
@@ -366,6 +376,7 @@ export default class Menu extends EventListener {
       title: 'Prefix',
       items: (): Promise<MenuItemType[]> => Promise.resolve([
         {id: MenuItemId.WINE, icon: 'wine', title: 'Runner change', description: '', popup: PopupNames.RUNNER},
+        {id: MenuItemId.WINETRICKS, icon: 'wine', title: 'Winetricks', popup: PopupNames.WINETRICKS},
         {id: MenuItemId.PLUGINS, icon: 'settings', title: 'Plugins', items: this.fetchPlugins},
         {id: MenuItemId.SETTINGS, icon: 'settings', title: 'Settings', items: this.fetchSettings},
         {id: MenuItemId.CONFIG, icon: 'config', title: 'Config', popup: PopupNames.EXECUTING},
@@ -433,11 +444,20 @@ export default class Menu extends EventListener {
     }
   }
 
+  /**
+   * Колонка корневого меню по `MenuItemId`, а не по позиции: порядок `items`
+   * задаётся конструктором, и обращение по индексу ломается при добавлении
+   * нового пункта (например, Winetricks в Prefix).
+   */
+  public getColumn(id: MenuItemId): MenuItem | undefined {
+    return this.items.find((item: MenuItem): boolean => id === item.id);
+  }
+
   public clearGames(): void {
     // Список игр изменился — предзагруженный снимок больше не актуален.
     this.games_generation += 1;
     this.games_request = undefined;
-    this.clearChildren(this.items?.[0], [MenuItemId.GAMES, MenuItemId.MANAGE]);
+    this.clearChildren(this.getColumn(MenuItemId.GAMES), [MenuItemId.GAMES, MenuItemId.MANAGE]);
   }
 
   /**
@@ -449,7 +469,7 @@ export default class Menu extends EventListener {
    * мгновенным, потому что `MenuItem.load()` видел готовые items.
    */
   public async preloadGames(): Promise<void> {
-    const storage: MenuItem | undefined = this.items?.[0];
+    const storage: MenuItem | undefined = this.getColumn(MenuItemId.GAMES);
 
     if (!storage) {
       return;
@@ -464,31 +484,38 @@ export default class Menu extends EventListener {
   }
 
   public clearPrefixPlugins(): void {
-    this.clearChildren(this.items?.[1], [MenuItemId.PLUGINS, MenuItemId.SETTINGS]);
+    this.clearChildren(this.getColumn(MenuItemId.PREFIX), [MenuItemId.PLUGINS, MenuItemId.SETTINGS]);
   }
 
   public clearLayers(): void {
-    this.clearChildren(this.items?.[2], [MenuItemId.LAYERS_LIST]);
+    this.clearChildren(this.getColumn(MenuItemId.LAYERS), [MenuItemId.LAYERS_LIST]);
   }
 
   public clearUpdates(): void {
-    this.items?.[3]?.clear?.();
+    this.getColumn(MenuItemId.UPDATES)?.clear();
   }
 
   public async updateLayerCount(): Promise<void> {
+    const generation: number = ++this.layer_count_generation;
     const items: MenuItemType[] = await client.getApi().getLayers().getList();
 
-    if (this.items?.[2]) {
-      _.set(this.items, '[2].item.count', (items && items.length > 0) ? items.length : 0);
+    if (generation !== this.layer_count_generation) {
+      return;
     }
+
+    setLayerCount(items ? items.length : 0);
   }
 
+  /** Пункты плагинов и настроек из колонки Prefix — по id, не по позиции. */
   public getPluginsKeys(): string[] {
     const result: string[] = [];
-    const plugins: MenuItem = this.items?.[1]?.items?.[1];
-    const settings: MenuItem = this.items?.[1]?.items?.[2];
+    const prefix: MenuItem | undefined = this.getColumn(MenuItemId.PREFIX);
+    const groups: Array<MenuItem | undefined> = [MenuItemId.PLUGINS, MenuItemId.SETTINGS]
+      .map((id: MenuItemId): MenuItem | undefined => {
+        return prefix?.getItems().find((item: MenuItem): boolean => id === item.id);
+      });
 
-    for (const group of [plugins, settings]) {
+    for (const group of groups) {
       const groupItems: MenuItem[] = group?.getItems?.() || [];
 
       for (const item of groupItems) {
@@ -500,7 +527,10 @@ export default class Menu extends EventListener {
   }
 
   public setWineVersion(version: string): void {
-    this.items?.[1]?.items?.[0]?.setDescription(version);
+    this.getColumn(MenuItemId.PREFIX)
+      ?.getItems()
+      .find((item: MenuItem): boolean => MenuItemId.WINE === item.id)
+      ?.setDescription(version);
   }
 
   public setFocusedItem(item: MenuItem): void { this.focusedItem = item; }
@@ -512,8 +542,15 @@ export default class Menu extends EventListener {
   public getFocusedItem(): MenuItem { return this.focusedItem; }
   public getFocusedPath(): Array<Menu | MenuItem> { return this.focusedPath; }
 
+  /**
+   * Подняться на уровень вверх из дочернего списка: путь `[колонка, пункт,
+   * строка]` (длина 3) сворачивается до `[колонка, пункт]` (длина 2). Порог
+   * `<= 2` не даёт выйти за пределы колонки; прежний `<= 3` для строки списка
+   * всегда возвращал `false`, и после закрытия пустого списка фокус оставался
+   * на удалённой строке.
+   */
   public backFocus(): boolean {
-    if (this.focusedPath.length <= 3) {
+    if (this.focusedPath.length <= 2) {
       return false;
     }
 

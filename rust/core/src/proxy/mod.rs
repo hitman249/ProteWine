@@ -145,9 +145,18 @@ pub fn start(options: StartOptions) -> anyhow::Result<Status> {
             server.stop();
         }
         service.stop();
+        // Победивший экземпляр мог остаться без выставленного адреса, если
+        // проигравший стартовал первым: ассеты обязаны смотреть на живой сервер.
+        if let Some(existing_address) = existing.service.server_address() {
+            http_profile::set_asset_proxy(Some(format!("socks5://{existing_address}")));
+        }
         return Ok(existing.service.status());
     }
     *guard = Some(runtime);
+
+    // GPUI-картинки (`<img src="https://…">`) идут через тот же локальный
+    // SOCKS5: иначе заблокированный CDN галереи обходит прокси-политику.
+    http_profile::set_asset_proxy(Some(format!("socks5://{address}")));
 
     log::info!(
         "proxy: local SOCKS5 at socks5h://{address}, external upstream: {}",
@@ -165,6 +174,7 @@ pub fn stop() {
         server.stop();
     }
     runtime.service.stop();
+    http_profile::set_asset_proxy(None);
     log::info!("proxy: stopped");
 }
 

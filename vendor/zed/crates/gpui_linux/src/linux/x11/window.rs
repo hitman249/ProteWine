@@ -246,6 +246,7 @@ pub struct Callbacks {
     input: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
     active_status_change: Option<Box<dyn FnMut(bool)>>,
     hovered_status_change: Option<Box<dyn FnMut(bool)>>,
+    minimized_status_change: Option<Box<dyn FnMut(bool)>>,
     resize: Option<Box<dyn FnMut(Size<Pixels>, f32)>>,
     moved: Option<Box<dyn FnMut()>>,
     should_close: Option<Box<dyn FnMut() -> bool>>,
@@ -1114,6 +1115,7 @@ impl X11WindowStatePtr {
             .map(|chunk| u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
 
         let was_active = state.active;
+        let was_minimized = state.hidden;
         state.active = false;
         state.fullscreen = false;
         state.maximized_vertical = false;
@@ -1138,6 +1140,17 @@ impl X11WindowStatePtr {
         // the client, and focus is the conventional means for the user to zero it.
         if state.active && !was_active {
             set_wm_hints_urgency(&self.xcb, self.x_window, false);
+        }
+
+        // Свёрнутость меняется через `_NET_WM_STATE_HIDDEN` и приходит сюда же.
+        // Пауза отрисовки должна следовать за этим флагом, а не за фокусом.
+        if state.hidden != was_minimized {
+            let minimized = state.hidden;
+            let callback = self.callbacks.borrow_mut().minimized_status_change.take();
+            if let Some(mut fun) = callback {
+                fun(minimized);
+                self.callbacks.borrow_mut().minimized_status_change = Some(fun);
+            }
         }
 
         Ok(())
@@ -1538,6 +1551,14 @@ impl PlatformWindow for X11Window {
 
     fn is_hovered(&self) -> bool {
         self.0.state.borrow().hovered
+    }
+
+    fn is_minimized(&self) -> bool {
+        self.0.state.borrow().hidden
+    }
+
+    fn on_minimized_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.0.callbacks.borrow_mut().minimized_status_change = Some(callback);
     }
 
     fn set_title(&mut self, title: &str) {

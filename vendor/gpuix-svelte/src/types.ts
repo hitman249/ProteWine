@@ -159,6 +159,8 @@ export type WindowNative = Partial<
 		| 'minimizeWindow'
 		| 'zoomWindow'
 		| 'toggleFullscreen'
+		| 'exitFullscreenToWindowed'
+		| 'isFullscreen'
 		| 'closeWindow'
 		| 'getFocusedElementId'
 		| 'focusNext'

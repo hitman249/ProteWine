@@ -19,6 +19,12 @@ const HTTP_FORBIDDEN: number = 403;
 const HTTP_UNAVAILABLE_FOR_LEGAL_REASONS: number = 451;
 /** Сколько разных upstream'ов пробуем на один запрос через прокси. */
 const PROXY_RETRY_ATTEMPTS: number = 5;
+/**
+ * Общий бюджет одного `Network.fetch`. Rust ограничивает каждый запрос, но
+ * цепочка «direct → ожидание прокси → повтор» без потолка складывалась в
+ * минуты ожидания на заблокированном домене.
+ */
+const FETCH_BUDGET_MS: number = 180_000;
 
 /**
  * Браузерный профиль запросов. Версия Chrome должна совпадать с
@@ -160,6 +166,10 @@ export default class Network extends AbstractModule {
   public async fetch(url: string, headers: KeyValue): Promise<CoreFetchResponse> {
     await this.isConnected();
 
+    const deadline: number = Date.now() + FETCH_BUDGET_MS;
+    /** Остаток бюджета; ноль означает, что новые попытки уже не начинаем. */
+    const remaining = (): number => Math.max(0, deadline - Date.now());
+
     try {
       let response: CoreFetchResponse = await this.fetchOnce(url, headers);
 
@@ -167,9 +177,9 @@ export default class Network extends AbstractModule {
       // но возвращает ответ, а не ошибку. Дожидаемся прокси и пробуем разные
       // upstream'ы: бесплатные прокси часто забанены Cloudflare, но не все.
       if (HTTP_FORBIDDEN === response.status || HTTP_UNAVAILABLE_FOR_LEGAL_REASONS === response.status) {
-        for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS; attempt += 1) {
-          const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, 0 === attempt ? PROXY_WAIT_MS : 0);
-          if (!report || ProxyEnsureState.READY !== report.state) {
+        for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS && 0 < remaining(); attempt += 1) {
+          const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, Math.min(PROXY_WAIT_MS, remaining()));
+          if (!report || ProxyEnsureState.READY !== report.state || 0 === remaining()) {
             break;
           }
           const retry: CoreFetchResponse = await this.fetchOnce(url, headers);
@@ -184,9 +194,9 @@ export default class Network extends AbstractModule {
     } catch (error: unknown) {
       let message: string = Utils.formatError(error);
 
-      for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS; attempt += 1) {
-        const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, 0 === attempt ? PROXY_WAIT_MS : 0);
-        if (!report || ProxyEnsureState.READY !== report.state) {
+      for (let attempt: number = 0; attempt < PROXY_RETRY_ATTEMPTS && 0 < remaining(); attempt += 1) {
+        const report: ProxyEnsureReport | undefined = await this.waitForProxy(url, Math.min(PROXY_WAIT_MS, remaining()));
+        if (!report || ProxyEnsureState.READY !== report.state || 0 === remaining()) {
           break;
         }
         try {

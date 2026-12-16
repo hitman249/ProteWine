@@ -12,8 +12,9 @@ export type BootResult = {
   background?: string,
 };
 
-const WINDOW_WIDTH: number = 1280;
-const WINDOW_HEIGHT: number = 720;
+/** Размер окна по умолчанию; он же — минимальный размер (окно не ужимается меньше). */
+export const WINDOW_WIDTH: number = 1280;
+export const WINDOW_HEIGHT: number = 720;
 
 /**
  * Svelte 5's client runtime switches `tick()` to the async branch when it sees
@@ -50,20 +51,23 @@ async function quit(): Promise<void> {
 
   quitting = true;
 
-  try {
+  // Прокси и демонтаж ФС независимы: параллельный запуск убирает лишнюю
+  // последовательную задержку, из-за которой окно висело после выбора Exit.
+  const [proxy, system]: PromiseSettledResult<void>[] = await Promise.allSettled([
     // Остановка прокси пишет пул и политику доменов на диск до выхода.
-    await $app.getProxy().stop();
-  } catch (error: unknown) {
-    console.error('[ProteWine] proxy shutdown failed:', error);
+    $app.getProxy().stop(),
+    $app.getSystem().closeApp(),
+  ]);
+
+  if ('rejected' === proxy.status) {
+    console.error('[ProteWine] proxy shutdown failed:', proxy.reason);
   }
 
-  try {
-    await $app.getSystem().closeApp();
-  } catch (error) {
-    console.error('[ProteWine] shutdown failed:', error);
-  } finally {
-    core.quit(0);
+  if ('rejected' === system.status) {
+    console.error('[ProteWine] shutdown failed:', system.reason);
   }
+
+  core.quit(0);
 }
 
 export async function bootstrap(): Promise<BootResult | undefined> {
