@@ -810,13 +810,26 @@ impl Service {
         if target.is_local() || !matches!(target.port, 80 | 443) {
             return Route::Direct;
         }
+        Self::route_host(&target.host, target.port)
+    }
+
+    /// Маршрут для произвольного TCP-соединения (в том числе WebSocket-CM).
+    /// Пользовательский внешний прокси ведёт все порты; найденный пул
+    /// проверяется только на веб-портах 80/443.
+    pub fn route_host(host: &str, port: u16) -> Route {
+        let target = Target::new(host.to_string(), port);
+        if target.is_local() {
+            return Route::Direct;
+        }
         let Some(service) = super::current_service() else {
             return Route::Direct;
         };
         if service.pool.external_active() {
             return Route::Proxy;
         }
-        if service.policy.is_blocked(&target.host) && service.pool.verified_count(&target.host) > 0
+        if matches!(port, 80 | 443)
+            && service.policy.is_blocked(&target.host)
+            && service.pool.verified_count(&target.host) > 0
         {
             return Route::Proxy;
         }

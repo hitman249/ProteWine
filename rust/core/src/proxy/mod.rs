@@ -25,6 +25,8 @@ pub mod sources;
 pub mod tunnel;
 
 use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -236,6 +238,91 @@ pub fn ensure(input: &str, wait_ms: u64) -> EnsureReport {
 /// Маршрут для внутреннего HTTP-клиента (`core.net`).
 pub fn route_for_url(url: &str) -> Route {
     Service::route_for_url(url)
+}
+
+/// Маршрут для произвольного TCP-соединения (WebSocket-CM и т.п.).
+pub fn route_host(host: &str, port: u16) -> Route {
+    Service::route_host(host, port)
+}
+
+/// TCP-соединение через локальный SOCKS5 (`CONNECT`, имя резолвит сервер).
+/// Нужно транспортам, которые не умеют прокси-переменные (WebSocket-CM).
+/// Таймаут распространяется на handshake: локальный сервер сам ждёт upstream.
+pub fn local_connect(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+    let address = current_address().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotConnected,
+            "proxy: local SOCKS5 is not running",
+        )
+    })?;
+    let mut sock = TcpStream::connect_timeout(&address, timeout)?;
+    sock.set_nodelay(true).ok();
+    sock.set_read_timeout(Some(timeout))?;
+    sock.set_write_timeout(Some(timeout))?;
+
+    sock.write_all(&[0x05, 0x01, 0x00])?;
+    let mut greeting = [0u8; 2];
+    sock.read_exact(&mut greeting)?;
+    if greeting != [0x05, 0x00] {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("proxy: local SOCKS5 greeting rejected: {greeting:?}"),
+        ));
+    }
+
+    let mut request = vec![0x05, 0x01, 0x00];
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => {
+            request.push(0x01);
+            request.extend_from_slice(&ip.octets());
+        }
+        Ok(IpAddr::V6(ip)) => {
+            request.push(0x04);
+            request.extend_from_slice(&ip.octets());
+        }
+        Err(_) => {
+            let bytes = host.as_bytes();
+            if bytes.len() > 255 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "proxy: host too long",
+                ));
+            }
+            request.push(0x03);
+            request.push(bytes.len() as u8);
+            request.extend_from_slice(bytes);
+        }
+    }
+    request.extend_from_slice(&port.to_be_bytes());
+    sock.write_all(&request)?;
+
+    let mut head = [0u8; 4];
+    sock.read_exact(&mut head)?;
+    if head[0] != 0x05 || head[1] != 0x00 {
+        return Err(io::Error::new(
+            io::ErrorKind::ConnectionRefused,
+            format!("proxy: local SOCKS5 connect rejected: {head:?}"),
+        ));
+    }
+
+    let tail = match head[3] {
+        0x01 => 4 + 2,
+        0x04 => 16 + 2,
+        0x03 => {
+            let mut length = [0u8; 1];
+            sock.read_exact(&mut length)?;
+            usize::from(length[0]) + 2
+        }
+        other => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("proxy: local SOCKS5 bad address type {other}"),
+            ));
+        }
+    };
+    let mut bound = vec![0u8; tail];
+    sock.read_exact(&mut bound)?;
+    Ok(sock)
 }
 
 /// Дождаться хотя бы одного рабочего прокси для URL.

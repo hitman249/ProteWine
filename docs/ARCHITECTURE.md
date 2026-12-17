@@ -225,13 +225,19 @@ CachyOS, Wine GE/LG, Bottles, DW Proton, Wineland Proton) наследуют
 `proton-em/`, `wine-staging/`, `wine-steam-proton/`.
 
 `Steam` не требует установленного клиента. `rust/core/src/steam.rs` открывает
-анонимную CM-сессию Valve, получает PICS для Proton Experimental (1493710) и
-Proton 6.3 (1580130), скачивает манифесты и чанки с CDN и распаковывает их в
-`wine/`; debug-ветки скрыты. Остальные официальные Proton-приложения Valve
-требуют лицензию Steam, поэтому не входят в анонимный каталог. Установку
-запускает `Repositories.installSteam()`, затем `chmodWine()` выставляет
-исполняемый бит, `setWineVersion()` пишет версию, а `prepareAddons()` обновляет
-Mono/Gecko для нового runner'а. Если CM/CDN недоступен, секция Steam показывает Proton, уже
+анонимную CM-сессию Valve через `wss://host:port/cmsocket/`
+(`GetCMListForConnect` + `ClientHello`, без старого TCP-порта 27017, который
+Valve больше не обслуживает для анонимного входа), получает PICS для Proton
+Experimental (1493710) и Proton 6.3 (1580130), скачивает манифесты и чанки с
+CDN и распаковывает их в `wine/`; debug-ветки скрыты. Версия клиента для
+`ClientLogon` берётся из манифеста SteamCMD на Steam CDN, а HTTP-запросы Steam
+API/CDN идут через ту же прокси-политику, что и `core.net` (при блокировке —
+повтор через локальный SOCKS5; WebSocket-CM тоже умеет локальный SOCKS для
+443-эндпоинтов). Остальные официальные Proton-приложения Valve требуют
+лицензию Steam, поэтому не входят в анонимный каталог. Установку запускает
+`Repositories.installSteam()`, затем `chmodWine()` выставляет исполняемый бит,
+`setWineVersion()` пишет версию, а `prepareAddons()` обновляет Mono/Gecko для
+нового runner'а. Если CM/CDN недоступен, секция Steam показывает Proton, уже
 установленные в библиотеке Steam.
 
 ## Steam runtime (steamrt4)

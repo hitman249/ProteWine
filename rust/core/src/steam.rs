@@ -1,63 +1,84 @@
 //! SteamPipe: официальные Proton-сборки Valve напрямую с серверов Steam.
 //!
-//! Steam-клиент получает содержимое депо через CM (TCP + protobuf) и CDN.
-//! Здесь реализован минимальный анонимный CM-сеанс: ChannelEncrypt
-//! (RSA-OAEP + AES-CBC/HMAC), ClientLogon, PICS, ключ депо и код запроса
-//! манифеста. Сами манифесты и чанки скачиваются обычным HTTP с CDN.
+//! Steam-клиент получает содержимое депо через CM (WebSocket + protobuf) и CDN.
+//! Valve отключил старые TCP-порты CM (27017), поэтому анонимный сеанс идёт
+//! через `wss://host:port/cmsocket/`, как у актуального SteamCMD. Здесь
+//! реализован минимальный анонимный CM-сеанс: WebSocket, ClientHello,
+//! ClientLogon, PICS, ключ депо и код запроса манифеста. Сами манифесты и
+//! чанки скачиваются обычным HTTP с CDN (депо расшифровывается AES-CBC).
+//!
+//! HTTP-запросы Steam API и CDN уходят через ту же прокси-политику, что и
+//! `core.net`: прямой путь, при блокировке — повтор через локальный SOCKS5.
 //!
 //! Анонимный доступ Valve выдаёт только к публичным tool-приложениям
 //! (Proton 6.3 и Proton Experimental). Остальные версии Proton (`ownersonly`)
 //! требуют лицензию Steam-аккаунта, поэтому их нет в списке.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::mpsc;
 use std::fs::{self, File};
-use std::io::{Cursor, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::io::{self, Cursor, Read, Write};
+use std::net::{IpAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 use aes::Aes256;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use base64::Engine as _;
-use cbc::{Decryptor, Encryptor};
+use cbc::Decryptor;
 use cipher::block_padding::Pkcs7;
 use cipher::generic_array::GenericArray;
-use cipher::{BlockDecrypt, BlockEncrypt, BlockDecryptMut, BlockEncryptMut, KeyInit, KeyIvInit};
+use cipher::{BlockDecrypt, BlockDecryptMut, BlockEncrypt, KeyInit, KeyIvInit};
 use crc32fast::Hasher as Crc32;
-use hmac::{Hmac, KeyInit as HmacKeyInit, Mac};
-use rsa::rand_core::{Infallible, TryCryptoRng, TryRng};
-use rsa::{BoxedUint, Oaep, PublicKey};
+use rustls::pki_types::ServerName;
+use rustls::{ClientConnection, StreamOwned};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
 
 use crate::progress::Progress;
+use crate::proxy::{self, Route};
 
 /// Сколько CM-серверов пробуем, прежде чем сдаться.
 const CM_ATTEMPTS: usize = 8;
-/// Таймаут простоя TCP CM. Это граница мёртвого соединения, не логика.
+/// Таймаут простоя CM. Это граница мёртвого соединения, не логика.
 const CM_TIMEOUT: Duration = Duration::from_secs(15);
+/// Таймаут установки TCP/TLS/WebSocket до CM.
+const CM_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Таймаут рукопожатия локального SOCKS5: сервер сам ждёт upstream/сканер.
+const CM_PROXY_TIMEOUT: Duration = Duration::from_secs(20);
 /// Попытки скачать один манифест/чанк с разных CDN-хостов.
 const CDN_ATTEMPTS: usize = 6;
 /// Параллельные загрузки чанков: один чанк — один HTTP-запрос.
 const CHUNK_WORKERS: usize = 8;
 /// Версия протокола и клиента, которые принимает Valve.
-const PROTOCOL_VERSION: u32 = 65580;
-const CLIENT_PACKAGE_VERSION: u32 = 1561159470;
+const PROTOCOL_VERSION: u32 = 65581;
+/// Запасная версия клиента, если манифест Steam CDN недоступен.
+const DEFAULT_CLIENT_PACKAGE_VERSION: u32 = 1794537082;
+/// Манифест SteamCMD на Steam CDN: поле `version` — актуальная версия клиента.
+const CLIENT_MANIFEST_URL: &str = "https://client-update.steamstatic.com/steam_cmd_steamrt64";
+/// Список WebSocket CM: старый `GetCMList` отдаёт TCP-порты, которые Valve
+/// уже не обслуживает для анонимного входа.
+const CM_LIST_URL: &str = "https://api.steampowered.com/ISteamDirectory/GetCMListForConnect/v1/?cellid=0&cmtype=public&maxcount=20";
+/// Путь WebSocket-сокета CM (так же подключается SteamKit/SteamCMD).
+const CM_SOCKET_PATH: &str = "/cmsocket/";
+/// GUID из RFC 6455 для проверки `Sec-WebSocket-Accept`.
+const WEBSOCKET_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+/// Резервные WebSocket-CM, если Steam API недоступен.
+const FALLBACK_CM_ENDPOINTS: [(&str, u16); 6] = [
+    ("cmp1-fra1.steamserver.net", 27018),
+    ("cmp2-fra1.steamserver.net", 27018),
+    ("cmp1-fra2.steamserver.net", 27018),
+    ("cmp2-fra2.steamserver.net", 27018),
+    ("cmp1-ams1.steamserver.net", 27018),
+    ("cmp1-waw2.steamserver.net", 27018),
+];
+/// Бюджет одного HTTP-запроса Steam API/манифеста: маленькие ответы не должны
+/// висеть минутами на принятом, но молчащем соединении.
+const STEAM_HTTP_BUDGET: Duration = Duration::from_secs(30);
+/// Сколько ждём готовности прокси после транспортного сбоя Steam API/CDN.
+const STEAM_PROXY_WAIT: Duration = Duration::from_secs(12);
 /// SteamID анонимного пользователя: universe Public (1), type AnonUser (10).
 const ANON_STEAM_ID: u64 = 0x01a0_0000_0000_0000;
-
-/// Публичный ключ вселенной Steam (RSA 1024, e=0x11).
-const UNIVERSE_MODULUS: [u8; 128] = [
-    0xdf, 0xec, 0x1a, 0xd6, 0x2c, 0x10, 0x66, 0x2c, 0x17, 0x35, 0x3a, 0x14, 0xb0, 0x7c, 0x59, 0x11,
-    0x7f, 0x9d, 0xd3, 0xd8, 0x2b, 0x7a, 0xe3, 0xe0, 0x15, 0xcd, 0x19, 0x1e, 0x46, 0xe8, 0x7b, 0x87,
-    0x74, 0xa2, 0x18, 0x46, 0x31, 0xa9, 0x03, 0x14, 0x79, 0x82, 0x8e, 0xe9, 0x45, 0xa2, 0x49, 0x12,
-    0xa9, 0x23, 0x68, 0x73, 0x89, 0xcf, 0x69, 0xa1, 0xb1, 0x61, 0x46, 0xbd, 0xc1, 0xbe, 0xbf, 0xd6,
-    0x01, 0x1b, 0xd8, 0x81, 0xd4, 0xdc, 0x90, 0xfb, 0xfe, 0x4f, 0x52, 0x73, 0x66, 0xcb, 0x95, 0x70,
-    0xd7, 0xc5, 0x8e, 0xba, 0x1c, 0x7a, 0x33, 0x75, 0xa1, 0x62, 0x34, 0x46, 0xbb, 0x60, 0xb7, 0x80,
-    0x68, 0xfa, 0x13, 0xa7, 0x7a, 0x8a, 0x37, 0x4b, 0x9e, 0xc6, 0xf4, 0x5d, 0x5f, 0x3a, 0x99, 0xf9,
-    0x9e, 0xc4, 0x3a, 0xe9, 0x63, 0xa2, 0xbb, 0x88, 0x19, 0x28, 0xe0, 0xe7, 0x14, 0xc0, 0x42, 0x89,
-];
 
 /// Приложения, которые Valve отдаёт анонимному клиенту.
 pub const ANONYMOUS_APPS: [u32; 2] = [1493710, 1580130];
@@ -147,7 +168,8 @@ impl<'a> VdfTokens<'a> {
                 self.pos += 1;
             }
 
-            if self.data.get(self.pos) == Some(&b'/') && self.data.get(self.pos + 1) == Some(&b'/') {
+            if self.data.get(self.pos) == Some(&b'/') && self.data.get(self.pos + 1) == Some(&b'/')
+            {
                 self.pos += 2;
                 while self.pos < self.data.len() && self.data[self.pos] != b'\n' {
                     self.pos += 1;
@@ -197,7 +219,9 @@ impl<'a> VdfTokens<'a> {
                 while self.pos < self.data.len() && !self.data[self.pos].is_ascii_whitespace() {
                     self.pos += 1;
                 }
-                Some(VdfToken::Str(String::from_utf8_lossy(&self.data[start..self.pos]).into_owned()))
+                Some(VdfToken::Str(
+                    String::from_utf8_lossy(&self.data[start..self.pos]).into_owned(),
+                ))
             }
         }
     }
@@ -298,7 +322,10 @@ impl<'a> ProtoReader<'a> {
     fn varint(&mut self) -> Result<u64> {
         let mut value = 0u64;
         for shift in (0..64).step_by(7) {
-            let byte = *self.data.get(self.pos).ok_or_else(|| anyhow!("steam: truncated varint"))?;
+            let byte = *self
+                .data
+                .get(self.pos)
+                .ok_or_else(|| anyhow!("steam: truncated varint"))?;
             self.pos += 1;
             value |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
@@ -318,22 +345,39 @@ impl<'a> ProtoReader<'a> {
 
     fn fixed64(&mut self) -> Result<u64> {
         let end = self.pos + 8;
-        let chunk = self.data.get(self.pos..end).ok_or_else(|| anyhow!("steam: truncated fixed64"))?;
+        let chunk = self
+            .data
+            .get(self.pos..end)
+            .ok_or_else(|| anyhow!("steam: truncated fixed64"))?;
         self.pos = end;
-        Ok(u64::from_le_bytes(chunk.try_into().map_err(|_| anyhow!("steam: bad fixed64"))?))
+        Ok(u64::from_le_bytes(
+            chunk
+                .try_into()
+                .map_err(|_| anyhow!("steam: bad fixed64"))?,
+        ))
     }
 
     fn fixed32(&mut self) -> Result<u32> {
         let end = self.pos + 4;
-        let chunk = self.data.get(self.pos..end).ok_or_else(|| anyhow!("steam: truncated fixed32"))?;
+        let chunk = self
+            .data
+            .get(self.pos..end)
+            .ok_or_else(|| anyhow!("steam: truncated fixed32"))?;
         self.pos = end;
-        Ok(u32::from_le_bytes(chunk.try_into().map_err(|_| anyhow!("steam: bad fixed32"))?))
+        Ok(u32::from_le_bytes(
+            chunk
+                .try_into()
+                .map_err(|_| anyhow!("steam: bad fixed32"))?,
+        ))
     }
 
     fn bytes(&mut self) -> Result<&'a [u8]> {
         let length = self.varint()? as usize;
         let end = self.pos + length;
-        let chunk = self.data.get(self.pos..end).ok_or_else(|| anyhow!("steam: truncated bytes"))?;
+        let chunk = self
+            .data
+            .get(self.pos..end)
+            .ok_or_else(|| anyhow!("steam: truncated bytes"))?;
         self.pos = end;
         Ok(chunk)
     }
@@ -418,37 +462,11 @@ fn encode_proto_header(
     writer.data
 }
 
-// ───────────────────────────── AES / RSA ─────────────────────────────
-
-/// Системный RNG в терминах rand_core 0.10, который ожидает rsa.
-struct SysRng;
-
-impl TryRng for SysRng {
-    type Error = Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        let mut bytes = [0u8; 4];
-        self.try_fill_bytes(&mut bytes)?;
-        Ok(u32::from_le_bytes(bytes))
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        let mut bytes = [0u8; 8];
-        self.try_fill_bytes(&mut bytes)?;
-        Ok(u64::from_le_bytes(bytes))
-    }
-
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
-        getrandom::fill(dest).expect("steam: OS RNG unavailable");
-        Ok(())
-    }
-}
-
-impl TryCryptoRng for SysRng {}
+// ───────────────────────────── AES / утилиты ─────────────────────────────
 
 fn random_bytes(length: usize) -> Vec<u8> {
     let mut result = vec![0u8; length];
-    SysRng.try_fill_bytes(&mut result).expect("steam: OS RNG unavailable");
+    getrandom::fill(&mut result).expect("steam: OS RNG unavailable");
     result
 }
 
@@ -466,89 +484,12 @@ fn aes_ecb_block(key: &[u8], block: &mut [u8; 16], encrypt: bool) -> Result<()> 
     Ok(())
 }
 
-fn aes_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>> {
-    let encryptor = Encryptor::<Aes256>::new_from_slices(key, iv)
-        .map_err(|error| anyhow!("steam: AES-CBC init: {error}"))?;
-    Ok(encryptor.encrypt_padded_vec_mut::<Pkcs7>(data))
-}
-
 fn aes_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Result<Vec<u8>> {
     let decryptor = Decryptor::<Aes256>::new_from_slices(key, iv)
         .map_err(|error| anyhow!("steam: AES-CBC init: {error}"))?;
     decryptor
         .decrypt_padded_vec_mut::<Pkcs7>(data)
         .map_err(|error| anyhow!("steam: AES-CBC decrypt: {error}"))
-}
-
-fn encrypt_packet(key: &[u8], hmac_secret: Option<&[u8]>, message: &[u8]) -> Result<Vec<u8>> {
-    let iv: [u8; 16] = if let Some(secret) = hmac_secret {
-        let mut prefix = [0u8; 3];
-        prefix.copy_from_slice(&random_bytes(3));
-
-        let mut mac = <Hmac<Sha1> as HmacKeyInit>::new_from_slice(secret)
-            .map_err(|error| anyhow!("steam: HMAC init: {error}"))?;
-        mac.update(&prefix);
-        mac.update(message);
-        let tag = mac.finalize().into_bytes();
-
-        let mut iv = [0u8; 16];
-        iv[..13].copy_from_slice(&tag[..13]);
-        iv[13..].copy_from_slice(&prefix);
-        iv
-    } else {
-        let mut iv = [0u8; 16];
-        iv.copy_from_slice(&random_bytes(16));
-        iv
-    };
-
-    let mut encrypted_iv = iv;
-    aes_ecb_block(key, &mut encrypted_iv, true)?;
-    let payload = aes_cbc_encrypt(key, &iv, message)?;
-
-    let mut result = Vec::with_capacity(16 + payload.len());
-    result.extend_from_slice(&encrypted_iv);
-    result.extend_from_slice(&payload);
-    Ok(result)
-}
-
-fn decrypt_packet(key: &[u8], hmac_secret: Option<&[u8]>, packet: &[u8]) -> Result<Vec<u8>> {
-    if packet.len() < 32 || packet.len() % 16 != 0 {
-        bail!("steam: malformed encrypted CM packet");
-    }
-
-    let mut iv: [u8; 16] = packet[..16]
-        .try_into()
-        .map_err(|_| anyhow!("steam: bad CM IV"))?;
-    aes_ecb_block(key, &mut iv, false)?;
-
-    let message = aes_cbc_decrypt(key, &iv, &packet[16..])?;
-
-    if let Some(secret) = hmac_secret {
-        let mut mac = <Hmac<Sha1> as HmacKeyInit>::new_from_slice(secret)
-            .map_err(|error| anyhow!("steam: HMAC init: {error}"))?;
-        mac.update(&iv[13..]);
-        mac.update(&message);
-        let tag = mac.finalize().into_bytes();
-
-        if tag[..13] != iv[..13] {
-            bail!("steam: CM packet HMAC mismatch");
-        }
-    }
-
-    Ok(message)
-}
-
-fn rsa_encrypt(data: &[u8]) -> Result<Vec<u8>> {
-    let modulus = BoxedUint::from_be_slice(&UNIVERSE_MODULUS, 2048)
-        .map_err(|error| anyhow!("steam: RSA modulus: {error}"))?;
-    let exponent = BoxedUint::from_be_slice(&[0x11], 32)
-        .map_err(|error| anyhow!("steam: RSA exponent: {error}"))?;
-    let key = PublicKey::new(modulus, exponent)
-        .map_err(|error| anyhow!("steam: RSA key: {error}"))?;
-    let mut rng = SysRng;
-
-    key.encrypt(&mut rng, Oaep::<Sha1>::new(), data)
-        .map_err(|error| anyhow!("steam: RSA-OAEP encrypt: {error}"))
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -561,7 +502,6 @@ fn hex(data: &[u8]) -> String {
     data.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-
 fn sha1_bytes(data: &[u8]) -> Vec<u8> {
     Sha1::digest(data).to_vec()
 }
@@ -573,12 +513,10 @@ enum EMsg {
     ServiceMethodResponse = 147,
     ServiceMethodCallFromClient = 151,
     ClientLogOnResponse = 751,
-    ChannelEncryptRequest = 1303,
-    ChannelEncryptResponse = 1304,
-    ChannelEncryptResult = 1305,
     ClientGetDepotDecryptionKey = 5438,
     ClientGetDepotDecryptionKeyResponse = 5439,
     ClientLogon = 5514,
+    ClientHello = 9805,
     ClientPICSProductInfoRequest = 8903,
     ClientPICSProductInfoResponse = 8904,
 }
@@ -619,9 +557,7 @@ fn parse_eresult(body: &[u8]) -> Option<i32> {
 }
 
 struct CmSession {
-    stream: TcpStream,
-    key: Vec<u8>,
-    hmac: Option<Vec<u8>>,
+    stream: WsStream,
     steam_id: u64,
     session_id: u32,
     next_job: u64,
@@ -629,21 +565,9 @@ struct CmSession {
 
 impl CmSession {
     fn send_raw(&mut self, message: &[u8]) -> Result<()> {
-        let encrypted = if self.key.is_empty() {
-            message.to_vec()
-        } else {
-            encrypt_packet(&self.key, self.hmac.as_deref(), message)?
-        };
-
-        let mut packet = Vec::with_capacity(8 + encrypted.len());
-        packet.extend_from_slice(&(encrypted.len() as u32).to_le_bytes());
-        packet.extend_from_slice(b"VT01");
-        packet.extend_from_slice(&encrypted);
         self.stream
-            .write_all(&packet)
-            .context("steam: CM write failed")?;
-        self.stream.flush().ok();
-        Ok(())
+            .send_message(message)
+            .context("steam: CM write failed")
     }
 
     fn send_proto(
@@ -653,20 +577,12 @@ impl CmSession {
         job_source: Option<u64>,
         target_job_name: Option<&str>,
     ) -> Result<()> {
-        let header = encode_proto_header(self.steam_id, self.session_id, job_source, target_job_name);
+        let header =
+            encode_proto_header(self.steam_id, self.session_id, job_source, target_job_name);
         let mut message = Vec::with_capacity(8 + header.len() + body.len());
         message.extend_from_slice(&(emsg | 0x8000_0000).to_le_bytes());
         message.extend_from_slice(&(header.len() as u32).to_le_bytes());
         message.extend_from_slice(&header);
-        message.extend_from_slice(body);
-        self.send_raw(&message)
-    }
-
-    fn send_struct(&mut self, emsg: u32, body: &[u8]) -> Result<()> {
-        let mut message = Vec::with_capacity(16 + body.len());
-        message.extend_from_slice(&emsg.to_le_bytes());
-        message.extend_from_slice(&(-1i64).to_le_bytes());
-        message.extend_from_slice(&(-1i64).to_le_bytes());
         message.extend_from_slice(body);
         self.send_raw(&message)
     }
@@ -680,34 +596,11 @@ impl CmSession {
     }
 
     fn read_raw(&mut self) -> Result<Vec<u8>> {
-        let mut frame = [0u8; 8];
-        self.stream
-            .read_exact(&mut frame)
-            .context("steam: CM read failed")?;
-
-        if &frame[4..] != b"VT01" {
-            bail!("steam: bad CM packet magic");
-        }
-
-        let length = u32::from_le_bytes(frame[..4].try_into().unwrap()) as usize;
-        if length == 0 || length > 64 * 1024 * 1024 {
-            bail!("steam: implausible CM packet length {length}");
-        }
-
-        let mut payload = vec![0u8; length];
-        self.stream
-            .read_exact(&mut payload)
-            .context("steam: CM payload read failed")?;
-
-        if self.key.is_empty() {
-            return Ok(payload);
-        }
-
-        decrypt_packet(&self.key, self.hmac.as_deref(), &payload)
+        self.stream.read_message().context("steam: CM read failed")
     }
 
-    /// Разобрать один CM packet; Multi разворачивается в набор вложенных
-    /// сообщений. Вложенные сообщения уже расшифрованы внешним пакетом.
+    /// Разобрать одно WebSocket-сообщение CM; Multi разворачивается в набор
+    /// вложенных сообщений.
     fn read_messages(&mut self) -> Result<Vec<CmMessage>> {
         let raw = self.read_raw()?;
         let mut result = Vec::new();
@@ -715,10 +608,7 @@ impl CmSession {
         Ok(result)
     }
 
-    fn read_until(
-        &mut self,
-        mut predicate: impl FnMut(&CmMessage) -> bool,
-    ) -> Result<CmMessage> {
+    fn read_until(&mut self, mut predicate: impl FnMut(&CmMessage) -> bool) -> Result<CmMessage> {
         let started = Instant::now();
 
         loop {
@@ -745,7 +635,12 @@ impl CmSession {
         }
         body.u64(5, 1); // supports_package_tokens
 
-        self.send_proto(EMsg::ClientPICSProductInfoRequest as u32, &body.data, Some(job), None)?;
+        self.send_proto(
+            EMsg::ClientPICSProductInfoRequest as u32,
+            &body.data,
+            Some(job),
+            None,
+        )?;
 
         let mut result = Vec::new();
 
@@ -774,7 +669,12 @@ impl CmSession {
         body.u64(1, u64::from(depot_id));
         body.u64(2, u64::from(app_id));
 
-        self.send_proto(EMsg::ClientGetDepotDecryptionKey as u32, &body.data, Some(job), None)?;
+        self.send_proto(
+            EMsg::ClientGetDepotDecryptionKey as u32,
+            &body.data,
+            Some(job),
+            None,
+        )?;
 
         let message = self.read_until(|message| {
             message.emsg == EMsg::ClientGetDepotDecryptionKeyResponse as u32
@@ -782,7 +682,10 @@ impl CmSession {
         })?;
 
         if message.eresult() != 1 {
-            bail!("steam: depot {depot_id} key access denied (eresult {})", message.eresult());
+            bail!(
+                "steam: depot {depot_id} key access denied (eresult {})",
+                message.eresult()
+            );
         }
 
         let mut reader = ProtoReader::new(&message.body);
@@ -868,17 +771,16 @@ fn parse_message(data: &[u8], encrypted: bool, result: &mut Vec<CmMessage>) -> R
         }
         let header_len = u32::from_le_bytes(data[4..8].try_into().unwrap()) as usize;
         let end = 8 + header_len;
-        let header_bytes = data.get(8..end).ok_or_else(|| anyhow!("steam: truncated CM header"))?;
+        let header_bytes = data
+            .get(8..end)
+            .ok_or_else(|| anyhow!("steam: truncated CM header"))?;
         let header = parse_proto_header(header_bytes)?;
         (header, data.get(end..).unwrap_or_default().to_vec())
     } else {
         if data.len() < 20 {
             bail!("steam: truncated CM struct header");
         }
-        (
-            ProtoHeader::default(),
-            data[20..].to_vec(),
-        )
+        (ProtoHeader::default(), data[20..].to_vec())
     };
 
     if emsg == EMsg::Multi as u32 {
@@ -980,16 +882,412 @@ fn parse_pics_app(data: &[u8]) -> Result<PicsApp> {
     Ok(result)
 }
 
-fn open_session() -> Result<CmSession> {
-    let servers = cm_servers()?;
-    let mut last_error = None;
+/// WebSocket-транспорт CM поверх TLS (`wss://host:port/cmsocket/`).
+///
+/// Каждое сообщение `CmSession` уходит одним бинарным WebSocket-фреймом;
+/// входящие фреймы собираются в одно сообщение (с учётом фрагментации).
+struct WsStream {
+    tls: StreamOwned<ClientConnection, TcpStream>,
+}
 
-    for address in servers.into_iter().take(CM_ATTEMPTS) {
-        match open_session_at(address) {
+impl WsStream {
+    fn connect(host: &str, port: u16, via_proxy: bool) -> Result<Self> {
+        let mut sock = connect_cm_socket(host, port, via_proxy)?;
+        sock.set_read_timeout(Some(CM_CONNECT_TIMEOUT))?;
+        sock.set_write_timeout(Some(CM_CONNECT_TIMEOUT))?;
+
+        let server_name = ServerName::try_from(host.to_string())
+            .map_err(|error| anyhow!("steam: CM server name {host}: {error}"))?;
+        let mut conn = ClientConnection::new(http_profile::tls_config(), server_name)
+            .map_err(|error| anyhow!("steam: CM TLS client {host}: {error}"))?;
+
+        // Рукопожатие ведём вручную: `StreamOwned` заблокировал бы чтение без
+        // таймаута на первом же write, а CM обязан уложиться в границу.
+        while conn.is_handshaking() {
+            if conn.wants_write() {
+                conn.write_tls(&mut sock)
+                    .map_err(|error| anyhow!("steam: CM TLS write {host}:{port}: {error}"))?;
+            }
+            if !conn.is_handshaking() {
+                break;
+            }
+            let read = conn
+                .read_tls(&mut sock)
+                .map_err(|error| anyhow!("steam: CM TLS read {host}:{port}: {error}"))?;
+            if read == 0 {
+                bail!("steam: CM TLS closed during handshake {host}:{port}");
+            }
+            conn.process_new_packets()
+                .map_err(|error| anyhow!("steam: CM TLS handshake {host}:{port}: {error}"))?;
+        }
+        while conn.wants_write() {
+            conn.write_tls(&mut sock)
+                .map_err(|error| anyhow!("steam: CM TLS flush {host}:{port}: {error}"))?;
+        }
+        sock.flush().ok();
+
+        let mut stream = Self {
+            tls: StreamOwned::new(conn, sock),
+        };
+        stream.handshake(host, port)?;
+        stream.tls.sock.set_read_timeout(Some(CM_TIMEOUT))?;
+        stream.tls.sock.set_write_timeout(Some(CM_TIMEOUT))?;
+        Ok(stream)
+    }
+
+    /// Отправить одно CM-сообщение одним бинарным WebSocket-фреймом.
+    fn send_message(&mut self, payload: &[u8]) -> io::Result<()> {
+        self.send_frame(0x2, payload)
+    }
+
+    /// HTTP Upgrade до WebSocket. Steam-сервер отвечает `101 Switching
+    /// Protocols`, после чего в сокете идут WebSocket-фреймы CM.
+    fn handshake(&mut self, host: &str, port: u16) -> Result<()> {
+        let key = base64::engine::general_purpose::STANDARD.encode(random_bytes(16));
+        let request = format!(
+            "GET {CM_SOCKET_PATH} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nUser-Agent: {}\r\n\r\n",
+            http_profile::CHROME_USER_AGENT
+        );
+        self.tls
+            .write_all(request.as_bytes())
+            .with_context(|| format!("steam: CM websocket handshake write {host}:{port}"))?;
+        self.tls.flush().ok();
+
+        // Читаем ровно до конца заголовка побайтно: лишние байты после
+        // `\r\n\r\n` уже принадлежат первому WebSocket-фрейму.
+        let mut head: Vec<u8> = Vec::with_capacity(256);
+        loop {
+            let mut byte = [0u8; 1];
+            self.tls
+                .read_exact(&mut byte)
+                .with_context(|| format!("steam: CM websocket handshake read {host}:{port}"))?;
+            head.push(byte[0]);
+            if head.ends_with(b"\r\n\r\n") {
+                break;
+            }
+            if head.len() > 8192 {
+                bail!("steam: CM websocket handshake header too large");
+            }
+        }
+
+        let text = String::from_utf8_lossy(&head);
+        let mut lines = text.split("\r\n");
+        let status = lines.next().unwrap_or_default();
+        if !status.starts_with("HTTP/1.1 101") {
+            bail!("steam: CM websocket upgrade rejected: {status}");
+        }
+
+        let mut accept: Option<String> = None;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("sec-websocket-accept") {
+                    accept = Some(value.trim().to_string());
+                }
+            }
+        }
+
+        let expected = base64::engine::general_purpose::STANDARD
+            .encode(Sha1::digest(format!("{key}{WEBSOCKET_GUID}").as_bytes()));
+        if accept.as_deref() != Some(expected.as_str()) {
+            bail!("steam: CM websocket accept mismatch: {accept:?}");
+        }
+        Ok(())
+    }
+
+    fn read_frame(&mut self) -> io::Result<(bool, u8, Vec<u8>)> {
+        let mut header = [0u8; 2];
+        self.tls.read_exact(&mut header)?;
+        let fin = header[0] & 0x80 != 0;
+        let opcode = header[0] & 0x0f;
+        let masked = header[1] & 0x80 != 0;
+        let mut length = u64::from(header[1] & 0x7f);
+
+        if length == 126 {
+            let mut bytes = [0u8; 2];
+            self.tls.read_exact(&mut bytes)?;
+            length = u64::from(u16::from_be_bytes(bytes));
+        } else if length == 127 {
+            let mut bytes = [0u8; 8];
+            self.tls.read_exact(&mut bytes)?;
+            length = u64::from_be_bytes(bytes);
+        }
+
+        if length > 64 * 1024 * 1024 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("steam: CM websocket frame too large: {length}"),
+            ));
+        }
+
+        let mask = if masked {
+            let mut bytes = [0u8; 4];
+            self.tls.read_exact(&mut bytes)?;
+            Some(bytes)
+        } else {
+            None
+        };
+
+        let mut payload = vec![0u8; length as usize];
+        if !payload.is_empty() {
+            self.tls.read_exact(&mut payload)?;
+        }
+        if let Some(mask) = mask {
+            for (index, byte) in payload.iter_mut().enumerate() {
+                *byte ^= mask[index % 4];
+            }
+        }
+        Ok((fin, opcode, payload))
+    }
+
+    fn send_frame(&mut self, opcode: u8, payload: &[u8]) -> io::Result<()> {
+        let mask = random_bytes(4);
+        let mut frame = Vec::with_capacity(14 + payload.len());
+        frame.push(0x80 | (opcode & 0x0f));
+
+        let length = payload.len();
+        if length <= 125 {
+            frame.push(0x80 | length as u8);
+        } else if length <= u16::MAX as usize {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(length as u16).to_be_bytes());
+        } else {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(length as u64).to_be_bytes());
+        }
+
+        frame.extend_from_slice(&mask);
+        for (index, byte) in payload.iter().enumerate() {
+            frame.push(byte ^ mask[index % 4]);
+        }
+        self.tls.write_all(&frame)?;
+        self.tls.flush()
+    }
+
+    /// Дождаться одного WebSocket-сообщения CM (с учётом фрагментации),
+    /// ответить на ping и корректно завершиться на close.
+    fn read_message(&mut self) -> io::Result<Vec<u8>> {
+        let mut data = Vec::new();
+        let mut started = false;
+
+        loop {
+            let (fin, opcode, payload) = self.read_frame()?;
+            match opcode {
+                0x0 => {
+                    if !started {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "steam: CM websocket continuation without start",
+                        ));
+                    }
+                    data.extend_from_slice(&payload);
+                    if fin {
+                        return Ok(data);
+                    }
+                }
+                0x1 | 0x2 => {
+                    if started {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "steam: CM websocket message overlap",
+                        ));
+                    }
+                    started = true;
+                    data.extend_from_slice(&payload);
+                    if fin {
+                        return Ok(data);
+                    }
+                }
+                0x8 => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "steam: CM websocket closed",
+                    ));
+                }
+                0x9 => {
+                    self.send_frame(0xa, &payload)?;
+                }
+                0xa => {}
+                other => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("steam: CM websocket opcode {other}"),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// TCP до CM: напрямую с IPv4-first резолвом или через локальный SOCKS5.
+fn connect_cm_socket(host: &str, port: u16, via_proxy: bool) -> Result<TcpStream> {
+    if via_proxy {
+        return proxy::local_connect(host, port, CM_PROXY_TIMEOUT)
+            .map_err(|error| anyhow!("steam: SOCKS connect to {host}:{port}: {error}"));
+    }
+
+    let addresses = match host.parse::<IpAddr>() {
+        Ok(ip) => vec![std::net::SocketAddr::new(ip, port)],
+        Err(_) => http_profile::ipv4_first(&format!("{host}:{port}"))
+            .map_err(|error| anyhow!("steam: resolve {host}:{port}: {error}"))?,
+    };
+    if addresses.is_empty() {
+        bail!("steam: no addresses for {host}:{port}");
+    }
+
+    let deadline = Instant::now() + CM_CONNECT_TIMEOUT;
+    let mut last_error = String::from("no address");
+    for address in &addresses {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let timeout = remaining;
+        match TcpStream::connect_timeout(address, timeout) {
+            Ok(sock) => {
+                sock.set_nodelay(true).ok();
+                return Ok(sock);
+            }
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+
+    bail!("steam: connect {host}:{port}: {last_error}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CmEndpoint {
+    host: String,
+    port: u16,
+}
+
+impl CmEndpoint {
+    fn authority(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+}
+
+fn parse_cm_endpoint(raw: &str) -> Option<CmEndpoint> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+
+    if let Some(rest) = raw.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        let port = tail.strip_prefix(':')?.parse::<u16>().ok()?;
+        return (!host.is_empty() && port > 0).then(|| CmEndpoint {
+            host: host.to_string(),
+            port,
+        });
+    }
+
+    let (host, port) = raw.rsplit_once(':')?;
+    let port = port.parse::<u16>().ok()?;
+    (!host.is_empty() && port > 0).then(|| CmEndpoint {
+        host: host.to_string(),
+        port,
+    })
+}
+
+/// Версия клиента из манифеста SteamCMD на Steam CDN. Valve отвечает
+/// `ServiceUnavailable`/`TryAnotherCM` на слишком старые версии, поэтому
+/// берём актуальную из CDN, а не хардкодим навсегда.
+fn client_package_version() -> u32 {
+    static VERSION: OnceLock<u32> = OnceLock::new();
+    *VERSION.get_or_init(|| {
+        match steam_http_get_with(CLIENT_MANIFEST_URL, Some(STEAM_HTTP_BUDGET)) {
+            Ok(bytes) => parse_manifest_version(&String::from_utf8_lossy(&bytes))
+                .unwrap_or(DEFAULT_CLIENT_PACKAGE_VERSION),
+            Err(error) => {
+                log::warn!("steam: client manifest unavailable: {error:#}");
+                DEFAULT_CLIENT_PACKAGE_VERSION
+            }
+        }
+    })
+}
+
+fn parse_manifest_version(text: &str) -> Option<u32> {
+    let mut rest = text;
+    while let Some(position) = rest.find("\"version\"") {
+        let after_key = &rest[position + "\"version\"".len()..];
+        let trimmed = after_key.trim_start();
+        if let Some(start) = trimmed.find('"') {
+            let after_quote = &trimmed[start + 1..];
+            if let Some(end) = after_quote.find('"') {
+                if let Ok(value) = after_quote[..end].parse::<u32>() {
+                    return Some(value);
+                }
+            }
+        }
+        rest = after_key;
+    }
+    None
+}
+
+fn open_session() -> Result<CmSession> {
+    let servers = cm_servers();
+    let mut last_error = None;
+    let mut proxy_wait: Option<(String, String)> = None;
+
+    for endpoint in servers.iter().take(CM_ATTEMPTS) {
+        let via_proxy = proxy::route_host(&endpoint.host, endpoint.port) == Route::Proxy;
+        match open_session_at(endpoint, via_proxy) {
             Ok(session) => return Ok(session),
             Err(error) => {
-                log::warn!("steam: CM {address} failed: {error:#}");
+                log::warn!("steam: CM {} failed: {error:#}", endpoint.authority());
+
+                // Провайдерский фильтр рвёт TCP/TLS/WebSocket до CM: для
+                // 443-эндпоинтов помечаем домен и поднимаем прокси-путь.
+                // Отказ CM в logon (eresult 20/48) транспортом не считается.
+                let message = format!("{error:#}");
+                if !via_proxy && endpoint.port == 443 && proxy::classify_transport_error(&message) {
+                    let url = format!("https://{}/", endpoint.host);
+                    if proxy::report_url_failure(&url, &message) && proxy_wait.is_none() {
+                        proxy_wait = Some((endpoint.host.clone(), url));
+                    }
+                }
                 last_error = Some(error);
+            }
+        }
+    }
+
+    if let Some((proxy_host, url)) = proxy_wait
+        && proxy::wait_for_url(&url, STEAM_PROXY_WAIT)
+    {
+        // Пул проверен на первом 443-домене; остальные хосты помечаем как
+        // заблокированные без нового скана — локальный SOCKS использует тот
+        // же пул как fallback. Больше трёх попыток не делаем, чтобы не
+        // задерживать меню при мёртвом наборе прокси.
+        let mut candidates: Vec<&CmEndpoint> = servers
+            .iter()
+            .filter(|endpoint| endpoint.port == 443 && endpoint.host == proxy_host)
+            .collect();
+        for endpoint in servers.iter().filter(|endpoint| endpoint.port == 443) {
+            if endpoint.host != proxy_host
+                && !candidates
+                    .iter()
+                    .any(|candidate| candidate.host == endpoint.host)
+            {
+                candidates.push(endpoint);
+            }
+            if candidates.len() >= 3 {
+                break;
+            }
+        }
+
+        for endpoint in candidates {
+            if endpoint.host != proxy_host {
+                proxy::confirm_blocked(&format!("https://{}/", endpoint.host));
+            }
+            match open_session_at(endpoint, true) {
+                Ok(session) => return Ok(session),
+                Err(error) => {
+                    log::warn!(
+                        "steam: CM {} via proxy failed: {error:#}",
+                        endpoint.authority()
+                    );
+                    last_error = Some(error);
+                }
             }
         }
     }
@@ -997,78 +1295,32 @@ fn open_session() -> Result<CmSession> {
     Err(last_error.unwrap_or_else(|| anyhow!("steam: no CM servers available")))
 }
 
-fn open_session_at(address: SocketAddr) -> Result<CmSession> {
-    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(10))
-        .with_context(|| format!("steam: connect to CM {address}"))?;
-    stream.set_read_timeout(Some(CM_TIMEOUT))?;
-    stream.set_write_timeout(Some(CM_TIMEOUT))?;
+fn open_session_at(endpoint: &CmEndpoint, via_proxy: bool) -> Result<CmSession> {
+    let stream = WsStream::connect(&endpoint.host, endpoint.port, via_proxy)
+        .with_context(|| format!("steam: connect to CM {}", endpoint.authority()))?;
 
     let mut session = CmSession {
         stream,
-        key: Vec::new(),
-        hmac: None,
         steam_id: 0,
         session_id: 0,
         next_job: 0,
     };
 
-    let request = session.read_until(|message| message.emsg == EMsg::ChannelEncryptRequest as u32)?;
-
-    if request.body.len() < 8 {
-        bail!("steam: malformed ChannelEncryptRequest");
-    }
-
-    let protocol_version = u32::from_le_bytes(request.body[..4].try_into().unwrap());
-    let universe = u32::from_le_bytes(request.body[4..8].try_into().unwrap());
-    let challenge = request.body.get(8..).unwrap_or_default();
-
-    if protocol_version != 1 || universe != 1 {
-        bail!("steam: unsupported ChannelEncryptRequest ({protocol_version}, {universe})");
-    }
-
-    let session_key = random_bytes(32);
-    let mut payload = session_key.clone();
-    payload.extend_from_slice(challenge);
-    let encrypted_key = rsa_encrypt(&payload)?;
-
-    if encrypted_key.len() != 128 {
-        bail!("steam: RSA response has unexpected length");
-    }
-
-    let mut response = Vec::with_capacity(144);
-    response.extend_from_slice(&1u32.to_le_bytes());
-    response.extend_from_slice(&128u32.to_le_bytes());
-    response.extend_from_slice(&encrypted_key);
-    response.extend_from_slice(&crc32(&encrypted_key).to_le_bytes());
-    response.extend_from_slice(&0u32.to_le_bytes());
-    session.send_struct(EMsg::ChannelEncryptResponse as u32, &response)?;
-
-    let result = session.read_until(|message| message.emsg == EMsg::ChannelEncryptResult as u32)?;
-    let eresult = result
-        .body
-        .get(..4)
-        .map(|bytes| u32::from_le_bytes(bytes.try_into().unwrap()))
-        .unwrap_or(2);
-
-    if eresult != 1 {
-        bail!("steam: ChannelEncryptResult eresult {eresult}");
-    }
-
-    session.hmac = if challenge.is_empty() {
-        None
-    } else {
-        Some(session_key[..16].to_vec())
-    };
-    session.key = session_key;
+    // WebSocket-CM работает поверх TLS и не делает ChannelEncrypt: SteamKit
+    // сразу шлёт `ClientHello`, затем `ClientLogon`, как SteamCMD.
+    let mut hello = ProtoWriter::new();
+    hello.u64(1, u64::from(PROTOCOL_VERSION));
+    session.send_proto(EMsg::ClientHello as u32, &hello.data, None, None)?;
 
     let mut logon = ProtoWriter::new();
     logon.u64(1, u64::from(PROTOCOL_VERSION));
-    logon.u64(5, u64::from(CLIENT_PACKAGE_VERSION));
+    logon.u64(5, u64::from(client_package_version()));
 
     session.steam_id = ANON_STEAM_ID;
     session.send_proto(EMsg::ClientLogon as u32, &logon.data, None, None)?;
 
-    let response = session.read_until(|message| message.emsg == EMsg::ClientLogOnResponse as u32)?;
+    let response =
+        session.read_until(|message| message.emsg == EMsg::ClientLogOnResponse as u32)?;
 
     if response.eresult() != 1 {
         bail!(
@@ -1084,49 +1336,120 @@ fn open_session_at(address: SocketAddr) -> Result<CmSession> {
     Ok(session)
 }
 
-fn cm_servers() -> Result<Vec<SocketAddr>> {
-    let agent = http_agent()?;
-    let body = http_get_string(
-        &agent,
-        "https://api.steampowered.com/ISteamDirectory/GetCMList/v1/?cellid=0&maxcount=20",
-    )?;
-    let json: serde_json::Value = serde_json::from_str(&body).context("steam: bad CM list JSON")?;
-    let mut addresses = Vec::new();
+fn cm_servers() -> Vec<CmEndpoint> {
+    let mut ranked: Vec<(f64, CmEndpoint)> = Vec::new();
+    let body = steam_http_get_with(CM_LIST_URL, Some(STEAM_HTTP_BUDGET))
+        .and_then(|bytes| String::from_utf8(bytes).context("steam: CM list is not UTF-8"));
 
-    if let Some(list) = json
-        .get("response")
-        .and_then(|response| response.get("serverlist"))
-        .and_then(|list| list.as_array())
-    {
-        for entry in list {
-            let Some(value) = entry.as_str() else { continue };
-            if let Ok(address) = value.parse::<SocketAddr>() {
-                addresses.push(address);
+    match body {
+        Ok(body) => match serde_json::from_str::<serde_json::Value>(&body) {
+            Ok(json) => {
+                if let Some(list) = json
+                    .get("response")
+                    .and_then(|response| response.get("serverlist"))
+                    .and_then(|list| list.as_array())
+                {
+                    for entry in list {
+                        // Новый формат — объекты `{endpoint, type, load}`;
+                        // строку оставляем для совместимости со старым API.
+                        let (raw, kind, load) = match entry {
+                            serde_json::Value::String(value) => (value.as_str(), "websockets", 0.0),
+                            serde_json::Value::Object(map) => {
+                                let raw = map
+                                    .get("endpoint")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default();
+                                let kind = map
+                                    .get("type")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or("websockets");
+                                let load = map
+                                    .get("load")
+                                    .and_then(|value| value.as_f64())
+                                    .or_else(|| {
+                                        map.get("wtd_load").and_then(|value| value.as_f64())
+                                    })
+                                    .unwrap_or(0.0);
+                                (raw, kind, load)
+                            }
+                            _ => continue,
+                        };
+                        // Netfilter (старый TCP) больше не пускает анонимный
+                        // вход; ему нужен именно WebSocket.
+                        if kind == "netfilter" {
+                            continue;
+                        }
+                        if let Some(endpoint) = parse_cm_endpoint(raw) {
+                            ranked.push((load, endpoint));
+                        }
+                    }
+                }
             }
+            Err(error) => log::warn!("steam: bad CM list JSON: {error}"),
+        },
+        Err(error) => log::warn!("steam: CM list unavailable: {error:#}"),
+    }
+
+    ranked.sort_by(|left, right| left.0.total_cmp(&right.0));
+    let mut endpoints: Vec<CmEndpoint> = Vec::new();
+    for (_, endpoint) in ranked {
+        if !endpoints.contains(&endpoint) {
+            endpoints.push(endpoint);
+        }
+    }
+    for (host, port) in FALLBACK_CM_ENDPOINTS {
+        let endpoint = CmEndpoint {
+            host: host.to_string(),
+            port,
+        };
+        if !endpoints.contains(&endpoint) {
+            endpoints.push(endpoint);
         }
     }
 
-    if addresses.is_empty() {
-        // Резервный адрес: Valve всегда держит этот DNS-алиас.
-        addresses.push("162.254.197.54:27017".parse().unwrap());
-        use std::net::ToSocketAddrs;
-        if let Ok(resolved) = ("cm0.steampowered.com", 27017u16).to_socket_addrs() {
-            addresses.extend(resolved);
+    // Каждый WebSocket-CM-хост Valve слушает и на 443: без этого варианта
+    // прокси-пул (порты 80/443) не смог бы поднять сеанс, если Steam API
+    // недоступен, а прямые TCP/TLS до CM режет провайдер.
+    for host in endpoints
+        .iter()
+        .map(|endpoint| endpoint.host.clone())
+        .collect::<Vec<_>>()
+    {
+        let endpoint = CmEndpoint { host, port: 443 };
+        if !endpoints.contains(&endpoint) {
+            endpoints.push(endpoint);
         }
     }
 
-    addresses.sort();
-    addresses.dedup();
-    Ok(addresses)
+    // 443-эндпоинты первыми: они поддержаны и прокси-пулом (порты 80/443),
+    // а напрямую работают так же, как остальные WebSocket-CM.
+    endpoints.sort_by_key(|endpoint| endpoint.port != 443);
+    endpoints
 }
 
 // ───────────────────────────── HTTP / CDN ─────────────────────────────
 
-fn http_agent() -> Result<ureq::Agent> {
-    Ok(ureq::AgentBuilder::new()
+/// Агент HTTP для Steam API/CDN с маршрутом direct или через локальный SOCKS5.
+/// Как и `core.net`, профиль Chrome даёт IPv4-first резолв и ограниченный DNS.
+fn http_agent_for(route: Route, overall: Option<Duration>) -> Result<ureq::Agent> {
+    let builder = http_profile::agent_builder()
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(30))
-        .build())
+        .timeout_read(Duration::from_secs(30));
+    let builder = match overall {
+        Some(budget) => builder.timeout(budget.max(Duration::from_millis(1))),
+        None => builder,
+    };
+
+    if route == Route::Proxy
+        && let Some(local) = proxy::local_socks_url()
+    {
+        match ureq::Proxy::new(&local) {
+            Ok(proxy) => return Ok(builder.proxy(proxy).build()),
+            Err(error) => log::warn!("steam: bad local proxy url {local}: {error}"),
+        }
+    }
+
+    Ok(builder.build())
 }
 
 fn http_get_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
@@ -1141,15 +1464,72 @@ fn http_get_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
         }
         Err(ureq::Error::Status(code, response)) => {
             let text = response.into_string().unwrap_or_default();
-            bail!("steam: HTTP {code} for {url}: {}", text.chars().take(120).collect::<String>())
+            bail!(
+                "steam: HTTP {code} for {url}: {}",
+                text.chars().take(120).collect::<String>()
+            )
         }
         Err(error) => bail!("steam: HTTP failure for {url}: {error}"),
     }
 }
 
-fn http_get_string(agent: &ureq::Agent, url: &str) -> Result<String> {
-    let bytes = http_get_bytes(agent, url)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+/// HTTP GET с той же политикой прокси, что у `core.net.fetch`: первый проход
+/// напрямую, при транспортном сбое или 403/451 — повтор через локальный SOCKS.
+fn steam_http_get_with(url: &str, overall: Option<Duration>) -> Result<Vec<u8>> {
+    let budget = overall.unwrap_or(Duration::from_secs(120));
+    let deadline = Instant::now() + budget;
+    let mut route = proxy::route_for_url(url);
+    let mut direct_failed = false;
+    let mut wait_done = false;
+
+    for attempt in 1..=3 {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            bail!("steam: HTTP deadline exceeded for {url}");
+        }
+        let agent = http_agent_for(route, overall.map(|value| value.min(remaining)))?;
+
+        match http_get_bytes(&agent, url) {
+            Ok(bytes) => {
+                if route == Route::Proxy && direct_failed {
+                    proxy::confirm_blocked(url);
+                } else if route == Route::Direct {
+                    proxy::confirm_direct(url);
+                }
+                return Ok(bytes);
+            }
+            Err(error) => {
+                if attempt >= 3 || deadline.saturating_duration_since(Instant::now()).is_zero() {
+                    return Err(error);
+                }
+                let message = format!("{error:#}");
+                let transport_blocked = proxy::classify_transport_error(&message)
+                    && !message.contains("interrupted at")
+                    && !message.contains("body ended at");
+                if route == Route::Direct
+                    && (transport_blocked
+                        || message.contains("HTTP 403")
+                        || message.contains("HTTP 451"))
+                    && proxy::report_url_failure(url, &message)
+                {
+                    log::warn!("steam: {url} blocked directly, retrying through proxy: {message}");
+                    route = Route::Proxy;
+                    direct_failed = true;
+                    if !wait_done {
+                        proxy::wait_for_url(url, STEAM_PROXY_WAIT.min(remaining));
+                        wait_done = true;
+                    }
+                    continue;
+                }
+                if route == Route::Proxy {
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+    }
+
+    bail!("steam: HTTP retries exhausted for {url}")
 }
 
 #[derive(Debug, Clone)]
@@ -1166,12 +1546,10 @@ fn cdn_hosts() -> Vec<CdnHost> {
     ];
 
     let mut result = Vec::new();
-    if let Ok(agent) = http_agent()
-        && let Ok(body) = http_get_string(
-            &agent,
-            "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=0&max_servers=10",
-        )
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&body)
+    if let Ok(bytes) = steam_http_get_with(
+        "https://api.steampowered.com/IContentServerDirectoryService/GetServersForSteamPipe/v1/?cell_id=0&max_servers=10",
+        Some(STEAM_HTTP_BUDGET),
+    ) && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes)
         && let Some(servers) = json
             .get("response")
             .and_then(|response| response.get("servers"))
@@ -1181,17 +1559,25 @@ fn cdn_hosts() -> Vec<CdnHost> {
             let Some(host) = server.get("host").and_then(|host| host.as_str()) else {
                 continue;
             };
-            let scheme = if server.get("https_support").and_then(|value| value.as_str()) == Some("mandatory") {
+            let scheme = if server.get("https_support").and_then(|value| value.as_str())
+                == Some("mandatory")
+            {
                 "https"
             } else {
                 "http"
             };
-            result.push(CdnHost { scheme, host: host.to_string() });
+            result.push(CdnHost {
+                scheme,
+                host: host.to_string(),
+            });
         }
     }
 
     for (scheme, host) in fallback {
-        result.push(CdnHost { scheme, host: host.to_string() });
+        result.push(CdnHost {
+            scheme,
+            host: host.to_string(),
+        });
     }
 
     result.dedup_by(|left, right| left.host == right.host);
@@ -1199,7 +1585,6 @@ fn cdn_hosts() -> Vec<CdnHost> {
 }
 
 fn download_manifest(
-    agent: &ureq::Agent,
     hosts: &[CdnHost],
     depot_id: u32,
     manifest_id: u64,
@@ -1212,7 +1597,7 @@ fn download_manifest(
             "{}://{}/depot/{}/manifest/{}/5/{}",
             host.scheme, host.host, depot_id, manifest_id, request_code
         );
-        match http_get_bytes(agent, &url) {
+        match steam_http_get_with(&url, None) {
             Ok(bytes) => return Ok(bytes),
             Err(error) => last_error = Some(error),
         }
@@ -1221,18 +1606,15 @@ fn download_manifest(
     Err(last_error.unwrap_or_else(|| anyhow!("steam: no CDN for depot {depot_id}")))
 }
 
-fn download_chunk(
-    agent: &ureq::Agent,
-    hosts: &[CdnHost],
-    depot_id: u32,
-    sha: &str,
-    dest: &Path,
-) -> Result<()> {
+fn download_chunk(hosts: &[CdnHost], depot_id: u32, sha: &str, dest: &Path) -> Result<()> {
     let mut last_error = None;
 
     for host in hosts.iter().take(CDN_ATTEMPTS) {
-        let url = format!("{}://{}/depot/{}/chunk/{}", host.scheme, host.host, depot_id, sha);
-        match http_get_bytes(agent, &url) {
+        let url = format!(
+            "{}://{}/depot/{}/chunk/{}",
+            host.scheme, host.host, depot_id, sha
+        );
+        match steam_http_get_with(&url, None) {
             Ok(bytes) => {
                 let mut file = File::create(dest)
                     .with_context(|| format!("steam: create chunk cache {}", dest.display()))?;
@@ -1339,7 +1721,9 @@ fn decode_manifest(data: &[u8], depot_key: &[u8]) -> Result<Manifest> {
 
 fn read_u32(data: &[u8], pos: &mut usize) -> Result<u32> {
     let end = *pos + 4;
-    let bytes = data.get(*pos..end).ok_or_else(|| anyhow!("steam: truncated manifest"))?;
+    let bytes = data
+        .get(*pos..end)
+        .ok_or_else(|| anyhow!("steam: truncated manifest"))?;
     *pos = end;
     Ok(u32::from_le_bytes(bytes.try_into().unwrap()))
 }
@@ -1540,7 +1924,11 @@ pub fn list(app_ids: &[u32]) -> Result<Vec<Build>> {
             log::warn!(
                 "steam: app {} is not available anonymously{}",
                 app.app_id,
-                if app.missing_token { " (missing token)" } else { "" }
+                if app.missing_token {
+                    " (missing token)"
+                } else {
+                    ""
+                }
             );
             continue;
         }
@@ -1558,7 +1946,9 @@ pub fn list(app_ids: &[u32]) -> Result<Vec<Build>> {
         let Some(common) = vdf_get(appinfo, "common").and_then(Vdf::section) else {
             continue;
         };
-        let app_name = vdf_str(common, "name").unwrap_or("Steam Proton").to_string();
+        let app_name = vdf_str(common, "name")
+            .unwrap_or("Steam Proton")
+            .to_string();
 
         let Some(depots) = vdf_get(appinfo, "depots").and_then(Vdf::section) else {
             continue;
@@ -1567,7 +1957,6 @@ pub fn list(app_ids: &[u32]) -> Result<Vec<Build>> {
             continue;
         };
 
-
         // Основной депо приложения (не shared) содержит манифесты веток.
         let mut primary: Option<&BTreeMap<String, Vdf>> = None;
 
@@ -1575,7 +1964,9 @@ pub fn list(app_ids: &[u32]) -> Result<Vec<Build>> {
             if !depot_id.chars().all(|ch| ch.is_ascii_digit()) {
                 continue;
             }
-            let Some(depot) = depot.section() else { continue };
+            let Some(depot) = depot.section() else {
+                continue;
+            };
             if depot.contains_key("depotfromapp") {
                 continue;
             }
@@ -1591,15 +1982,14 @@ pub fn list(app_ids: &[u32]) -> Result<Vec<Build>> {
         };
 
         for (branch, branch_node) in branches {
-            let Some(branch_node) = branch_node.section() else { continue };
+            let Some(branch_node) = branch_node.section() else {
+                continue;
+            };
             // Debug-сборки Proton весят 5+ GB и не нужны как обычный runner.
             if branch.contains("debug") {
                 continue;
             }
-            let Some(manifest) = manifests
-                .get(branch.as_str())
-                .and_then(Vdf::section)
-            else {
+            let Some(manifest) = manifests.get(branch.as_str()).and_then(Vdf::section) else {
                 continue;
             };
             if vdf_u64(manifest, "gid").is_none() {
@@ -1711,10 +2101,8 @@ pub fn install(
     let dest_path = Path::new(dest);
     let temp_path = Path::new(temp);
 
-    fs::create_dir_all(dest_path)
-        .with_context(|| format!("steam: create destination {dest}"))?;
-    fs::create_dir_all(temp_path)
-        .with_context(|| format!("steam: create cache {temp}"))?;
+    fs::create_dir_all(dest_path).with_context(|| format!("steam: create destination {dest}"))?;
+    fs::create_dir_all(temp_path).with_context(|| format!("steam: create cache {temp}"))?;
 
     let mut session = open_session()?;
     let requested = session.product_info(&[app_id])?;
@@ -1742,7 +2130,9 @@ pub fn install(
 
     let mut donor_apps: Vec<u32> = Vec::new();
     for depot in depots.values().filter_map(Vdf::section) {
-        if let Some(donor) = vdf_str(depot, "depotfromapp").and_then(|value| value.parse::<u32>().ok()) {
+        if let Some(donor) =
+            vdf_str(depot, "depotfromapp").and_then(|value| value.parse::<u32>().ok())
+        {
             donor_apps.push(donor);
         }
     }
@@ -1770,10 +2160,11 @@ pub fn install(
         if !depot_id.chars().all(|ch| ch.is_ascii_digit()) {
             continue;
         }
-        let Some(depot) = depot.section() else { continue };
+        let Some(depot) = depot.section() else {
+            continue;
+        };
         let depot_id: u32 = depot_id.parse()?;
-        let donor = vdf_str(depot, "depotfromapp")
-            .and_then(|value| value.parse::<u32>().ok());
+        let donor = vdf_str(depot, "depotfromapp").and_then(|value| value.parse::<u32>().ok());
         let key_app_id = donor.unwrap_or(app_id);
 
         let manifest_id = match donor {
@@ -1808,7 +2199,8 @@ pub fn install(
             Err(error) => return Err(error),
         };
 
-        let request_code = session.manifest_request_code(key_app_id, depot_id, manifest_id, branch)?;
+        let request_code =
+            session.manifest_request_code(key_app_id, depot_id, manifest_id, branch)?;
         plans.push(DepotPlan {
             depot_id,
             manifest_id,
@@ -1823,12 +2215,11 @@ pub fn install(
 
     drop(session);
 
-    let agent = http_agent()?;
     let hosts = cdn_hosts();
 
     let mut manifests: Vec<Manifest> = Vec::new();
     for plan in &plans {
-        let raw = download_manifest(&agent, &hosts, plan.depot_id, plan.manifest_id, plan.request_code)
+        let raw = download_manifest(&hosts, plan.depot_id, plan.manifest_id, plan.request_code)
             .with_context(|| format!("steam: manifest for depot {}", plan.depot_id))?;
         let manifest = decode_manifest(&raw, &plan.depot_key)?;
         if manifest.depot_id != plan.depot_id {
@@ -1875,20 +2266,19 @@ pub fn install(
         let depot_id = manifests
             .iter()
             .find(|manifest| {
-                manifest.files.iter().any(|file| {
-                    file.chunks.iter().any(|chunk| hex(&chunk.sha) == *sha)
-                })
+                manifest
+                    .files
+                    .iter()
+                    .any(|file| file.chunks.iter().any(|chunk| hex(&chunk.sha) == *sha))
             })
             .map(|manifest| manifest.depot_id)
             .ok_or_else(|| anyhow!("steam: chunk {sha} is not present in any manifest"))?;
 
-        let dir = chunk_dirs
-            .entry(depot_id)
-            .or_insert_with(|| {
-                let path = temp_path.join(format!("depot-{depot_id}"));
-                fs::create_dir_all(&path).ok();
-                path
-            });
+        let dir = chunk_dirs.entry(depot_id).or_insert_with(|| {
+            let path = temp_path.join(format!("depot-{depot_id}"));
+            fs::create_dir_all(&path).ok();
+            path
+        });
         let path = dir.join(sha);
         chunk_paths.insert(sha.clone(), path.clone());
         jobs.push(ChunkJob {
@@ -1914,16 +2304,8 @@ pub fn install(
             let hosts = &hosts;
 
             scope.spawn(move || {
-                let agent = match http_agent() {
-                    Ok(agent) => agent,
-                    Err(error) => {
-                        let _ = sender.send(ChunkEvent::Error(format!("{error:#}")));
-                        return;
-                    }
-                };
-
                 for job in jobs.iter().skip(index).step_by(workers) {
-                    match download_chunk(&agent, hosts, job.depot_id, &job.sha, &job.path) {
+                    match download_chunk(hosts, job.depot_id, &job.sha, &job.path) {
                         Ok(()) => {
                             if sender
                                 .send(ChunkEvent::Progress {
@@ -1948,7 +2330,10 @@ pub fn install(
 
         for event in receiver {
             match event {
-                ChunkEvent::Progress { depot_id, compressed_size } => {
+                ChunkEvent::Progress {
+                    depot_id,
+                    compressed_size,
+                } => {
                     transferred += u64::from(compressed_size);
                     let percent = if total_download == 0 {
                         100
@@ -1958,7 +2343,8 @@ pub fn install(
 
                     if percent != last_percent {
                         last_percent = percent;
-                        let mut payload = Progress::new("download").with_bytes(total_download, transferred);
+                        let mut payload =
+                            Progress::new("download").with_bytes(total_download, transferred);
                         payload.name = Some(format!("depot {depot_id}"));
                         progress(payload);
                     }
@@ -1979,7 +2365,10 @@ pub fn install(
     }
 
     // Запись файлов: каталоги, symlink'и, обычные файлы.
-    let total_files = manifests.iter().map(|manifest| manifest.files.len() as u64).sum::<u64>();
+    let total_files = manifests
+        .iter()
+        .map(|manifest| manifest.files.len() as u64)
+        .sum::<u64>();
     let mut files_complete = 0u64;
 
     for manifest in &manifests {
@@ -1994,7 +2383,10 @@ pub fn install(
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                let link = file.linktarget.trim_end_matches(['\0', ' ', '\n', '\t', '\r']).replace('\\', "/");
+                let link = file
+                    .linktarget
+                    .trim_end_matches(['\0', ' ', '\n', '\t', '\r'])
+                    .replace('\\', "/");
                 if link.is_empty() {
                     bail!("steam: symlink {} has empty target", file.filename);
                 }
@@ -2021,7 +2413,8 @@ pub fn install(
                         .get(&sha)
                         .ok_or_else(|| anyhow!("steam: missing cached chunk {sha}"))?;
                     let encrypted = fs::read(path)?;
-                    let decrypted = decrypt_chunk(&encrypted, &plan_key(&plans, manifest.depot_id)?)?;
+                    let decrypted =
+                        decrypt_chunk(&encrypted, &plan_key(&plans, manifest.depot_id)?)?;
                     let data = decode_chunk(&decrypted, chunk.cb_original)?;
                     if sha1_bytes(&data) != chunk.sha {
                         bail!("steam: chunk {sha} SHA-1 mismatch");
@@ -2097,12 +2490,48 @@ fn sanitize_filename(raw: &str) -> Result<String> {
         bail!("steam: empty manifest path");
     }
     if relative.starts_with('/') {
-        bail!("steam: absolute manifest path {relative}"
-        );
+        bail!("steam: absolute manifest path {relative}");
     }
-    if relative.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
+    if relative
+        .split('/')
+        .any(|part| part.is_empty() || part == "." || part == "..")
+    {
         bail!("steam: unsafe manifest path {relative}");
     }
 
     Ok(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_cm_endpoint_forms() {
+        assert_eq!(
+            parse_cm_endpoint("cmp1-fra1.steamserver.net:27018"),
+            Some(CmEndpoint {
+                host: "cmp1-fra1.steamserver.net".to_string(),
+                port: 27018,
+            })
+        );
+        assert_eq!(
+            parse_cm_endpoint("[::1]:443"),
+            Some(CmEndpoint {
+                host: "::1".to_string(),
+                port: 443,
+            })
+        );
+        assert_eq!(parse_cm_endpoint("no-port"), None);
+        assert_eq!(parse_cm_endpoint("host:0"), None);
+        assert_eq!(parse_cm_endpoint(""), None);
+    }
+
+    #[test]
+    fn parses_client_manifest_version() {
+        let manifest = "\"steamrt64\"\n{\n\t\"version\"\t\t\"1794537082\"\n\t\"part\" { \"version\" \"1\" }\n}\n";
+        assert_eq!(parse_manifest_version(manifest), Some(1794537082));
+        assert_eq!(parse_manifest_version("\"version\" \"abc\""), None);
+        assert_eq!(parse_manifest_version(""), None);
+    }
 }
