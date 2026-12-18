@@ -366,6 +366,48 @@ HTTPS остаётся сквозным TLS (прокси видит адрес/
   процессы/хеши/кодировки/VDF/CRC реализованы без Node.
 - `src/types/core.d.ts` — глобальный контракт `core.*`.
 
+### Геймпады (evdev + RetroArch joypad-autoconfig)
+
+- `rust/core/src/gamepad.rs` читает `/dev/input/event*` через `evdev`:
+  `EVIOCGNAME`, `EVIOCGID`, `EVIOCGBIT`, `EVIOCGABS`. Устройство принимается
+  по udev-тегу `ID_INPUT_JOYSTICK=1` или capability-эвристике (кнопки
+  gamepad/joystick, hats, оси), с тем же blacklist, что и `udev_joypad`
+  RetroArch. Кнопки и оси нумеруются в порядке `udev_joypad.c`, поэтому
+  индексы в `.cfg` совпадают с апстримом.
+- Раскладки берутся из `retroarch-joypad-autoconfig`: `*.cfg` разбираются в
+  Rust (`input_device`, `input_device_alt1..4`, `input_vendor_id`,
+  `input_product_id`, `input_*_btn/_axis`, `h0up`, `+0/-0`), сопоставление
+  идёт по имени и VID/PID. Без совпавшей раскладки работает общий fallback
+  по стандартным evdev-кодам (`BTN_SOUTH/BTN_EAST`, `ABS_HAT0X/Y`,
+  `ABS_X/Y`, `BTN_DPAD_*`, `BTN_TL/TR`).
+- Направления RetroPad (`up/down/left/right`) и аналоговый левый стик
+  переводятся в стрелки, `accept` — в Enter, `back` — в Esc (учитывается
+  маркировка `input_a_btn_label`: Nintendo-раскладка меняет A/B местами),
+  плечи L/R — в Left/Right. `Gamepad` в клиенте отправляет их как
+  синтетические `KeyboardPressEvent.KEY_DOWN`, поэтому меню и попапы не
+  дублируют навигацию; удержание стрелок повторяется как клавиатурное.
+- `src/server/modules/gamepads.ts` в фоне синхронизирует снимок
+  `libretro/retroarch-joypad-autoconfig` в `data/configs/gamepads/repo`:
+  сверяет commit SHA `master` через GitHub API (не чаще раза в 30 минут),
+  скачивает `master.tar.gz` и заменяет каталог целиком; после этого
+  `core.gamepad.reloadProfiles` пересобирает привязки уже подключённых
+  устройств. Проверка SHA идёт через `Network.getJSON`, архив — через
+  `Network.download`, поэтому оба запроса умеют повторяться через локальный
+  SOCKS5 и автопоиск прокси при блокировке GitHub; если API не ответил,
+  архив всё равно пробуется, а недоступный GitHub оставляет прежний снимок.
+  При первом запуске без сети работает fallback.
+- `rust/gpuix-native` / `vendor/zed` отдают в JS событие `windowState`
+  (`windowActive`, `windowMinimized`) при смене фокуса и свёрнутости
+  (`observe_window_activation` + новая подписка `observe_window_minimized`).
+  `Gamepad.setWindowState()` при `!active || minimized` закрывает все
+  evdev-дескрипторы (`core.gamepad.disconnect`), останавливает опрос и
+  очищает удержания; при возврате фокуса снова вызывает
+  `core.gamepad.connect(profilesDir)`. Горячее подключение/отключение ловит
+  периодический rescan `/dev/input` в `poll()`.
+- `GamepadTooltip.svelte` + `gamepad-tooltip.svelte.ts` показывают слева
+  внизу английские подсказки `Gamepad connected: <name>` и
+  `Gamepad disconnected: <name>` (очередь до 4 штук, автоскрытие 3 s).
+
 ## Ограничения v1
 
 - macOS исключён; целевые дистрибутивы — Linux x86_64 (SteamDeck, CachyOS, Kubuntu и др.).

@@ -24,6 +24,7 @@ render(App, {
   app: app_options,
   // Иконка окна из встроенных байтов, а не путь к файлу (см. `app.ts`).
   icon: core.assets.icon(),
+  onEvent: (event): void => client.handleWindowEvent(event),
   onKeyDown: (event: GpuixEvent): void => client.getKeyboard().press(event),
   onKeyUp: (event: GpuixEvent): void => client.getKeyboard().release(event),
 });

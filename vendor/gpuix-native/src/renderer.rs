@@ -769,6 +769,7 @@ impl GpuixRenderer {
                             window
                                 .update(cx, |view, window, cx| {
                                     view.install_bounds_observer(window, cx);
+                                    view.install_window_state_observer(window, cx);
                                 })
                                 .ok();
 
@@ -2145,6 +2146,11 @@ pub struct GpuixView {
     windowed_requested: bool,
     /// Подписка на изменение границ окна зарегистрирована один раз.
     bounds_observer_installed: bool,
+    /// Подписка на фокус/свёрнутость окна зарегистрирована один раз.
+    window_state_observer_installed: bool,
+    /// Последнее отправленное в JS состояние окна (фокус, свёрнутость).
+    reported_window_active: Option<bool>,
+    reported_window_minimized: Option<bool>,
     /// Разрешение авто-входа в fullscreen по maximize. Окно, открытое сразу
     /// maximized, не переводим в fullscreen, пока оно не побывало оконным:
     /// иначе `--fullscreen` и авто-вход могли сработать дважды.
@@ -2481,6 +2487,9 @@ impl GpuixView {
             paint_reports: SharedPaintReports::default(),
             windowed_requested: false,
             bounds_observer_installed: false,
+            window_state_observer_installed: false,
+            reported_window_active: None,
+            reported_window_minimized: None,
             auto_fullscreen_ready: false,
         }
     }
@@ -2501,6 +2510,49 @@ impl GpuixView {
             view.on_window_bounds(window);
         })
         .detach();
+    }
+
+    /// Подписка на фокус и свёрнутость окна: при потере фокуса или
+    /// свёртывании JS освобождает геймпады, при возврате — подключает снова.
+    pub(crate) fn install_window_state_observer(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.window_state_observer_installed {
+            return;
+        }
+        self.window_state_observer_installed = true;
+        cx.observe_window_activation(window, |view, window, _cx| {
+            view.report_window_state(window);
+        })
+        .detach();
+        cx.observe_window_minimized(window, |view, window, _cx| {
+            view.report_window_state(window);
+        })
+        .detach();
+    }
+
+    fn report_window_state(&mut self, window: &mut gpui::Window) {
+        let active = window.is_window_active();
+        let minimized = window.is_window_minimized();
+        if self.reported_window_active == Some(active)
+            && self.reported_window_minimized == Some(minimized)
+        {
+            return;
+        }
+        self.reported_window_active = Some(active);
+        self.reported_window_minimized = Some(minimized);
+
+        let Some(callback) = self.event_callback.clone() else {
+            return;
+        };
+        let mut payload = EventPayload::default();
+        payload.element_id = self.window_key_event_id as f64;
+        payload.event_type = "windowState".to_string();
+        payload.window_active = Some(active);
+        payload.window_minimized = Some(minimized);
+        callback(payload);
     }
 
     fn on_window_bounds(&mut self, window: &mut gpui::Window) {

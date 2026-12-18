@@ -15,6 +15,7 @@
   import PopupDatabase from './components/popups/PopupDatabase.svelte';
   import PopupRegistry from './components/popups/PopupRegistry.svelte';
   import SystemInfo from './components/SystemInfo.svelte';
+  import GamepadTooltip from './components/GamepadTooltip.svelte';
   import {client} from './modules/runtime.ts';
   import {set_full_zone, ZoneName} from './modules/overlap.svelte.ts';
   import {set_info_enabled, invalidate_system_info} from './modules/system-info.svelte.ts';
@@ -157,4 +158,5 @@
 
   <!-- Последний узел красится поверх всех остальных: карточка не может быть перекрыта ничем. -->
   <SystemInfo />
+  <GamepadTooltip />
 </div>

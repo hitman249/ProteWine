@@ -51,6 +51,8 @@ async function quit(): Promise<void> {
 
   quitting = true;
 
+  client.getGamepad().shutdown();
+
   // Прокси и демонтаж ФС независимы: параллельный запуск убирает лишнюю
   // последовательную задержку, из-за которой окно висело после выбора Exit.
   const [proxy, system]: PromiseSettledResult<void>[] = await Promise.allSettled([

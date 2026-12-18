@@ -70,4 +70,12 @@ export default class Keyboard extends AbstractModule {
       this.fireEvent(KeyboardPressEvent.KEY_UP, key, event);
     }
   }
+
+  /**
+   * Синтетическое нажатие от геймпада: меню и попапы слушают те же
+   * `KEY_DOWN`, что и клавиатура, поэтому отдельная ветка навигации не нужна.
+   */
+  public pressKey(key: KeyboardKey): void {
+    this.fireEvent(KeyboardPressEvent.KEY_DOWN, key, undefined);
+  }
 }

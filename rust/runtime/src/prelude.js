@@ -438,6 +438,16 @@
     query: (options) => call(rawRegistry, 'query', [options || {}])
   };
 
+  // ── core.gamepad ──────────────────────────────────────────────────
+  // Синхронные вызовы evdev: опрос из таймера не создаёт поток на каждый тик.
+  const rawGamepad = core.gamepad;
+  core.gamepad = {
+    connect: (profilesDir) => JSON.parse(rawGamepad.connect(String(profilesDir || ''))),
+    disconnect: () => JSON.parse(rawGamepad.disconnect()),
+    poll: () => JSON.parse(rawGamepad.poll()),
+    reloadProfiles: (profilesDir) => rawGamepad.reloadProfiles(String(profilesDir || ''))
+  };
+
   // ── core.os / env ─────────────────────────────────────────────────
   const rawOs = internal.os;
   core.os.getMachineId = () => call(rawOs, 'getMachineId', []);

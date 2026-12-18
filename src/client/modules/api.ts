@@ -18,6 +18,7 @@ import type {RegistryValueKind} from '../../server/modules/registry';
 import type {CoreRegistryQueryReport} from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ProxyStatus} from '../../server/modules/proxy';
+import type {GamepadProfilesSync} from '../../server/modules/gamepads';
 import type {ConfigType} from '../../server/modules/games/config';
 import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
@@ -850,6 +851,21 @@ class NativeKeyboardApi {
   }
 }
 
+class GamepadsApi {
+  public async init(): Promise<void> {
+  }
+
+  /** Каталог со скачанным снимком раскладок RetroArch для `core.gamepad`. */
+  public async getProfilesDir(): Promise<string> {
+    return app.getGamepads().getProfilesDir();
+  }
+
+  /** Ручная синхронизация раскладок (обычно идёт фоном при старте). */
+  public async syncProfiles(): Promise<GamepadProfilesSync> {
+    return app.getGamepads().syncProfiles();
+  }
+}
+
 export default class Api {
   private readonly FILE_SYSTEM: FileSystemApi = new FileSystemApi();
   private readonly KERNEL: KernelApi = new KernelApi();
@@ -867,6 +883,7 @@ export default class Api {
   private readonly UPDATE: UpdateApi = new UpdateApi();
   private readonly LAYERS: LayersApi = new LayersApi();
   private readonly NATIVE_KEYBOARD: NativeKeyboardApi = new NativeKeyboardApi();
+  private readonly GAMEPADS: GamepadsApi = new GamepadsApi();
   private readonly REGISTRY: RegistryApi = new RegistryApi();
 
   public async init(): Promise<void> {
@@ -887,6 +904,7 @@ export default class Api {
       this.UPDATE,
       this.LAYERS,
       this.NATIVE_KEYBOARD,
+      this.GAMEPADS,
       this.REGISTRY,
     ];
 
@@ -911,6 +929,7 @@ export default class Api {
   public getUpdate(): UpdateApi { return this.UPDATE; }
   public getLayers(): LayersApi { return this.LAYERS; }
   public getNativeKeyboard(): NativeKeyboardApi { return this.NATIVE_KEYBOARD; }
+  public getGamepads(): GamepadsApi { return this.GAMEPADS; }
   public getRegistry(): RegistryApi { return this.REGISTRY; }
   public getAppFolders(): AppFoldersApi { return this.APP_FOLDERS; }
 }

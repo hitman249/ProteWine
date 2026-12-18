@@ -123,7 +123,7 @@ The `Prefix` section is where the Windows environment is configured:
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, automatic layer creation, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
 - **Registry** — opens the built-in registry editor: browse HKLM/HKCU/HKCR/HKCC/HKU, edit string and DWORD values, create or delete subkeys and values. Changes are applied by ProteWine's native Rust registry importer, without launching `regedit`.
-- **Gamepad** — opens `joy.cpl` to set up controllers.
+- **Gamepad** — opens `joy.cpl` to set up controllers. The main menu can also be controlled with a connected gamepad: D-pad/left stick moves, the A/Cross button (or Start) confirms, B/Circle (or Select) goes back, and L/R switches columns. Layouts come from the [libretro/retroarch-joypad-autoconfig](https://github.com/libretro/retroarch-joypad-autoconfig) project and are updated automatically. When the window loses focus or is minimized, controllers are released; they reconnect on focus/restore. A tooltip in the bottom-left corner shows `Gamepad connected: <name>` / `Gamepad disconnected: <name>`.
 - **Prefix reset** — deletes and recreates the Windows environment. Your games in `data/games` and your saves in `data/saves` stay in place.
 
 Each game can also have its own settings, arguments, poster, icon and title. The **Storage → Manage** section changes these and creates desktop, menu or Steam shortcuts.
@@ -145,6 +145,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Install Windows components such as .NET (Mono), Gecko, GStreamer, Media Foundation and Visual C++ libraries through Winetricks.
 - Keep separate settings for every game, including its own arguments and graphics options.
 - Create desktop, application-menu and Steam shortcuts.
+- Control the menu with a gamepad (evdev), with layouts compatible with RetroArch joypad-autoconfig and automatically synced from upstream.
 - Edit the Windows registry in a built-in editor without Wine's `regedit`.
 - Keep downloads working behind provider blocks: a local SOCKS5 + automatic proxy discovery (HTTPS → HTTP → SOCKS5 → SOCKS4) with load balancing and failover.
 - Save reusable layers of a prepared Windows environment.

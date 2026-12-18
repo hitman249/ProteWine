@@ -1,4 +1,5 @@
 import Api from './api.ts';
+import Gamepad from './gamepad.ts';
 import Keyboard from './keyboard.ts';
 import Popup from './popup.ts';
 
@@ -11,17 +12,28 @@ export default class ClientApp {
   private readonly API: Api = new Api();
   private readonly POPUP: Popup = new Popup();
   private readonly KEYBOARD: Keyboard = new Keyboard();
+  private readonly GAMEPAD: Gamepad = new Gamepad(this.KEYBOARD, this.API);
 
   public async init(): Promise<void> {
-    const modules = [this.KEYBOARD, this.POPUP, this.API];
+    const modules = [this.KEYBOARD, this.POPUP, this.API, this.GAMEPAD];
     for await (const module of modules) {
       await module.init();
     }
   }
 
+  /** Событие `windowState` из Rust-хоста: фокус/свёрнутость окна. */
+  public handleWindowEvent(event: {eventType?: string, windowActive?: boolean, windowMinimized?: boolean}): void {
+    if ('windowState' !== event?.eventType) {
+      return;
+    }
+
+    this.GAMEPAD.setWindowState(Boolean(event.windowActive), Boolean(event.windowMinimized));
+  }
+
   public getKeyboard(): Keyboard { return this.KEYBOARD; }
   public getPopup(): Popup { return this.POPUP; }
   public getApi(): Api { return this.API; }
+  public getGamepad(): Gamepad { return this.GAMEPAD; }
 }
 
 export const client: ClientApp = new ClientApp();

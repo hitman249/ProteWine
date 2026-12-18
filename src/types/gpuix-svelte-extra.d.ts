@@ -17,6 +17,12 @@ declare module '@gpuix/native' {
     /** PNG-иконка окна в base64: байты из `core.assets.icon()`, а не путь к файлу. */
     icon?: string;
   }
+
+  interface EventPayload {
+    /** Состояние окна в событии `windowState`. */
+    windowActive?: boolean;
+    windowMinimized?: boolean;
+  }
 }
 
 declare module 'gpuix-svelte' {

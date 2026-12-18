@@ -25,6 +25,7 @@ if (boot) {
     // встроенных байтов (`core.assets.icon`) — X11 в `_NET_WM_ICON`,
     // Wayland — через `xdg-toplevel-icon-v1`.
     icon: core.assets.icon(),
+    onEvent: (event): void => client.handleWindowEvent(event),
     onKeyDown: (event: GpuixEvent): void => client.getKeyboard().press(event),
     onKeyUp: (event: GpuixEvent): void => client.getKeyboard().release(event),
   });

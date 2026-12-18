@@ -134,6 +134,11 @@ pub struct EventPayload {
 
     // ── Modifiers ────────────────────────────────────────────────────
     pub modifiers: Option<EventModifiers>,
+
+    // ── Window state ─────────────────────────────────────────────────
+    /// Состояние окна в событии `windowState`: фокус и свёрнутость.
+    pub window_active: Option<bool>,
+    pub window_minimized: Option<bool>,
 }
 
 impl Default for EventPayload {
@@ -170,6 +175,8 @@ impl Default for EventPayload {
             paths: None,
             detail: None,
             modifiers: None,
+            window_active: None,
+            window_minimized: None,
         }
     }
 }

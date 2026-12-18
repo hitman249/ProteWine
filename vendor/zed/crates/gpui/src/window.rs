@@ -1291,6 +1291,7 @@ pub struct Window {
     keyboard_modality_mouse_origin: Point<Pixels>,
     pub(crate) refreshing: bool,
     pub(crate) activation_observers: SubscriberSet<(), AnyObserver>,
+    pub(crate) minimized_observers: SubscriberSet<(), AnyObserver>,
     pub(crate) focus: Option<FocusId>,
     focus_enabled: bool,
     /// Incremented every time focus moves. Used to invalidate a
@@ -1846,14 +1847,7 @@ impl Window {
             move |is_minimized| {
                 handle
                     .update(&mut cx, |_, window, cx| {
-                        window.minimized.set(is_minimized);
-                        if !is_minimized {
-                            // Разворот из свёрнутого состояния обязан вернуть
-                            // кадры: dirty-флаг мог накопиться за время паузы.
-                            window.bounds_changed(cx);
-                            window.platform_window.schedule_frame();
-                            window.invalidator.wake_platform();
-                        }
+                        window.minimized_status_changed(is_minimized, cx);
                     })
                     .log_err();
             }
@@ -2008,6 +2002,7 @@ impl Window {
             keyboard_modality_mouse_origin: mouse_position,
             refreshing: false,
             activation_observers: SubscriberSet::new(),
+            minimized_observers: SubscriberSet::new(),
             focus: None,
             focus_enabled: true,
             focus_generation: 0,
@@ -6683,6 +6678,20 @@ impl Window {
     /// never fire; activating it for real would take the user's keyboard.
     pub fn set_active_for_tests(&mut self, active: bool, cx: &mut App) {
         self.active_status_changed(active, cx);
+    }
+
+    fn minimized_status_changed(&mut self, is_minimized: bool, cx: &mut App) {
+        self.minimized.set(is_minimized);
+        self.minimized_observers
+            .clone()
+            .retain(&(), |callback| callback(self, cx));
+        if !is_minimized {
+            // Разворот из свёрнутого состояния обязан вернуть кадры:
+            // dirty-флаг мог накопиться за время паузы.
+            self.bounds_changed(cx);
+            self.platform_window.schedule_frame();
+            self.invalidator.wake_platform();
+        }
     }
 
     fn active_status_changed(&mut self, active: bool, cx: &mut App) {

@@ -34,6 +34,7 @@ import Layers from './modules/layers';
 import WineAddons from './modules/wine-addons';
 import SystemInfo from './modules/system-info';
 import Proxy from './modules/proxy';
+import Gamepads from './modules/gamepads';
 import type {Resolution} from './modules/monitor';
 
 export interface AppHost {
@@ -80,6 +81,7 @@ export class App {
   private readonly PLUGINS: Plugins;
   private readonly SYSTEM_INFO: SystemInfo;
   private readonly NATIVE_KEYBOARD: NativeKeyboard;
+  private readonly GAMEPADS: Gamepads;
   private readonly REPLACES: Replaces;
   private readonly SNAPSHOT: Snapshot;
   private readonly LAYERS: Layers;
@@ -106,6 +108,7 @@ export class App {
     /** Прокси стартует после загрузки настроек: порт и включение берутся из `settings.json`. */
     this.PROXY = new Proxy(this.APP_FOLDERS, this.SETTINGS);
     this.NETWORK.setProxy(this.PROXY);
+    this.GAMEPADS = new Gamepads(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK);
     this.WINE_ADDONS = new WineAddons(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS, this.KERNELS);
     this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.KERNELS);
     this.TASKS = new Tasks(this.COMMAND, this.KERNELS, this.FILE_SYSTEM, this);
@@ -132,6 +135,7 @@ export class App {
       this.KERNELS,
       this.SETTINGS,
       this.PROXY,
+      this.GAMEPADS,
       this.WINE_ADDONS,
       this.LINK_INFO,
       this.TASKS,
@@ -384,6 +388,10 @@ export class App {
 
   public getProxy(): Proxy {
     return this.PROXY;
+  }
+
+  public getGamepads(): Gamepads {
+    return this.GAMEPADS;
   }
 
   public getWineTricks(): WineTricks {

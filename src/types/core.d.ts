@@ -221,6 +221,44 @@ export type CoreWindowInfo = {
   height: number,
 };
 
+export type CoreGamepadAction = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'leftShoulder' | 'rightShoulder';
+
+export type CoreGamepadDevice = {
+  /** Стабильный id устройства (путь evdev). */
+  id: string,
+  /** Отображаемое имя из раскладки RetroArch или само имя устройства. */
+  name: string,
+  /** Имя, которое вернуло устройство (`EVIOCGNAME`). */
+  deviceName: string,
+  /** Имя совпавшего `.cfg` или `null`, когда сработал встроенный fallback. */
+  profile: string | null,
+  path: string,
+  vendorId: number,
+  productId: number,
+  busType: number,
+  fallback: boolean,
+};
+
+export type CoreGamepadChange = {
+  kind: 'connected' | 'disconnected',
+  device: CoreGamepadDevice,
+};
+
+export type CoreGamepadActionEvent = {
+  deviceId: string,
+  action: CoreGamepadAction,
+  pressed: boolean,
+};
+
+export type CoreGamepadConnectReport = {
+  devices: CoreGamepadDevice[],
+};
+
+export type CoreGamepadPollReport = {
+  events: CoreGamepadActionEvent[],
+  changes: CoreGamepadChange[],
+};
+
 export type CoreProcessHandle = {
   pid: number,
   gid: number,
@@ -277,6 +315,12 @@ export type CoreGpuiApi = {
 
 export type CoreApi = {
   gpui: CoreGpuiApi,
+  gamepad: {
+    connect(profilesDir: string): CoreGamepadConnectReport,
+    disconnect(): CoreGamepadDevice[],
+    poll(): CoreGamepadPollReport,
+    reloadProfiles(profilesDir: string): number,
+  },
   quit(code: number): void,
   /** Встроенные в бинарь ассеты: base64 без data-URI-префикса. */
   assets: {

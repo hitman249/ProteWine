@@ -6,6 +6,7 @@
 pub mod archive;
 pub mod diff;
 pub mod fs;
+pub mod gamepad;
 pub mod hash;
 pub mod image;
 pub mod net;

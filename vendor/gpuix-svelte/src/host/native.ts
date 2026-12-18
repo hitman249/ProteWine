@@ -39,6 +39,9 @@ export interface EventPayload {
 	paths?: string[];
 	detail?: unknown;
 	modifiers?: { shift: boolean; ctrl: boolean; alt: boolean; cmd: boolean };
+	/** Состояние окна в событии `windowState`. */
+	windowActive?: boolean;
+	windowMinimized?: boolean;
 }
 
 export interface WindowSize {

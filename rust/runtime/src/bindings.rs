@@ -151,6 +151,7 @@ pub fn register<'js>(
 
     core.set("internal", internal)?;
     register_os_sync(ctx, &core)?;
+    register_gamepad_sync(ctx, &core)?;
     register_folders(ctx, &core)?;
     register_env_sync(ctx, &core)?;
     register_sort(ctx, &core)?;
@@ -857,6 +858,56 @@ fn register_window<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> 
         };
         Ok(work)
     })
+}
+
+/// Синхронный `core.gamepad`: опрос evdev каждые ~20 ms не должен создавать
+/// worker-поток на каждый вызов. JSON разбирает прелюдия.
+fn register_gamepad_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::Result<()> {
+    let gamepad = Object::new(ctx.clone())?;
+
+    gamepad.set(
+        "connect",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'_>, profiles_dir: String| -> rquickjs::Result<String> {
+                protewine_core::gamepad::connect(&profiles_dir)
+                    .map(|report| {
+                        serde_json::to_string(&report)
+                            .unwrap_or_else(|_| "{\"devices\":[]}".to_string())
+                    })
+                    .map_err(|error| Exception::throw_message(&ctx, &format!("{error:#}")))
+            },
+        )?,
+    )?;
+    gamepad.set(
+        "disconnect",
+        Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<String> {
+            let devices = protewine_core::gamepad::disconnect();
+            serde_json::to_string(&devices)
+                .map_err(|error| Exception::throw_message(&ctx, &error.to_string()))
+        })?,
+    )?;
+    gamepad.set(
+        "poll",
+        Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<String> {
+            let report = protewine_core::gamepad::poll();
+            serde_json::to_string(&report)
+                .map_err(|error| Exception::throw_message(&ctx, &error.to_string()))
+        })?,
+    )?;
+    gamepad.set(
+        "reloadProfiles",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'_>, profiles_dir: String| -> rquickjs::Result<u32> {
+                protewine_core::gamepad::reload_profiles(&profiles_dir)
+                    .map_err(|error| Exception::throw_message(&ctx, &format!("{error:#}")))
+            },
+        )?,
+    )?;
+
+    core.set("gamepad", gamepad)?;
+    Ok(())
 }
 
 fn register_os_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::Result<()> {
