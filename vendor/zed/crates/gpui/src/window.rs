@@ -17,7 +17,8 @@ use crate::{
     PlatformInputHandler, PlatformWindow, Point, PolychromeSprite, Priority, PromptButton,
     PromptLevel, Quad, Render, RenderGlyphParams, RenderImage, RenderImageParams, RenderSvgParams,
     Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y,
-    ScaledPixels, Scene, Shadow, SharedString, Size, StrikethroughStyle, Style, SubpixelSprite,
+    ScaledPixels, Scene, ScrollDelta, Shadow, SharedString, Size, StrikethroughStyle, Style,
+    SubpixelSprite,
     SubscriberSet, Subscription, SystemWindowTab, SystemWindowTabController, TabStopMap,
     TaffyLayoutEngine, Task, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
     TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
@@ -1272,6 +1273,13 @@ pub struct Window {
     pointer_outside: bool,
     modifiers: Modifiers,
     capslock: Capslock,
+    /// Display scale factor reported by the platform (OS DPI).
+    platform_scale_factor: f32,
+    /// Logical viewport size reported by the platform before the UI zoom is applied.
+    platform_viewport_size: Size<Pixels>,
+    /// Extra scale applied by the app on top of the display scale factor.
+    ui_scale: f32,
+    /// Effective scale factor: `platform_scale_factor * ui_scale`.
     scale_factor: f32,
     pub(crate) bounds_observers: SubscriberSet<(), AnyObserver>,
     appearance: WindowAppearance,
@@ -1867,7 +1875,10 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let event = window.map_platform_input(event);
+                        window.dispatch_event(event, cx)
+                    })
                     .log_err()
                     .unwrap_or(DispatchEventResult::default())
             })
@@ -1986,6 +1997,9 @@ impl Window {
             pointer_outside: false,
             modifiers,
             capslock,
+            platform_scale_factor: scale_factor,
+            platform_viewport_size: content_size,
+            ui_scale: 1.0,
             scale_factor,
             bounds_observers: SubscriberSet::new(),
             appearance,
@@ -2590,16 +2604,120 @@ impl Window {
         })
     }
 
+    /// Пересчитывает зависимые от UI-масштаба величины из платформенных
+    /// (логических до зума) размера и DPI окна.
+    fn sync_ui_scale(&mut self) {
+        let factor = 1.0 / self.ui_scale;
+        self.viewport_size = self.platform_viewport_size.map(|pixels| pixels * factor);
+        self.scale_factor = self.platform_scale_factor * self.ui_scale;
+        self.mouse_position = self.platform_window.mouse_position() * factor;
+        self.keyboard_modality_mouse_origin = self.mouse_position;
+    }
+
+    /// Размер вьюпорта в логических пикселях платформы, до UI-масштаба.
+    pub fn platform_viewport_size(&self) -> Size<Pixels> {
+        self.platform_viewport_size
+    }
+
+    /// Текущий прикладной масштаб интерфейса (поверх DPI платформы).
+    pub fn ui_scale(&self) -> f32 {
+        self.ui_scale
+    }
+
+    /// Задаёт прикладной масштаб интерфейса, как zoom в браузере.
+    ///
+    /// Вьюпорт (`viewport_size`) уменьшается в `ui_scale` раз, а
+    /// `scale_factor` растёт во столько же: раскладка остаётся в логических
+    /// координатах, а painting попадает в те же физические пиксели. Входные
+    /// координаты платформы делятся на масштаб при доставке в `dispatch_event`.
+    pub fn set_ui_scale(&mut self, ui_scale: f32) {
+        if !ui_scale.is_finite() || ui_scale <= 0.0 || ui_scale == self.ui_scale {
+            return;
+        }
+
+        self.ui_scale = ui_scale;
+        self.sync_ui_scale();
+        self.refresh();
+    }
+
+    /// Переводит координаты события платформы (логические пиксели платформы)
+    /// в логические пиксели UI с учётом `ui_scale`.
+    fn map_platform_input(&self, event: PlatformInput) -> PlatformInput {
+        if self.ui_scale == 1.0 {
+            return event;
+        }
+
+        let factor = 1.0 / self.ui_scale;
+
+        match event {
+            PlatformInput::MouseDown(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::MouseDown(event)
+            }
+            PlatformInput::MouseUp(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::MouseUp(event)
+            }
+            PlatformInput::MousePressure(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::MousePressure(event)
+            }
+            PlatformInput::MouseMove(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::MouseMove(event)
+            }
+            PlatformInput::MouseExited(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::MouseExited(event)
+            }
+            PlatformInput::ScrollWheel(mut event) => {
+                event.position = event.position * factor;
+                event.delta = match event.delta {
+                    ScrollDelta::Pixels(delta) => ScrollDelta::Pixels(delta * factor),
+                    ScrollDelta::Lines(delta) => ScrollDelta::Lines(delta),
+                };
+                PlatformInput::ScrollWheel(event)
+            }
+            PlatformInput::Pinch(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::Pinch(event)
+            }
+            PlatformInput::FileDrop(event) => {
+                let scale_position = |position: Point<Pixels>| position * factor;
+                let event = match event {
+                    FileDropEvent::Entered { position, paths } => FileDropEvent::Entered {
+                        position: scale_position(position),
+                        paths,
+                    },
+                    FileDropEvent::Pending { position } => FileDropEvent::Pending {
+                        position: scale_position(position),
+                    },
+                    FileDropEvent::Submit { position } => FileDropEvent::Submit {
+                        position: scale_position(position),
+                    },
+                    FileDropEvent::Exited => FileDropEvent::Exited,
+                    FileDropEvent::Ended => FileDropEvent::Ended,
+                };
+                PlatformInput::FileDrop(event)
+            }
+            PlatformInput::Touch(mut event) => {
+                event.position = event.position * factor;
+                PlatformInput::Touch(event)
+            }
+            other => other,
+        }
+    }
+
     /// Notify the window that its bounds have changed.
     ///
     /// This updates internal state like `viewport_size` and `scale_factor` from
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
+        self.platform_scale_factor = self.platform_window.scale_factor();
+        self.platform_viewport_size = self.platform_window.content_size();
         self.display_id = self.platform_window.display().map(|display| display.id());
-        self.mouse_position = self.platform_window.mouse_position();
+        self.sync_ui_scale();
 
         self.refresh();
 
@@ -2645,7 +2763,8 @@ impl Window {
 
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
-        self.platform_window.resize(size);
+        self.platform_window
+            .resize(size.map(|pixels| pixels * self.ui_scale));
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -2716,7 +2835,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position * self.ui_scale)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -6294,6 +6414,10 @@ impl Window {
         self.on_next_frame(|window, cx| {
             if let Some(mut input_handler) = window.platform_window.take_input_handler() {
                 if let Some(bounds) = input_handler.selected_bounds(window, cx) {
+                    let bounds = Bounds {
+                        origin: bounds.origin * window.ui_scale,
+                        size: bounds.size.map(|pixels| pixels * window.ui_scale),
+                    };
                     window.platform_window.update_ime_position(bounds);
                 }
                 window.platform_window.set_input_handler(input_handler);
@@ -7850,6 +7974,80 @@ mod tests {
                 root
             }
         }
+    }
+
+    #[test]
+    fn ui_scale_scales_viewport_factor_and_pointer_events() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| EmptyView);
+        let handle: AnyWindowHandle = window.into();
+
+        cx.update_window(handle, |_, window, _| {
+            let raw = window.platform_viewport_size();
+            let base_scale = window.scale_factor();
+            assert_eq!(window.ui_scale(), 1.0);
+
+            window.set_ui_scale(1.5);
+            assert_eq!(window.ui_scale(), 1.5);
+            assert!((window.scale_factor() - base_scale * 1.5).abs() < f32::EPSILON);
+            assert!(
+                (f32::from(window.viewport_size().width) - f32::from(raw.width) / 1.5).abs()
+                    < 0.01
+            );
+            assert!(
+                (f32::from(window.viewport_size().height) - f32::from(raw.height) / 1.5).abs()
+                    < 0.01
+            );
+
+            let mapped = window.map_platform_input(crate::PlatformInput::MouseMove(
+                MouseMoveEvent {
+                    position: point(px(150.), px(300.)),
+                    pressed_button: None,
+                    modifiers: Default::default(),
+                },
+            ));
+            match mapped {
+                crate::PlatformInput::MouseMove(event) => {
+                    assert!((f32::from(event.position.x) - 100.0).abs() < 0.01);
+                    assert!((f32::from(event.position.y) - 200.0).abs() < 0.01);
+                }
+                _ => panic!("expected a mouse move event"),
+            }
+
+            let mapped = window.map_platform_input(crate::PlatformInput::ScrollWheel(
+                crate::ScrollWheelEvent {
+                    position: point(px(150.), px(300.)),
+                    delta: crate::ScrollDelta::Pixels(point(px(30.), px(-60.))),
+                    modifiers: Default::default(),
+                    touch_phase: crate::TouchPhase::Moved,
+                },
+            ));
+            match mapped {
+                crate::PlatformInput::ScrollWheel(event) => {
+                    assert!((f32::from(event.position.x) - 100.0).abs() < 0.01);
+                    assert!((f32::from(event.position.y) - 200.0).abs() < 0.01);
+                    match event.delta {
+                        crate::ScrollDelta::Pixels(delta) => {
+                            assert!((f32::from(delta.x) - 20.0).abs() < 0.01);
+                            assert!((f32::from(delta.y) + 40.0).abs() < 0.01);
+                        }
+                        _ => panic!("expected pixel scroll delta"),
+                    }
+                }
+                _ => panic!("expected a scroll wheel event"),
+            }
+        })
+        .unwrap();
+
+        // Платформенный resize сохраняет прикладной zoom до решения приложения.
+        let mut test_window = cx.test_window(handle);
+        test_window.simulate_resize(size(px(1600.), px(900.)));
+        cx.update_window(handle, |_, window, _| {
+            assert_eq!(window.ui_scale(), 1.5);
+            assert!((f32::from(window.viewport_size().width) - 1600.0 / 1.5).abs() < 0.01);
+            assert!((f32::from(window.viewport_size().height) - 900.0 / 1.5).abs() < 0.01);
+        })
+        .unwrap();
     }
 
     #[test]

@@ -196,6 +196,32 @@ const SELECTION_SCROLL_TICK_MS: u64 = 24;
 const SELECTION_SCROLL_EDGE_PX: f32 = 36.0;
 const SELECTION_SCROLL_MAX_STEP_PX: f32 = 24.0;
 
+/// Базовое логическое разрешение интерфейса ProteWine: окно по умолчанию
+/// 1280x720 (`WINDOW_WIDTH`/`WINDOW_HEIGHT` в `src/setup.ts`). На экранах
+/// больше базового интерфейс масштабируется так, чтобы занимать тот же
+/// процент площади: 1080p → 1.5x, 1440p → 2x, 2160p → 3x.
+const UI_BASE_WIDTH: f32 = 1280.0;
+const UI_BASE_HEIGHT: f32 = 720.0;
+
+/// Подбирает прикладной масштаб UI по сырому размеру окна платформы.
+/// Меньше базового размера UI не уменьшается: 1.0 — минимум.
+fn desired_ui_scale(window: &gpui::Window) -> f32 {
+    let raw = window.platform_viewport_size();
+    let scale = (f32::from(raw.width) / UI_BASE_WIDTH).min(f32::from(raw.height) / UI_BASE_HEIGHT);
+    if scale.is_finite() && scale > 1.0 {
+        scale
+    } else {
+        1.0
+    }
+}
+
+/// Применяет масштаб UI к окну. Вызывается на смене границ окна и при
+/// установке наблюдателя: масштаб следует за размерами окна, а не только
+/// за входом в fullscreen.
+fn update_ui_scale(window: &mut gpui::Window) {
+    window.set_ui_scale(desired_ui_scale(window));
+}
+
 /// Signed list scroll step for a pointer near a viewport edge.
 fn selection_scroll_step(
     bounds: gpui::Bounds<gpui::Pixels>,
@@ -2506,6 +2532,7 @@ impl GpuixView {
         }
         self.bounds_observer_installed = true;
         self.auto_fullscreen_ready = !window.is_maximized();
+        update_ui_scale(window);
         cx.observe_window_bounds(window, |view, window, _cx| {
             view.on_window_bounds(window);
         })
@@ -2556,6 +2583,8 @@ impl GpuixView {
     }
 
     fn on_window_bounds(&mut self, window: &mut gpui::Window) {
+        update_ui_scale(window);
+
         let maximized: bool = window.is_maximized();
         let fullscreen: bool = window.is_fullscreen();
 

@@ -152,6 +152,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Keep game saves in a separate folder, so resetting the Windows environment does not delete them.
 - Update ProteWine itself and the graphics components from the `Updates` section.
 - Choose one of 22 animated backgrounds for the main window, or let ProteWine pick a random one on every launch.
+- Scale the interface with the window: 1280×720 is the base layout, and larger windows and fullscreen on 1080p, 1440p and 2160p grow every element proportionally (1.5×, 2×, 3×) so it keeps the same percentage of the screen.
 
 ## Where your files are
 
