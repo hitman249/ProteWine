@@ -223,6 +223,8 @@ export type CoreWindowInfo = {
 
 export type CoreGamepadAction = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'leftShoulder' | 'rightShoulder';
 
+export type CoreSoundEffect = 'enter' | 'select';
+
 export type CoreGamepadDevice = {
   /** Стабильный id устройства (путь evdev). */
   id: string,
@@ -320,6 +322,10 @@ export type CoreApi = {
     disconnect(): CoreGamepadDevice[],
     poll(): CoreGamepadPollReport,
     reloadProfiles(profilesDir: string): number,
+  },
+  /** Короткие звуковые эффекты меню; громкость 0..100% только внутри приложения. */
+  sound: {
+    play(effect: CoreSoundEffect, volume?: number): boolean,
   },
   quit(code: number): void,
   /** Встроенные в бинарь ассеты: base64 без data-URI-префикса. */

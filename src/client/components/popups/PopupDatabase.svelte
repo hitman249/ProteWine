@@ -329,7 +329,10 @@
             update_position(input_value);
           }}
           onkeydown={input_key}
-          onsubmit={() => keyboardWatch(KeyboardPressEvent.KEY_DOWN, KeyboardKey.ENTER)}
+          onsubmit={() => {
+            client.getSound().playEnter();
+            keyboardWatch(KeyboardPressEvent.KEY_DOWN, KeyboardKey.ENTER);
+          }}
           style="width: 100%; height: 50px; border-radius: 6px; padding-left: 15px; padding-right: 15px; font-size: 20px; line-height: 30px; border-width: 0; color: #000000; background-color: #ffffff;"
         />
       </div>

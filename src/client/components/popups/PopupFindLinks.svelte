@@ -87,10 +87,16 @@
         return;
       }
 
+      const right: boolean = KeyboardKey.RIGHT === key;
+
       if (is_select_list) {
         const select: ValueType = select_list?.getItem() as ValueType;
 
         if (FileManagerAction.IMPORT === select.value) {
+          if (right) {
+            client.getSound().playEnter();
+          }
+
           api.getGames().create({
             name: item.title,
             arguments: item.arguments,
@@ -104,6 +110,10 @@
         }
 
         return;
+      }
+
+      if (right) {
+        client.getSound().playSelect();
       }
 
       select_list_items = value.getList().filter((item_value: ValueType): boolean => {

@@ -76,4 +76,5 @@ export enum SettingsCode {
   BACKGROUND = 'background',
   INFO = 'info',
   AUTO_LAYERS = 'autoLayers',
+  MENU_SOUNDS = 'menuSounds',
 }

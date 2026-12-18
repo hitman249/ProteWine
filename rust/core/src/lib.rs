@@ -17,6 +17,7 @@ pub mod process;
 pub mod registry;
 pub mod snapshot;
 pub mod sort;
+pub mod sound;
 pub mod steam;
 pub mod text;
 pub mod window;

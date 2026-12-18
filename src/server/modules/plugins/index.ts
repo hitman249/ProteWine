@@ -48,6 +48,7 @@ import Ntsync from './ntsync';
 import Background from './background';
 import Info from './info';
 import AutoLayers from './auto-layers';
+import MenuSounds from './menu-sounds';
 import type {CoreRegistryApplyReport} from '../../../types/core';
 
 export default class Plugins extends AbstractModule {
@@ -82,6 +83,7 @@ export default class Plugins extends AbstractModule {
   private readonly BACKGROUND: Background;
   private readonly INFO: Info;
   private readonly AUTO_LAYERS: AutoLayers;
+  private readonly MENU_SOUNDS: MenuSounds;
 
   private readonly modules: AbstractPlugin[] = [];
 
@@ -139,6 +141,7 @@ export default class Plugins extends AbstractModule {
     this.BACKGROUND = new Background(this);
     this.INFO = new Info(this);
     this.AUTO_LAYERS = new AutoLayers(this);
+    this.MENU_SOUNDS = new MenuSounds(this);
 
     this.modules.push(
       // plugin
@@ -154,6 +157,7 @@ export default class Plugins extends AbstractModule {
       this.BACKGROUND,
       this.INFO,
       this.AUTO_LAYERS,
+      this.MENU_SOUNDS,
       this.WINDOWS_VERSION,
       this.SOUND,
       this.NO_CRASH_DIALOG,

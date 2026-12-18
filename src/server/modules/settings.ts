@@ -7,6 +7,9 @@ import type FileSystem from './file-system';
 import type System from './system';
 import {Backgrounds, DxvkModes} from './plugins/types';
 
+/** Громкость звуковых эффектов интерфейса по умолчанию, проценты. */
+export const DEFAULT_SOUND_VOLUME: number = 50;
+
 export type SettingsType = {
   windowsVersion: 'winxp' | 'win7' | 'win10'| 'win11',
   background: Backgrounds,
@@ -20,6 +23,14 @@ export type SettingsType = {
    * внутренней установки плагинов. Включено по умолчанию.
    */
   autoLayers: boolean,
+  /**
+   * Звуковые эффекты при навигации по меню (Enter/OK и перемещение по
+   * пунктам). Включено по умолчанию; громкость относится только к
+   * собственному потоку приложения.
+   */
+  menuSounds: boolean,
+  /** Громкость звуковых эффектов приложения в процентах (0..100). */
+  soundVolume: number,
   /**
    * Автопоиск прокси при провайдерских блокировках. Локальный SOCKS5
    * поднимается на `proxy.port`. Выключение оставляет только прямой путь.
@@ -90,6 +101,22 @@ export default class Settings extends AbstractModule {
    */
   public isAutoLayers(): boolean {
     return this.get('autoLayers', true) as boolean;
+  }
+
+  public isMenuSounds(): boolean {
+    return this.get('menuSounds', true) as boolean;
+  }
+
+  /** Громкость звуков интерфейса 0..100%; битое значение равно 50. */
+  public getSoundVolume(): number {
+    const value: unknown = _.get(this.config, 'soundVolume', DEFAULT_SOUND_VOLUME);
+    const volume: number = Number(value);
+
+    if (!Number.isFinite(volume)) {
+      return DEFAULT_SOUND_VOLUME;
+    }
+
+    return Math.min(100, Math.max(0, Math.round(volume)));
   }
 
   /** Прокси-подсистема: по умолчанию включена. */
@@ -272,6 +299,8 @@ export default class Settings extends AbstractModule {
       background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
       info: true,              // Блок информации о системе в правом верхнем углу
       autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
+      menuSounds: true,        // Звуковые эффекты при навигации по меню
+      soundVolume: DEFAULT_SOUND_VOLUME, // Громкость эффектов приложения, проценты
       proxy: {
         enabled: true,         // Автопоиск прокси при блокировках и локальный SOCKS5
         port: 11088,           // ALL_PROXY=socks5h://127.0.0.1:11088

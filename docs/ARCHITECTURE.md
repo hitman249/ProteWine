@@ -418,6 +418,29 @@ HTTPS остаётся сквозным TLS (прокси видит адрес/
   внизу английские подсказки `Gamepad connected: <name>` и
   `Gamepad disconnected: <name>` (очередь до 4 штук, автоскрытие 3 s).
 
+### Звуковые эффекты меню
+
+- `assets/sounds/enter.mp3` и `assets/sounds/select.mp3` встроены в бинарь
+  через `include_bytes!` в `rust/core/src/sound.rs`; MP3 декодируется в S16
+  PCM чистым Rust крейтом `mp3dec` (один проход по кадрам).
+- `core.sound.play(kind, volume?)` — синхронная постановка команды в
+  фоновый поток `sound-effects`, JS-поток не блокируется. Поток держит один
+  аудиовыход и при новой команде обрывает предыдущий звук, поэтому быстрое
+  пролистывание меню не копит очередь. Библиотеки грузятся через `dlopen`:
+  `libasound.so.2` (неблокирующий `snd_pcm_writei` + `snd_pcm_wait`/
+  `snd_pcm_delay`), при сбое — `libpulse-simple.so.0`; без устройства звук
+  молча отключается.
+- Громкость `soundVolume` из `settings.json` (по умолчанию 50, диапазон
+  0..100) масштабирует семплы только собственного потока приложения;
+  системный микшер не трогается.
+- Клиентский `Sound` читает `menuSounds`/`soundVolume` при старте, а настройка
+  `Prefix → Settings → Menu sounds` (плагин `menu-sounds.ts`, код
+  `menuSounds`, подписи `Enable`/`Disable`, описание `Sound effects when
+  navigating the menu`) применяет режим сразу. Enter/OK озвучивает
+  `Keyboard.press`/`pressKey` (включая геймпад), фактическое перемещение по
+  списку — `List.keyDown/keyUp/keyLeft/keyRight` и корневые стрелки `Menu`,
+  а Enter в нативном `<input>` — путь `onsubmit`.
+
 ## Ограничения v1
 
 - macOS исключён; целевые дистрибутивы — Linux x86_64 (SteamDeck, CachyOS, Kubuntu и др.).

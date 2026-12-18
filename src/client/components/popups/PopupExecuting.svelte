@@ -594,6 +594,7 @@
         horizontal={false}
         extendItemClass="vertical-item"
         type={StickerType.LOG}
+        sounds={false}
       />
     </div>
 

@@ -121,6 +121,47 @@
     );
   }
 
+  /** Открывает панель действий для выбранного файла или папки. */
+  function open_actions(item: File): void {
+    select_list_items = value.getList().filter((item_value: ValueType): boolean => {
+      if (FileManagerAction.EXECUTE === item_value.value) {
+        return item.isExecutable() && formData.isFileManagerExecutable() && GameOperation.SELECT_EXE !== operation;
+      }
+
+      if (FileManagerAction.MOUNT === item_value.value) {
+        return item.isDiskImage();
+      }
+
+      if (FileManagerAction.COPY === item_value.value) {
+        return GameOperation.COPY_GAME === operation;
+      }
+
+      if (FileManagerAction.MOVE === item_value.value) {
+        return GameOperation.MOVE_GAME === operation;
+      }
+
+      if (FileManagerAction.SYMLINK === item_value.value) {
+        return GameOperation.SYMLINK_GAME === operation;
+      }
+
+      if (FileManagerAction.IMPORT === item_value.value) {
+        return GameOperation.SELECT_IMAGE === operation;
+      }
+
+      if (FileManagerAction.SELECT === item_value.value) {
+        return GameOperation.SELECT_EXE === operation;
+      }
+
+      return false;
+    });
+
+    cancel_select_list_cleanup(select_cleanup);
+
+    tick().then((): void => {
+      is_select_list = true;
+    });
+  }
+
   const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): void => {
     if (!client.getPopup().isOpen(PopupNames.FILE_MANAGER)) {
       return;
@@ -190,7 +231,7 @@
       if (item && item.isDirectory()) {
         load_directory(item.path);
       } else if (item) {
-        keyboardWatch(event, KeyboardKey.RIGHT);
+        open_actions(item);
       }
     }
 
@@ -205,51 +246,17 @@
         return;
       }
 
+      client.getSound().playSelect();
+
       if (item.isDirectory() && (GameOperation.INSTALL_FILE === operation
         || GameOperation.INSTALL_DISK_IMAGE === operation
         || GameOperation.SELECT_IMAGE === operation
         || GameOperation.SELECT_EXE === operation)) {
-        keyboardWatch(event, KeyboardKey.ENTER);
+        load_directory(item.path);
         return;
       }
 
-      select_list_items = value.getList().filter((item_value: ValueType): boolean => {
-        if (FileManagerAction.EXECUTE === item_value.value) {
-          return item.isExecutable() && formData.isFileManagerExecutable() && GameOperation.SELECT_EXE !== operation;
-        }
-
-        if (FileManagerAction.MOUNT === item_value.value) {
-          return item.isDiskImage();
-        }
-
-        if (FileManagerAction.COPY === item_value.value) {
-          return GameOperation.COPY_GAME === operation;
-        }
-
-        if (FileManagerAction.MOVE === item_value.value) {
-          return GameOperation.MOVE_GAME === operation;
-        }
-
-        if (FileManagerAction.SYMLINK === item_value.value) {
-          return GameOperation.SYMLINK_GAME === operation;
-        }
-
-        if (FileManagerAction.IMPORT === item_value.value) {
-          return GameOperation.SELECT_IMAGE === operation;
-        }
-
-        if (FileManagerAction.SELECT === item_value.value) {
-          return GameOperation.SELECT_EXE === operation;
-        }
-
-        return false;
-      });
-
-      cancel_select_list_cleanup(select_cleanup);
-
-      tick().then((): void => {
-        is_select_list = true;
-      });
+      open_actions(item);
     }
 
     if (KeyboardKey.ESC === key || KeyboardKey.BACKSPACE === key || KeyboardKey.LEFT === key) {

@@ -96,10 +96,19 @@
       if (is_select_list) {
         const select: ValueType = select_list?.getItem() as ValueType;
 
+        // RIGHT в панели выбора подтверждает значение, как Enter/OK.
+        if (KeyboardKey.RIGHT === key) {
+          client.getSound().playEnter();
+        }
+
         await api.getGames().updateConfig(game.id, item.id, select.value);
         await reload();
         close_select();
         return;
+      }
+
+      if (KeyboardKey.RIGHT === key) {
+        client.getSound().playSelect();
       }
 
       select_list_items = item.value.getList();

@@ -127,7 +127,13 @@
         return;
       }
 
+      const right: boolean = KeyboardKey.RIGHT === key;
+
       if ('repository' === item.type) {
+        if (right) {
+          client.getSound().playSelect();
+        }
+
         add_history();
         loading = true;
 
@@ -144,6 +150,10 @@
       }
 
       if ('dir' === item.type) {
+        if (right) {
+          client.getSound().playSelect();
+        }
+
         add_history();
         data = item.items;
         list.changeIndex(0);
@@ -154,11 +164,19 @@
         const select: ValueType = select_list?.getItem() as ValueType;
 
         if (FileManagerAction.INSTALL === select.value) {
+          if (right) {
+            client.getSound().playEnter();
+          }
+
           formData.setOperation(GameOperation.RUNNER_INSTALL);
           client.getPopup().open(PopupNames.EXECUTING, formData, item);
         }
 
         return;
+      }
+
+      if (right) {
+        client.getSound().playSelect();
       }
 
       select_list_items = value.getList().filter((item_value: ValueType): boolean => {

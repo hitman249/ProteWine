@@ -3579,6 +3579,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mp3dec"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa0efda6a7810cab17e452ea2b9f57123a9994a44586a958384fc041069cf75a"
+
+[[package]]
 name = "multiversion"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4569,6 +4575,7 @@ dependencies = [
  "libc",
  "log",
  "md-5",
+ "mp3dec",
  "rsa",
  "rustls",
  "seahash",

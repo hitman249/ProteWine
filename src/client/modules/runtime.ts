@@ -2,6 +2,7 @@ import Api from './api.ts';
 import Gamepad from './gamepad.ts';
 import Keyboard from './keyboard.ts';
 import Popup from './popup.ts';
+import Sound from './sound.ts';
 
 /**
  * The client-side application object from the Electron build, minus
@@ -11,11 +12,12 @@ import Popup from './popup.ts';
 export default class ClientApp {
   private readonly API: Api = new Api();
   private readonly POPUP: Popup = new Popup();
-  private readonly KEYBOARD: Keyboard = new Keyboard();
+  private readonly SOUND: Sound = new Sound(this.API);
+  private readonly KEYBOARD: Keyboard = new Keyboard(this.SOUND);
   private readonly GAMEPAD: Gamepad = new Gamepad(this.KEYBOARD, this.API);
 
   public async init(): Promise<void> {
-    const modules = [this.KEYBOARD, this.POPUP, this.API, this.GAMEPAD];
+    const modules = [this.KEYBOARD, this.POPUP, this.API, this.SOUND, this.GAMEPAD];
     for await (const module of modules) {
       await module.init();
     }
@@ -33,6 +35,7 @@ export default class ClientApp {
   public getKeyboard(): Keyboard { return this.KEYBOARD; }
   public getPopup(): Popup { return this.POPUP; }
   public getApi(): Api { return this.API; }
+  public getSound(): Sound { return this.SOUND; }
   public getGamepad(): Gamepad { return this.GAMEPAD; }
 }
 

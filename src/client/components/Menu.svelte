@@ -149,6 +149,7 @@
     menu.setCurrentIndex(index);
     animate.set(index * Menu.ROOT_ITEM_WIDTH);
     verticalList[index]?.getItem()?.updateFocusedItem();
+    client.getSound().playSelect();
   }
 
   function key_left(): void {
@@ -162,6 +163,7 @@
     menu.setCurrentIndex(index);
     animate.set(index * Menu.ROOT_ITEM_WIDTH);
     verticalList[index]?.getItem()?.updateFocusedItem();
+    client.getSound().playSelect();
   }
 
   /**
@@ -619,12 +621,14 @@
 
         if (ValueLabels.OPERATION === item.template) {
           key = KeyboardKey.ENTER;
+          client.getSound().playEnter();
         } else {
           if (isInnerList && !isSelectList) {
             if (!item?.value) {
               return;
             }
 
+            client.getSound().playSelect();
             await openSelect(item);
           }
 
@@ -736,6 +740,17 @@
               verticalList[2]?.changeIndex(index);
             }
 
+            closeSelect();
+            return;
+          }
+
+          if (SettingsCode.MENU_SOUNDS === item.id) {
+            // Настройка живёт только в UI: мгновенно применяем режим к
+            // клиентскому проигрывателю, prefix не трогаем.
+            await api.getSettings().set(item.id, value.value);
+            client.getSound().setEnabled(Boolean(value.value));
+            menu.clearPrefixPlugins();
+            await refresh_inner_list();
             closeSelect();
             return;
           }

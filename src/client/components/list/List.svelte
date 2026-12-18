@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy, onMount} from 'svelte';
   import Animate from '../../modules/animate.ts';
+  import {client} from '../../modules/runtime.ts';
   import ListMath, {type ListPosition} from './list-math.ts';
   import ListView from './ListView.svelte';
   import {StickerType} from '../stickers/index.ts';
@@ -26,6 +27,7 @@
     hideValue = false,
     inside = false,
     imageVersion = 0,
+    sounds = true,
     onScroll = undefined,
   }: {
     items?: unknown[],
@@ -47,6 +49,8 @@
     hideValue?: boolean,
     inside?: boolean,
     imageVersion?: number,
+    /** Озвучивать перемещение по пунктам (для журнала выполнения — false). */
+    sounds?: boolean,
     onScroll?: ((position: number, activeIndex: number) => void) | undefined,
   } = $props();
 
@@ -135,35 +139,38 @@
     return current > 0;
   }
 
+  /** Перемещение по элементам списка с озвучиванием выбора пункта. */
+  function move_index(next: number, directionValue: boolean): void {
+    direction = directionValue;
+    current = next;
+    tween.set(current * itemSize);
+
+    if (sounds) {
+      client.getSound().playSelect();
+    }
+  }
+
   export function keyRight(): void {
     if (hasRight()) {
-      direction = true;
-      current++;
-      tween.set(current * itemSize);
+      move_index(current + 1, true);
     }
   }
 
   export function keyLeft(): void {
     if (hasLeft()) {
-      direction = false;
-      current--;
-      tween.set(current * itemSize);
+      move_index(current - 1, false);
     }
   }
 
   export function keyDown(): void {
     if (hasDown()) {
-      direction = true;
-      current++;
-      tween.set(current * itemSize);
+      move_index(current + 1, true);
     }
   }
 
   export function keyUp(): void {
     if (hasUp()) {
-      direction = false;
-      current--;
-      tween.set(current * itemSize);
+      move_index(current - 1, false);
     }
   }
 

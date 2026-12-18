@@ -152,6 +152,7 @@ pub fn register<'js>(
     core.set("internal", internal)?;
     register_os_sync(ctx, &core)?;
     register_gamepad_sync(ctx, &core)?;
+    register_sound_sync(ctx, &core)?;
     register_folders(ctx, &core)?;
     register_env_sync(ctx, &core)?;
     register_sort(ctx, &core)?;
@@ -907,6 +908,26 @@ fn register_gamepad_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::R
     )?;
 
     core.set("gamepad", gamepad)?;
+    Ok(())
+}
+
+/// Синхронный `core.sound.play(kind, volume?)`: постановка звука в очередь
+/// фонового аудио-потока, без блокировки JS-потока.
+fn register_sound_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::Result<()> {
+    let sound = Object::new(ctx.clone())?;
+    sound.set(
+        "play",
+        Function::new(
+            ctx.clone(),
+            |kind: String, volume: Opt<f64>| -> bool {
+                let volume = volume
+                    .0
+                    .unwrap_or(protewine_core::sound::DEFAULT_VOLUME as f64) as f32;
+                protewine_core::sound::play(&kind, volume)
+            },
+        )?,
+    )?;
+    core.set("sound", sound)?;
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 import {AbstractModule} from '../../server/modules/abstract-module';
 import type {GpuixEvent} from 'gpuix-svelte';
+import type Sound from './sound';
 
 export enum KeyboardKey {
   UP = 'ArrowUp',
@@ -42,6 +43,13 @@ export function normalize_key(key?: string): KeyboardKey | undefined {
 }
 
 export default class Keyboard extends AbstractModule {
+  private readonly sound: Sound;
+
+  constructor(sound: Sound) {
+    super();
+    this.sound = sound;
+  }
+
   public async init(): Promise<any> {
   }
 
@@ -59,6 +67,10 @@ export default class Keyboard extends AbstractModule {
     const key: KeyboardKey = normalize_key(event.key);
 
     if (key) {
+      if (KeyboardKey.ENTER === key) {
+        this.sound.playEnter();
+      }
+
       this.fireEvent(KeyboardPressEvent.KEY_DOWN, key, event);
     }
   }
@@ -76,6 +88,10 @@ export default class Keyboard extends AbstractModule {
    * `KEY_DOWN`, что и клавиатура, поэтому отдельная ветка навигации не нужна.
    */
   public pressKey(key: KeyboardKey): void {
+    if (KeyboardKey.ENTER === key) {
+      this.sound.playEnter();
+    }
+
     this.fireEvent(KeyboardPressEvent.KEY_DOWN, key, undefined);
   }
 }
