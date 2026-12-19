@@ -7,6 +7,20 @@ import type {EnvType} from './environment';
 import type Network from '../network';
 import type Config from '../games/config';
 
+/** Компонент Soda записан в `share/soda/build.json` как `soda-<версия>-<арх>`.
+ *
+ * У Soda `wine --version` возвращает базовую версию Wine (`wine-11.0`), а не
+ * тег сборки, поэтому версию раннера читаем из манифеста самой сборки.
+ * Префиксы McSoda/ProtoSoda сохраняют собственное имя в UI.
+ */
+const SODA_BUILD_FILE: string = '/share/soda/build.json';
+const SODA_ARCH_SUFFIX: RegExp = /-(x86_64|aarch64|arm64)$/i;
+const SODA_PREFIXES: {[prefix: string]: string} = {
+  soda: 'Soda',
+  mcsoda: 'McSoda',
+  protosoda: 'ProtoSoda',
+};
+
 export default class Wine extends AbstractKernel {
   private env: Environment;
   protected innerPrefix: string = '';
@@ -106,6 +120,36 @@ export default class Wine extends AbstractKernel {
     return await this.run(`regsvr32 "${filename}"`, SessionType.RUN_IN_PREFIX);
   }
 
+  /** Версия Soda из `share/soda/build.json`; `undefined` для обычного Wine. */
+  private async getSodaVersion(wineDir: string): Promise<string | undefined> {
+    const buildFile: string = `${wineDir}${SODA_BUILD_FILE}`;
+
+    if (!await this.fs.exists(buildFile)) {
+      return undefined;
+    }
+
+    try {
+      const build: any = JSON.parse(await this.fs.fileGetContents(buildFile));
+      const component: string = String(build?.component ?? '').trim().replace(SODA_ARCH_SUFFIX, '');
+
+      if (!component) {
+        return undefined;
+      }
+
+      const chunks: string[] = component.split('-');
+      const label: string | undefined = SODA_PREFIXES[chunks[0].toLowerCase()];
+
+      if (label && chunks.length > 1) {
+        return `${label} ${chunks.slice(1).join('-')}`;
+      }
+
+      return component;
+    } catch (error: unknown) {
+      console.error('[ProteWine] cannot read Soda build metadata:', error);
+      return undefined;
+    }
+  }
+
   public async version(): Promise<string> {
     if (this.kernelVersion) {
       return this.kernelVersion;
@@ -113,6 +157,12 @@ export default class Wine extends AbstractKernel {
 
     const wineDir: string = await this.appFolders.getWineDir();
     const runnerFile: string = `${wineDir}/runner`;
+    const sodaVersion: string | undefined = await this.getSodaVersion(wineDir);
+
+    if (sodaVersion) {
+      this.kernelVersion = sodaVersion;
+      return sodaVersion;
+    }
 
     if (await this.fs.exists(runnerFile)) {
       return await this.fs.fileGetContents(runnerFile);

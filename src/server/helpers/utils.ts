@@ -322,7 +322,9 @@ export default class Utils {
   }
 
   public static findAssetArchive(assets: any[] = []): any {
-    const skip: string[] = ['arm64', 'aarch64', 'x86_64_v2', 'x86_64_v3', 'x86_64_v4', 'x86_64_v5'];
+    // У Soda в релизе лежит `*-symbols.tar.xz` больше самого раннера; это
+    // только отладочные символы без bin/wine, устанавливать его нельзя.
+    const skip: string[] = ['arm64', 'aarch64', 'x86_64_v2', 'x86_64_v3', 'x86_64_v4', 'x86_64_v5', '-symbols'];
 
     assets = _.sortBy(assets, 'size')
       .filter((item: any) => Utils.endsWith(item.name, ['.tar.gz', '.tar.xz', '.zip', '.tgz']) && !Utils.includes(item.name, skip));

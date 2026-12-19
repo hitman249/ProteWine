@@ -39,6 +39,24 @@ const ARM64_ARCH: string = 'arm64';
 /** Явный override пути к контейнеру; нужен, если runtime лежит вне `<root>/bin`. */
 const STEAMRT_ENV: string = 'PROTEWINE_STEAMRT';
 
+/**
+ * Нативные библиотеки из `<root>/bin/lib64` нужны некоторым Wine-сборкам вне
+ * runtime'а: Soda (Bottles Devs) линкует `ntdll.so` с `libunwind.so.8`.
+ * Контейнер steamrt4 не содержит libunwind, а `--filesystem` нужен, чтобы
+ * pressure-vessel видел каталог переносимого дерева. Внутри контейнера
+ * `LD_LIBRARY_PATH` дополняется только через shell: значение runtime'а
+ * (`/usr/lib/pressure-vessel/overrides/.../aliases`) должно сохраниться.
+ */
+const LIB64_PATH_ENV: string = 'PROTEWINE_LIB64_PATH';
+const HOST_PATH_ENV: string = 'PROTEWINE_HOST_PATH';
+const FILESYSTEMS_RO_ENV: string = 'PRESSURE_VESSEL_FILESYSTEMS_RO';
+/** Закрывающий/открывающий апостроф POSIX shell: `'` → `'\''`. */
+const SHELL_APOSTROPHE: string = "'\\''";
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, SHELL_APOSTROPHE)}'`;
+}
+
 /** Управляемый каталог приложения: `~/.local/share/ProteWine/steamrt`. */
 const STEAMRT_MANAGED_DIR: string = '/.local/share/ProteWine/steamrt';
 
@@ -608,6 +626,28 @@ export default class SteamRuntime {
       );
     }
 
-    return `"${this.path}/run" -- ${cmd}`;
+    const run: string = `"${this.path}/run" -- `;
+    const lib64: string = await this.appFolders.getLib64Dir();
+
+    if (!await this.fs.isDirectory(lib64)) {
+      return `${run}${cmd}`;
+    }
+
+    const existingFilesystems: string = core.env.get(FILESYSTEMS_RO_ENV) ?? '';
+    const filesystems: string = existingFilesystems ? `${existingFilesystems}:${lib64}` : lib64;
+    const hostPath: string = core.env.get('PATH') ?? '';
+
+    // Запускаем исходную shell-команду во внутреннем sh, предварительно добавив
+    // bin/lib64 к LD_LIBRARY_PATH контейнера. PATH берётся с хоста, как было при
+    // обычном раскрытии `$PATH` внешним shell'ом, — поведение запуска не меняется.
+    const script: string = [
+      `LD_LIBRARY_PATH="\${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:$` + LIB64_PATH_ENV + '}"',
+      `PATH="\${` + HOST_PATH_ENV + `:-$PATH}"`,
+      'export LD_LIBRARY_PATH PATH',
+      `unset ${LIB64_PATH_ENV} ${HOST_PATH_ENV}`,
+      `exec ${cmd}`,
+    ].join('; ');
+
+    return `env ${FILESYSTEMS_RO_ENV}=${shellQuote(filesystems)} ${LIB64_PATH_ENV}=${shellQuote(lib64)} ${HOST_PATH_ENV}=${shellQuote(hostPath)} ${run}sh -c ${shellQuote(script)}`;
   }
 }

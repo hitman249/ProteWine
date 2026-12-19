@@ -10,7 +10,6 @@ import type Kernels from '../kernels';
 import Kron4ek from './kron4ek';
 import ProtonGE from './proton-ge';
 import Lutris from './lutris';
-import WineGE from './wine-ge';
 import BottlesDevs from './bottles-devs';
 import Steam from './steam';
 import Archiver, {ArchiverEvent, Progress} from '../archiver';
@@ -50,7 +49,6 @@ export default class Repositories extends AbstractModule {
   private readonly DW_PROTON: DwProton;
   private readonly PROTON_WINELAND: ProtonWineland;
   private readonly LUTRIS: Lutris;
-  private readonly WINE_GE: WineGE;
   private readonly BOTTLES_DEVS: BottlesDevs;
   private readonly STEAM: Steam;
   private readonly WINE_LG: WineLG;
@@ -87,7 +85,6 @@ export default class Repositories extends AbstractModule {
     this.DW_PROTON = new DwProton(appFolders, fs, network, system);
     this.PROTON_WINELAND = new ProtonWineland(appFolders, fs, network, system);
     this.LUTRIS = new Lutris(appFolders, fs, network, system);
-    this.WINE_GE = new WineGE(appFolders, fs, network, system);
     this.BOTTLES_DEVS = new BottlesDevs(appFolders, fs, network, system);
     this.STEAM = new Steam(appFolders, fs, network, system);
     this.WINE_LG = new WineLG(appFolders, fs, network, system);
@@ -104,7 +101,6 @@ export default class Repositories extends AbstractModule {
       this.DW_PROTON,
       this.PROTON_WINELAND,
       this.LUTRIS,
-      this.WINE_GE,
       this.BOTTLES_DEVS,
       this.STEAM,
       this.STARTWINE,
@@ -350,10 +346,6 @@ export default class Repositories extends AbstractModule {
 
   public getProtonGE(): ProtonGE {
     return this.PROTON_GE;
-  }
-
-  public getWineGE(): WineGE {
-    return this.WINE_GE;
   }
 
   public getBottlesDevs(): BottlesDevs {

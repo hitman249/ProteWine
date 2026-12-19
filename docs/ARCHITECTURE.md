@@ -208,20 +208,33 @@ Debug из `Storage → Games` идут без `autoLayer` и слой не со
 
 `Prefix → Runner change` собирает каталог из `src/server/modules/repositories/`:
 Kron4ek, Proton GE, WE Proton, Proton Anime, Proton RTSP, Proton EM,
-Proton CachyOS, DW Proton, Wineland Proton, Wine GE, Wine LG, Lutris,
-Bottles, StartWine и Steam.
+Proton CachyOS, DW Proton, Wineland Proton, Wine LG, Lutris,
+Bottles Devs (Wine Soda), StartWine и Steam.
 У каждого источника есть `name` и короткое `description` для карточки
 `Runner repositories`; описание объявлено абстрактным полем
 `AbstractRepository`, поэтому новый класс без подписи не скомпилируется.
 Репозитории GitHub-релизов с общей логикой (Proton GE/WE/Anime/RTSP/EM/
-CachyOS, Wine GE/LG, Bottles, DW Proton, Wineland Proton) наследуют
+CachyOS, Wine LG, Bottles Devs, DW Proton, Wineland Proton) наследуют
 `github-releases.ts`: релиз без архивного ассета пропускается, имя берётся из
-`name`/`tag_name`. Wineland дополнительно отбрасывает профили `-x86_64_v3` и
-`-x86_64_wow64`, оставляя обычный `-x86_64.tar.xz`. Новые сборки стоят первыми:
-обычные списки сортируются натурально по убыванию имён, Steam — по времени
-обновления ветки, при равенстве — натурально. StartWine
-показывает имена без архивных расширений и без `-amd64`; источник — четыре
-каталога `https://startwine-launcher.ru/StartWine-data/`: `proton-ge-custom/`,
+`name`/`tag_name`. `Utils.findAssetArchive` отбрасывает arch-варианты
+(`arm64`/`aarch64`/`x86_64_v2..v5`) и `-symbols` архивы: у Soda символьный
+архив крупнее раннера, но не содержит `bin/wine`. Bottles Devs собирает
+релизы `bottlesdevs/wine` (Soda, McSoda, ProtoSoda, Vaniglia, Caffe,
+Chardonnay): сохраняет порядок GitHub API (новые первыми), потому что разные
+префиксы поколений нельзя сортировать по имени, и снимает кодовую приставку
+` - …` из имени релиза. Установленный Soda хранит компонентный тег в
+`share/soda/build.json`; `Wine.version()` читает его вместо `wine --version`
+(который отдаёт только `wine-11.0`) и показывает `Soda 11.0-39-experimental`.
+Soda линкует `ntdll.so` с `libunwind.so.8`, которого нет в steamrt4:
+`SteamRuntime.getCmd()` монтирует `<root>/bin/lib64` через
+`PRESSURE_VESSEL_FILESYSTEMS_RO` и во внутреннем `sh` дополняет
+`LD_LIBRARY_PATH` контейнера, сохраняя aliases pressure-vessel. Wineland
+дополнительно отбрасывает профили `-x86_64_v3` и `-x86_64_wow64`, оставляя
+обычный `-x86_64.tar.xz`. Новые сборки стоят первыми: обычные списки
+сортируются натурально по убыванию имён, Steam — по времени обновления ветки,
+при равенстве — натурально. StartWine показывает имена без архивных расширений
+и без `-amd64`; источник — четыре каталога
+`https://startwine-launcher.ru/StartWine-data/`: `proton-ge-custom/`,
 `proton-em/`, `wine-staging/`, `wine-steam-proton/`.
 
 `Steam` не требует установленного клиента. `rust/core/src/steam.rs` открывает
