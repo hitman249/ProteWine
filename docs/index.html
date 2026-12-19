@@ -1,0 +1,1789 @@
+<!DOCTYPE html>
+<!--
+  ProteWine landing page.
+  ВАЖНО: этот файл, README.md и docs/README_RU.md нужно обновлять синхронно.
+  Источник контента: README.md (EN) и docs/README_RU.md (RU).
+-->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ProteWine — Windows-игры и программы на Linux</title>
+<meta name="description" content="ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Один файл start около 9 МБ.">
+<meta name="theme-color" content="#06142e">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://hitman249.github.io/ProteWine/">
+<meta property="og:title" content="ProteWine — Windows-игры и программы на Linux">
+<meta property="og:description" content="Запуск Windows-игр и программ на Linux без ручной настройки Wine. Один файл около 9 МБ, 22 анимированных фона, слои окружения, DXVK/VKD3D и геймпад.">
+<link rel="icon" type="image/webp" href="data:image/webp;base64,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">
+<script>document.documentElement.classList.add('js');</script>
+<style>
+  :root {
+    --bg: #02060f;
+    --panel: rgba(12, 28, 58, .62);
+    --panel-strong: rgba(17, 39, 78, .76);
+    --line: rgba(122, 181, 255, .16);
+    --line-hover: rgba(122, 190, 255, .42);
+    --text: #edf4ff;
+    --muted: #9db0d0;
+    --dim: #748bae;
+    --blue: #3d8bff;
+    --cyan: #45d6ff;
+    --radius: 16px;
+    --max: 1200px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; overflow-x: hidden; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  #bg {
+    position: fixed;
+    inset: 0;
+    z-index: -3;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    pointer-events: none;
+    background: radial-gradient(120% 85% at 50% 0%, transparent 42%, rgba(1, 5, 14, .62) 100%);
+  }
+
+  a { color: inherit; text-decoration: none; }
+  img { max-width: 100%; }
+  svg { display: block; }
+
+  .container {
+    width: min(var(--max), calc(100% - 48px));
+    margin-inline: auto;
+  }
+
+  /* ---------- Header ---------- */
+  .site-header {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(2, 7, 18, .58);
+    border-bottom: 1px solid rgba(120, 180, 255, .08);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+  }
+
+  .header-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 22px;
+    height: 72px;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 19px;
+    font-weight: 800;
+    letter-spacing: -.025em;
+    white-space: nowrap;
+  }
+
+  .brand img {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    box-shadow: 0 0 18px rgba(61, 139, 255, .35);
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    font-size: 14px;
+    color: var(--muted);
+  }
+
+  .nav-links a { transition: color .2s ease; }
+  .nav-links a:hover { color: var(--text); }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .lang-switch {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(10, 25, 54, .72);
+  }
+
+  .lang-switch button {
+    padding: 5px 9px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--dim);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .04em;
+    cursor: pointer;
+    transition: background .2s ease, color .2s ease;
+  }
+
+  .lang-switch button.active {
+    background: linear-gradient(135deg, #2f7dff, #38c9ff);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(45, 130, 255, .35);
+  }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 11px 18px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: transform .22s ease, border-color .22s ease, background .22s ease, box-shadow .22s ease, filter .22s ease;
+  }
+
+  .btn svg { width: 18px; height: 18px; }
+
+  .btn-primary {
+    color: #fff;
+    background: linear-gradient(135deg, #2f7dff, #38c9ff);
+    box-shadow: 0 10px 30px rgba(45, 130, 255, .35), inset 0 1px 0 rgba(255, 255, 255, .32);
+  }
+
+  .btn-primary:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.08);
+    box-shadow: 0 14px 36px rgba(45, 130, 255, .45), inset 0 1px 0 rgba(255, 255, 255, .32);
+  }
+
+  .btn-ghost {
+    color: var(--text);
+    border-color: var(--line);
+    background: rgba(10, 25, 54, .58);
+  }
+
+  .btn-ghost:hover {
+    border-color: var(--line-hover);
+    background: rgba(24, 52, 102, .62);
+    transform: translateY(-2px);
+  }
+
+  .btn-sm { padding: 9px 14px; font-size: 13px; }
+
+  /* ---------- Hero ---------- */
+  .hero { padding: 76px 0 30px; }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: .95fr 1.05fr;
+    gap: 56px;
+    align-items: center;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 22px;
+    padding: 7px 12px;
+    border: 1px solid rgba(90, 160, 255, .24);
+    border-radius: 999px;
+    background: rgba(30, 90, 200, .15);
+    color: #9fc8ff;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .075em;
+    text-transform: uppercase;
+  }
+
+  .eyebrow .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 12px var(--cyan);
+    animation: pulse 2.6s ease-in-out infinite;
+  }
+
+  .hero h1 {
+    margin: 0 0 20px;
+    text-wrap: balance;
+    font-size: clamp(38px, 3.7vw, 54px);
+    line-height: 1.06;
+    font-weight: 850;
+    letter-spacing: -.045em;
+  }
+
+  @media (min-width: 941px) {
+    .hero h1 span[data-i18n="hero.title1"] { white-space: nowrap; }
+  }
+
+  .hero h1 .grad {
+    display: block;
+    text-wrap: balance;
+    color: transparent;
+    background: linear-gradient(98deg, #ffffff 0%, #9ac9ff 45%, #45d6ff 88%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: drop-shadow(0 0 22px rgba(61, 139, 255, .22));
+  }
+
+  .hero-lead {
+    margin: 0 0 12px;
+    max-width: 570px;
+    color: #b9cbe8;
+    font-size: clamp(16px, 1.3vw, 18px);
+    line-height: 1.65;
+  }
+
+  .hero-sub {
+    margin: 0 0 28px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+
+  .hero-note {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: var(--dim);
+    font-size: 13px;
+  }
+
+  .hero-note svg {
+    width: 15px;
+    height: 15px;
+    flex: 0 0 15px;
+    color: var(--cyan);
+  }
+
+  .shot-wrap {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .shot-wrap::before {
+    content: "";
+    position: absolute;
+    inset: -12%;
+    z-index: -1;
+    background: radial-gradient(circle at 55% 45%, rgba(42, 126, 255, .42), rgba(20, 80, 210, .12) 48%, transparent 70%);
+    filter: blur(26px);
+    animation: breathe 9s ease-in-out infinite alternate;
+  }
+
+  .app-window {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(140, 200, 255, .26);
+    border-radius: 18px;
+    background: rgba(8, 18, 38, .88);
+    box-shadow: 0 30px 85px rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(255, 255, 255, .04);
+    transform: perspective(1600px) rotateY(-3deg) rotateX(1.2deg);
+    transition: transform .5s cubic-bezier(.2, .7, .2, 1);
+  }
+
+  .app-window:hover {
+    transform: perspective(1600px) rotateY(0deg) rotateX(0deg) translateY(-4px);
+  }
+
+  .app-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 42px;
+    padding: 0 14px;
+    background: linear-gradient(180deg, rgba(28, 52, 96, .94), rgba(12, 28, 58, .88));
+    border-bottom: 1px solid rgba(120, 180, 255, .15);
+  }
+
+  .window-dots { display: flex; gap: 6px; }
+
+  .window-dots i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: rgba(125, 170, 255, .32);
+    border: 1px solid rgba(170, 210, 255, .28);
+  }
+
+  .window-dots i:nth-child(1) { background: rgba(61, 139, 255, .65); }
+  .window-dots i:nth-child(2) { background: rgba(69, 214, 255, .55); }
+
+  .app-bar-title {
+    flex: 1;
+    text-align: center;
+    color: #d4e5ff;
+    font-size: 13px;
+    font-weight: 750;
+    letter-spacing: .02em;
+  }
+
+  .app-bar-tag {
+    color: #83a9dc;
+    font-size: 11px;
+    font-family: var(--mono);
+  }
+
+  .app-window img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    background: #1b6df5;
+  }
+
+  /* ---------- Stats ---------- */
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-top: 64px;
+  }
+
+  .stat {
+    padding: 18px 20px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: linear-gradient(180deg, rgba(18, 37, 74, .58), rgba(8, 20, 44, .52));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .stat b {
+    display: block;
+    margin-bottom: 2px;
+    font-size: clamp(22px, 2vw, 29px);
+    line-height: 1.25;
+    font-weight: 800;
+    letter-spacing: -.04em;
+    color: transparent;
+    background: linear-gradient(90deg, #ffffff, #7fc2ff);
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+
+  .stat span {
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+
+  /* ---------- Sections ---------- */
+  section { position: relative; padding: 88px 0; }
+
+  .section-head {
+    max-width: 740px;
+    margin-bottom: 40px;
+  }
+
+  .kicker {
+    margin-bottom: 12px;
+    color: #74b3ff;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+
+  h2 {
+    margin: 0 0 14px;
+    font-size: clamp(30px, 3.1vw, 44px);
+    line-height: 1.08;
+    font-weight: 820;
+    letter-spacing: -.035em;
+  }
+
+  .section-head p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 16px;
+    line-height: 1.65;
+  }
+
+  /* ---------- Features ---------- */
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+  }
+
+  .card {
+    position: relative;
+    overflow: hidden;
+    padding: 22px 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(15, 34, 68, .74), rgba(7, 18, 38, .64));
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
+  }
+
+  .card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(120% 100% at 0% 0%, rgba(61, 139, 255, .17), transparent 55%);
+    opacity: 0;
+    transition: opacity .25s ease;
+  }
+
+  .card:hover {
+    transform: translateY(-5px);
+    border-color: var(--line-hover);
+    box-shadow: 0 18px 48px rgba(6, 25, 70, .55), inset 0 0 0 1px rgba(95, 170, 255, .12);
+  }
+
+  .card:hover::before { opacity: 1; }
+
+  .icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-bottom: 16px;
+    border: 1px solid rgba(90, 160, 255, .24);
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(47, 125, 255, .26), rgba(69, 214, 255, .12));
+    color: #a6d4ff;
+  }
+
+  .icon svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .card h3 {
+    margin: 0 0 8px;
+    font-size: 16.5px;
+    font-weight: 750;
+    letter-spacing: -.01em;
+  }
+
+  .card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.58;
+  }
+
+  /* ---------- Install ---------- */
+  .install-grid {
+    display: grid;
+    grid-template-columns: .9fr 1.1fr;
+    gap: 28px;
+    align-items: start;
+  }
+
+  .install-grid > *,
+  .features-grid > *,
+  .community-grid > *,
+  .steps > *,
+  .install-right {
+    min-width: 0;
+  }
+
+  .steps {
+    display: grid;
+    gap: 12px;
+  }
+
+  .step {
+    display: flex;
+    gap: 16px;
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: rgba(10, 24, 52, .56);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .step-num {
+    display: grid;
+    place-items: center;
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2f7dff, #38c9ff);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 800;
+    box-shadow: 0 6px 18px rgba(45, 130, 255, .35);
+  }
+
+  .step h3 {
+    margin: 4px 0 4px;
+    font-size: 15.5px;
+    font-weight: 750;
+  }
+
+  .step p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.56;
+  }
+
+  .step code {
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(61, 139, 255, .16);
+    color: #cfe4ff;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+
+  .terminal {
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(8, 20, 44, .9), rgba(4, 12, 28, .86));
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .35);
+  }
+
+  .terminal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 14px 11px 18px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(22, 46, 88, .45);
+  }
+
+  .terminal-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #84bcff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+
+  .terminal-label::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--cyan);
+    box-shadow: 0 0 10px var(--cyan);
+  }
+
+  .copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 1px solid rgba(100, 170, 255, .28);
+    border-radius: 8px;
+    background: rgba(61, 139, 255, .16);
+    color: #dbe9ff;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .2s ease, border-color .2s ease, color .2s ease;
+  }
+
+  .copy-btn:hover {
+    border-color: rgba(120, 190, 255, .48);
+    background: rgba(61, 139, 255, .28);
+  }
+
+  .copy-btn.copied {
+    border-color: rgba(84, 235, 180, .45);
+    background: rgba(54, 190, 140, .18);
+    color: #b9ffe0;
+  }
+
+  .copy-btn svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  pre {
+    margin: 0;
+    padding: 16px;
+    overflow-x: auto;
+    color: #cfe2ff;
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.8;
+    white-space: pre;
+    tab-size: 2;
+  }
+
+  pre::selection, pre *::selection { background: rgba(61, 139, 255, .45); }
+
+  .note {
+    display: flex;
+    gap: 12px;
+    margin-top: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: rgba(12, 28, 58, .5);
+    color: var(--muted);
+    font-size: 12.8px;
+    line-height: 1.55;
+  }
+
+  .note svg {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    fill: none;
+    stroke: #6db5ff;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .size-card {
+    margin-top: 16px;
+    padding: 18px 18px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(13, 30, 62, .64), rgba(7, 17, 37, .56));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .size-card h3 {
+    margin: 0 0 8px;
+    color: #b9d6ff;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+
+  .size-card dl { margin: 0; }
+
+  .size-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(120, 180, 255, .09);
+    font-size: 12.5px;
+  }
+
+  .size-row:last-child { border-bottom: 0; }
+  .size-row dt { color: var(--muted); }
+  .size-row dd { margin: 0; color: #e2efff; font-weight: 650; text-align: right; white-space: nowrap; }
+
+  /* ---------- Community ---------- */
+  .community-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+  }
+
+  .link-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: linear-gradient(180deg, rgba(15, 34, 68, .7), rgba(7, 18, 38, .6));
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease, background .25s ease;
+  }
+
+  .link-card.primary {
+    border-color: rgba(100, 180, 255, .44);
+    background: linear-gradient(135deg, rgba(47, 125, 255, .3), rgba(69, 214, 255, .14));
+    box-shadow: 0 12px 34px rgba(35, 110, 255, .22);
+  }
+
+  .link-card:hover {
+    transform: translateY(-4px);
+    border-color: var(--line-hover);
+    box-shadow: 0 16px 44px rgba(6, 25, 70, .55);
+  }
+
+  .link-card.primary:hover { box-shadow: 0 18px 44px rgba(35, 110, 255, .38); }
+
+  .link-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .link-title {
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 750;
+    letter-spacing: -.01em;
+  }
+
+  .link-arrow {
+    display: grid;
+    place-items: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(100, 170, 255, .24);
+    border-radius: 8px;
+    background: rgba(60, 130, 255, .16);
+    color: #a7d0ff;
+    transition: transform .25s ease, background .25s ease;
+  }
+
+  .link-arrow svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .link-card:hover .link-arrow {
+    transform: translate(2px, -2px);
+    background: rgba(61, 139, 255, .34);
+  }
+
+  .link-desc {
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .link-card.primary .link-desc { color: #bfdaff; }
+
+  /* ---------- Footer ---------- */
+  .site-footer {
+    margin-top: 20px;
+    padding: 26px 0 34px;
+    border-top: 1px solid rgba(120, 180, 255, .1);
+    background: rgba(2, 7, 18, .42);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    color: var(--dim);
+    font-size: 12.5px;
+  }
+
+  .footer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--muted);
+  }
+
+  .footer-brand img {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+
+  .footer-brand b { color: var(--text); }
+
+  .footer-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .footer-tech {
+    color: #6f88ae;
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+  }
+
+  .footer-links a { transition: color .2s ease; }
+  .footer-links a:hover { color: var(--text); }
+
+  /* ---------- Reveal and animation ---------- */
+  html.js .reveal {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity .7s cubic-bezier(.2, .7, .2, 1), transform .7s cubic-bezier(.2, .7, .2, 1);
+    transition-delay: var(--d, 0s);
+  }
+
+  html.js .reveal.visible {
+    opacity: 1;
+    transform: none;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: .65; transform: scale(1); }
+    50% { opacity: 1; transform: scale(1.25); }
+  }
+
+  @keyframes breathe {
+    0% { opacity: .72; transform: scale(.97); }
+    100% { opacity: 1; transform: scale(1.04); }
+  }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 1080px) {
+    .features-grid, .community-grid { grid-template-columns: repeat(2, 1fr); }
+    .nav-links { gap: 20px; }
+  }
+
+  @media (max-width: 940px) {
+    .nav-links { display: none; }
+    .hero { padding-top: 56px; }
+    .hero-grid { grid-template-columns: 1fr; gap: 42px; }
+    .shot-wrap { max-width: 820px; }
+    .app-window { transform: none; }
+    .stats { grid-template-columns: repeat(2, 1fr); margin-top: 48px; }
+    .install-grid { grid-template-columns: 1fr; }
+    section { padding: 70px 0; }
+  }
+
+  @media (max-width: 620px) {
+    .container { width: min(var(--max), calc(100% - 32px)); }
+    .header-inner { height: 64px; }
+    .app-bar-tag { display: none; }
+    .features-grid, .community-grid { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: 1fr; gap: 12px; }
+    .hero-actions .btn { width: 100%; }
+    .size-row { flex-direction: column; gap: 2px; }
+    .size-row dd { text-align: left; white-space: normal; }
+    .footer-inner { flex-direction: column; align-items: flex-start; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  }
+
+  @media (max-width: 360px) {
+    .brand span { display: none; }
+    .header-inner { gap: 10px; }
+    .header-actions { gap: 6px; }
+    .btn-sm { padding: 8px 11px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: .001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+    html.js .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="bg" aria-hidden="true"></canvas>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a class="brand" href="#top" aria-label="ProteWine">
+      <img src="data:image/webp;base64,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" width="34" height="34" alt="">
+      <span>ProteWine</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Navigation">
+      <a href="#features" data-i18n="nav.features">Возможности</a>
+      <a href="#install" data-i18n="nav.install">Установка</a>
+      <a href="#community" data-i18n="nav.community">Сообщество</a>
+      <a href="https://github.com/hitman249/ProteWine" target="_blank" rel="noopener" data-i18n="nav.github">GitHub</a>
+    </nav>
+
+    <div class="header-actions">
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="ru" class="active" aria-pressed="true">RU</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+      <a class="btn btn-primary btn-sm" href="https://github.com/hitman249/ProteWine/releases/latest" target="_blank" rel="noopener" data-i18n="nav.download">Скачать</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="container">
+      <div class="hero-grid">
+        <div class="hero-copy reveal">
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="hero.badge">Linux x86_64 · Steam Deck · MIT</span></span>
+          <h1>
+            <span data-i18n="hero.title1">Windows-игры на Linux —</span>
+            <span class="grad" data-i18n="hero.title2">без ручной настройки Wine.</span>
+          </h1>
+          <p class="hero-lead" data-i18n="hero.lead">ProteWine берёт скучную часть на себя: скачивает сборку Wine или Proton, создаёт отдельное окружение Windows и запускает ваши игры из одного простого меню.</p>
+          <p class="hero-sub" data-i18n="hero.sub">Один файл около 9 МБ. Без Electron и Node.js. Работает и без Steam.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="https://github.com/hitman249/ProteWine/releases/latest" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span data-i18n="hero.download">Скачать start · 9 МБ</span>
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/hitman249/ProteWine" target="_blank" rel="noopener" data-i18n="hero.github">GitHub проекта</a>
+          </div>
+          <p class="hero-note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span data-i18n="hero.note">Бесплатно · MIT · при первом запуске ProteWine скачает нужные компоненты</span>
+          </p>
+        </div>
+
+        <div class="shot-wrap reveal">
+          <figure class="app-window" style="margin:0">
+            <div class="app-bar">
+              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="app-bar-title">ProteWine</span>
+              <span class="app-bar-tag">Linux x86_64</span>
+            </div>
+            <img src="data:image/webp;base64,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" width="1280" height="720" alt="Главное меню ProteWine: слева разделы Storage, Games, Manage, Add game и Exit, справа галерея обложек игр на синем анимированном фоне" data-i18n-alt="screenshot.alt" fetchpriority="high">
+          </figure>
+        </div>
+      </div>
+
+      <div class="stats reveal">
+        <div class="stat">
+          <b data-i18n="stats.s1.value">~9 МБ</b>
+          <span data-i18n="stats.s1.label">скачиваемый файл start (AppImage)</span>
+        </div>
+        <div class="stat">
+          <b data-i18n="stats.s2.value">~200 МБ</b>
+          <span data-i18n="stats.s2.label">оперативной памяти в главном меню</span>
+        </div>
+        <div class="stat">
+          <b data-i18n="stats.s3.value">22</b>
+          <span data-i18n="stats.s3.label">анимированных фона окна</span>
+        </div>
+        <div class="stat">
+          <b data-i18n="stats.s4.value">Rust + Svelte</b>
+          <span data-i18n="stats.s4.label">ядро на GPUI и интерфейс в QuickJS</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="container">
+      <div class="section-head reveal">
+        <div class="kicker" data-i18n="features.kicker">Возможности</div>
+        <h2 data-i18n="features.title">Берёт скучную часть на себя</h2>
+        <p data-i18n="features.lead">От загрузки Wine или Proton до слоёв окружения, графики и обновлений — всё в одном меню.</p>
+      </div>
+
+      <div class="features-grid">
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 22h8M12 15v7M7 3h10l-1 7a4 4 0 0 1-8 0L7 3z"/></svg></div>
+          <h3 data-i18n="f1.title">Wine и Proton</h3>
+          <p data-i18n="f1.desc">Скачивает сборки из Kron4ek, Proton GE, StartWine и других источников, включая Proton напрямую с контент-серверов Valve.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4M6 10h4m2-3v6"/></svg></div>
+          <h3 data-i18n="f2.title">Графика в Vulkan</h3>
+          <p data-i18n="f2.desc">DXVK и DXVK-Sarek, VKD3D Proton, D7VK, GXVK, FSR, Esync/Fsync/NTSync и исправления фокуса, мыши и звука.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg></div>
+          <h3 data-i18n="f3.title">Установка игр</h3>
+          <p data-i18n="f3.desc">Установщики .exe, образы .iso/.nrg/.mdf/.img, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5zM2 12l10 5 10-5M2 17l10 5 10-5"/></svg></div>
+          <h3 data-i18n="f4.title">Слои окружения</h3>
+          <p data-i18n="f4.desc">Соберите компоненты один раз, сохраните слой и применяйте его к другим играм. Auto Layers делает это автоматически.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></div>
+          <h3 data-i18n="f5.title">Реестр и инструменты</h3>
+          <p data-i18n="f5.desc">Встроенный редактор реестра без regedit, winecfg, joy.cpl и Winetricks для компонентов Windows.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></div>
+          <h3 data-i18n="f6.title">Геймпад и меню</h3>
+          <p data-i18n="f6.desc">Управление меню с геймпада с раскладками RetroArch, короткие звуки навигации и 22 анимированных фона.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></div>
+          <h3 data-i18n="f7.title">Сеть без препятствий</h3>
+          <p data-i18n="f7.desc">Локальный SOCKS5, автоматический поиск прокси HTTPS → HTTP → SOCKS5 → SOCKS4, балансировка и failover.</p>
+        </article>
+
+        <article class="card reveal">
+          <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/></svg></div>
+          <h3 data-i18n="f8.title">Один файл и перенос</h3>
+          <p data-i18n="f8.desc">Программа, настройки, игры, сохранения и окружение лежат в одной папке. Обновления ProteWine и графики — из меню.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="install">
+    <div class="container">
+      <div class="section-head reveal">
+        <div class="kicker" data-i18n="install.kicker">Быстрый старт</div>
+        <h2 data-i18n="install.title">Установка за одну команду</h2>
+        <p data-i18n="install.lead">Скачайте один файл start, положите в новую пустую папку и запустите. На Steam Deck — в режиме рабочего стола.</p>
+      </div>
+
+      <div class="install-grid">
+        <div class="steps">
+          <div class="step reveal">
+            <div class="step-num">1</div>
+            <div>
+              <h3 data-i18n="step1.title">Скачайте start</h3>
+              <p data-i18n="step1.desc">Файл start — вся программа в одном AppImage, около 9 МБ. Ссылка ведёт на последний релиз.</p>
+            </div>
+          </div>
+          <div class="step reveal">
+            <div class="step-num">2</div>
+            <div>
+              <h3 data-i18n="step2.title">Создайте папку</h3>
+              <p data-i18n="step2.desc">Например, ~/ProteWine. Программа, игры, сохранения и окружение будут лежать рядом.</p>
+            </div>
+          </div>
+          <div class="step reveal">
+            <div class="step-num">3</div>
+            <div>
+              <h3 data-i18n="step3.title">Сделайте исполняемым</h3>
+              <p><span data-i18n="step3.desc">Команда chmod +x start просто говорит Linux, что этот файл — программа.</span></p>
+            </div>
+          </div>
+          <div class="step reveal">
+            <div class="step-num">4</div>
+            <div>
+              <h3 data-i18n="step4.title">Запустите</h3>
+              <p data-i18n="step4.desc">Выполните ./start. Первый запуск скачает инструменты, Wine, steamrt4 и файлы окружения Windows — это может занять несколько минут.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="install-right reveal">
+          <div class="terminal">
+            <div class="terminal-head">
+              <span class="terminal-label" data-i18n="terminal.label">Терминал</span>
+              <button type="button" class="copy-btn" id="copy-command" data-i18n-aria="terminal.aria" aria-label="Скопировать быструю команду установки">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+                <span data-i18n="terminal.copy">Копировать</span>
+              </button>
+            </div>
+<pre id="quick-command">mkdir -p ~/ProteWine &amp;&amp; cd ~/ProteWine
+curl -L https://github.com/hitman249/ProteWine/releases/latest/download/start -o start
+chmod +x start
+./start</pre>
+          </div>
+
+          <div class="note">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+            <span data-i18n="install.note">Нужны 64-битный Linux (x86_64), интернет при первом запуске, рабочий драйвер видеокарты (Vulkan рекомендуется) и несколько ГБ свободного места. На Windows и macOS ProteWine не запускается.</span>
+          </div>
+
+          <div class="size-card">
+            <h3 data-i18n="size.title">Размер и память</h3>
+            <dl>
+              <div class="size-row"><dt data-i18n="size.r1.t">start (AppImage)</dt><dd data-i18n="size.r1.v">около 9 МБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r2.t">Wine после распаковки</dt><dd data-i18n="size.r2.v">около 280 МБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r3.t">Proton после распаковки</dt><dd data-i18n="size.r3.v">1–2 ГБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r4.t">Steam runtime steamrt4</dt><dd data-i18n="size.r4.v">около 700 МБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r5.t">Окружение Windows</dt><dd data-i18n="size.r5.v">250–300 МБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r6.t">ProteWine в главном меню</dt><dd data-i18n="size.r6.v">около 200 МБ RAM</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="community">
+    <div class="container">
+      <div class="section-head reveal">
+        <div class="kicker" data-i18n="community.kicker">Сообщество</div>
+        <h2 data-i18n="community.title">Где скачать и обсудить</h2>
+        <p data-i18n="community.lead">Релизы, сообщения об ошибках, чаты и поддержка проекта.</p>
+      </div>
+
+      <div class="community-grid">
+        <a class="link-card primary reveal" href="https://github.com/hitman249/ProteWine/releases/latest" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l1.title">Скачать ProteWine</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l1.desc">Последний релиз · файл start · около 9 МБ</span>
+        </a>
+
+        <a class="link-card reveal" href="https://github.com/hitman249/ProteWine/releases" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l2.title">GitHub Releases</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l2.desc">Скачивание и история версий</span>
+        </a>
+
+        <a class="link-card reveal" href="https://github.com/hitman249/ProteWine/issues" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l3.title">GitHub Issues</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l3.desc">Сообщения об ошибках и вопросы</span>
+        </a>
+
+        <a class="link-card reveal" href="https://t.me/protewine" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l4.title">Telegram</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l4.desc">Чат с другими пользователями</span>
+        </a>
+
+        <a class="link-card reveal" href="https://t.me/StartWine" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l5.title">StartWine</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l5.desc">Сообщество</span>
+        </a>
+
+        <a class="link-card reveal" href="https://lolka.gg/JDIg6US9V" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l6.title">Lolka</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l6.desc">Сообщество</span>
+        </a>
+
+        <a class="link-card reveal" href="https://boosty.to/protewine" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l7.title">Boosty</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l7.desc">Поддержать проект</span>
+        </a>
+
+        <a class="link-card reveal" href="https://boosty.to/protewine/donate" target="_blank" rel="noopener">
+          <span class="link-top">
+            <span class="link-title" data-i18n="l8.title">Пожертвования</span>
+            <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
+          </span>
+          <span class="link-desc" data-i18n="l8.desc">Разовый взнос</span>
+        </a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <img src="data:image/webp;base64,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" width="26" height="26" alt="">
+      <div class="footer-meta">
+        <span><b>ProteWine</b> · <span data-i18n="footer.tagline">ProteWine не содержит игр — вы добавляете свои. Лицензия MIT.</span></span>
+        <span class="footer-tech" data-i18n="footer.tech">Rust + GPUI · Svelte + QuickJS</span>
+      </div>
+    </div>
+    <nav class="footer-links" aria-label="Links">
+      <a href="https://github.com/hitman249/ProteWine" target="_blank" rel="noopener" data-i18n="footer.github">GitHub</a>
+      <a href="https://github.com/hitman249/ProteWine/blob/main/README.md" target="_blank" rel="noopener" data-i18n="footer.readmeEn">README (EN)</a>
+      <a href="https://github.com/hitman249/ProteWine/blob/main/docs/README_RU.md" target="_blank" rel="noopener" data-i18n="footer.readmeRu">README (RU)</a>
+      <a href="https://github.com/hitman249/ProteWine/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener" data-i18n="footer.architecture">Архитектура (RU)</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---------- Animated wave background ---------- */
+  var canvas = document.getElementById('bg');
+  var ctx = canvas.getContext('2d', {alpha: false});
+  var reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var width = 0;
+  var height = 0;
+  var ratio = 1;
+  var rafId = 0;
+  var startTime = performance.now();
+  var stars = [];
+  var cached = null;
+
+  var layers = [
+    {y: .55, amp: .050, k: 1.7, sp: .12, ph: .9, amp2: .024, k2: 3.1, sp2: .071, ph2: 1.7, amp3: .012, k3: 5.3, sp3: .045, ph3: .3, c1: 'rgba(42,112,255,.20)', c2: 'rgba(28,84,205,.08)', edge: 'rgba(130,196,255,.20)'},
+    {y: .63, amp: .055, k: 1.35, sp: .10, ph: 2.2, amp2: .026, k2: 2.45, sp2: .066, ph2: .4, amp3: .013, k3: 4.7, sp3: .039, ph3: 2.1, c1: 'rgba(63,150,255,.26)', c2: 'rgba(24,80,200,.12)', edge: 'rgba(140,205,255,.22)'},
+    {y: .73, amp: .044, k: 1.9, sp: .085, ph: .3, amp2: .019, k2: 3.7, sp2: .056, ph2: 2.9, amp3: .010, k3: 6.1, sp3: .034, ph3: 1.2, c1: 'rgba(77,170,255,.28)', c2: 'rgba(18,70,180,.18)', edge: 'rgba(150,215,255,.18)'},
+    {y: .84, amp: .038, k: 1.5, sp: .072, ph: 1.4, amp2: .021, k2: 2.8, sp2: .049, ph2: .8, amp3: .011, k3: 5.1, sp3: .028, ph3: 2.6, c1: 'rgba(90,190,255,.25)', c2: 'rgba(12,50,150,.22)', edge: 'rgba(120,220,255,.15)'},
+    {y: .94, amp: .026, k: 1.15, sp: .062, ph: 2.5, amp2: .013, k2: 3.3, sp2: .041, ph2: 1.1, amp3: .008, k3: 5.9, sp3: .024, ph3: .6, c1: 'rgba(56,214,255,.21)', c2: 'rgba(8,35,110,.27)', edge: 'rgba(110,225,255,.13)'}
+  ];
+
+  function buildCache() {
+    var sky = ctx.createLinearGradient(0, 0, 0, height);
+    sky.addColorStop(0, '#02060f');
+    sky.addColorStop(.42, '#06142e');
+    sky.addColorStop(1, '#0a2757');
+
+    var glowA = ctx.createRadialGradient(width * .78, height * .14, 0, width * .78, height * .14, Math.max(width, height) * .62);
+    glowA.addColorStop(0, 'rgba(53,135,255,.34)');
+    glowA.addColorStop(.45, 'rgba(34,88,200,.12)');
+    glowA.addColorStop(1, 'rgba(0,0,0,0)');
+
+    var glowB = ctx.createRadialGradient(width * .12, height * .7, 0, width * .12, height * .7, Math.max(width, height) * .55);
+    glowB.addColorStop(0, 'rgba(40,200,255,.15)');
+    glowB.addColorStop(.5, 'rgba(20,100,200,.05)');
+    glowB.addColorStop(1, 'rgba(0,0,0,0)');
+
+    var waveGradients = layers.map(function (layer) {
+      var g = ctx.createLinearGradient(0, height * layer.y - height * .12, 0, height);
+      g.addColorStop(0, layer.c1);
+      g.addColorStop(1, layer.c2);
+      return g;
+    });
+
+    cached = {sky: sky, glowA: glowA, glowB: glowB, waveGradients: waveGradients};
+  }
+
+  function initStars() {
+    stars = [];
+    var count = Math.min(90, Math.round(width * height / 24000));
+    for (var i = 0; i < count; i += 1) {
+      stars.push({
+        x: Math.random() * width,
+        y: Math.random() * height,
+        r: Math.random() * 1.25 + .35,
+        ph: Math.random() * Math.PI * 2,
+        sp: Math.random() * .7 + .25,
+        drift: Math.random() * .6 + .2
+      });
+    }
+  }
+
+  function draw(time) {
+    ctx.fillStyle = cached.sky;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = cached.glowA;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = cached.glowB;
+    ctx.fillRect(0, 0, width, height);
+
+    for (var i = 0; i < stars.length; i += 1) {
+      var star = stars[i];
+      var y = (star.y - time * star.drift) % height;
+      if (y < 0) {
+        y += height;
+      }
+      var alpha = .16 + .25 * (.5 + .5 * Math.sin(time * star.sp + star.ph));
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#bcd8ff';
+      ctx.beginPath();
+      ctx.arc(star.x, y, star.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    var step = Math.max(14, width / 96);
+    for (var li = 0; li < layers.length; li += 1) {
+      var layer = layers[li];
+      var t = time * layer.sp;
+      ctx.beginPath();
+      ctx.moveTo(-24, height * 1.12);
+      for (var x = -24; x <= width + 24; x += step) {
+        var u = x / width;
+        var waveY = height * (
+          layer.y +
+          layer.amp * Math.sin(u * layer.k + t + layer.ph) +
+          layer.amp2 * Math.sin(u * layer.k2 - t * 1.37 + layer.ph2) +
+          layer.amp3 * Math.sin(u * layer.k3 + t * .73 + layer.ph3)
+        );
+        ctx.lineTo(x, waveY);
+      }
+      ctx.lineTo(width + 24, height * 1.12);
+      ctx.closePath();
+      ctx.fillStyle = cached.waveGradients[li];
+      ctx.fill();
+      ctx.strokeStyle = layer.edge;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
+  function resize() {
+    ratio = Math.min(window.devicePixelRatio || 1, 1.6);
+    width = canvas.clientWidth || document.documentElement.clientWidth || window.innerWidth;
+    height = canvas.clientHeight || window.innerHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    initStars();
+    buildCache();
+    draw(reduceQuery.matches ? 0 : (performance.now() - startTime) / 1000);
+  }
+
+  function loop(now) {
+    draw((now - startTime) / 1000);
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function startBackground() {
+    cancelAnimationFrame(rafId);
+    if (reduceQuery.matches) {
+      draw(0);
+      return;
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
+  window.addEventListener('resize', function () {
+    resize();
+  });
+
+  if (typeof reduceQuery.addEventListener === 'function') {
+    reduceQuery.addEventListener('change', function () {
+      startBackground();
+    });
+  }
+
+  resize();
+  startBackground();
+
+  /* ---------- Scroll reveal ---------- */
+  var reveals = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
+  var groups = document.querySelectorAll('.features-grid, .community-grid, .stats, .steps');
+
+  Array.prototype.forEach.call(groups, function (group) {
+    Array.prototype.forEach.call(group.children, function (child, index) {
+      child.style.setProperty('--d', (index % 4) * 75 + 'ms');
+    });
+  });
+
+  if ('IntersectionObserver' in window && !reduceQuery.matches) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, {rootMargin: '0px 0px -8% 0px', threshold: .08});
+
+    reveals.forEach(function (el) {
+      observer.observe(el);
+    });
+  } else {
+    reveals.forEach(function (el) {
+      el.classList.add('visible');
+    });
+  }
+
+  /* ---------- Copy quick command ---------- */
+  var copyBtn = document.getElementById('copy-command');
+  var commandEl = document.getElementById('quick-command');
+  var copyTimer = null;
+
+  function setCopyLabel(key, copied) {
+    if (!copyBtn) {
+      return;
+    }
+    var label = copyBtn.querySelector('span');
+    if (label) {
+      label.textContent = t(key);
+    }
+    copyBtn.classList.toggle('copied', copied);
+  }
+
+  if (copyBtn && commandEl) {
+    copyBtn.addEventListener('click', function () {
+      var text = commandEl.textContent;
+      var done = function () {
+        setCopyLabel('terminal.copied', true);
+        if (copyTimer) {
+          clearTimeout(copyTimer);
+        }
+        copyTimer = setTimeout(function () {
+          copyTimer = null;
+          setCopyLabel('terminal.copy', false);
+        }, 1800);
+      };
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, function () {
+          fallbackCopy(text);
+          done();
+        });
+        return;
+      }
+
+      fallbackCopy(text);
+      done();
+    });
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+    } catch (error) {
+      /* Clipboard may be blocked; keep the UI calm. */
+    }
+    document.body.removeChild(ta);
+  }
+
+  /* ---------- Language switch ---------- */
+  var i18n = {
+    ru: {
+      'doc.title': 'ProteWine — Windows-игры и программы на Linux',
+      'doc.desc': 'ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Один файл start около 9 МБ.',
+      'nav.features': 'Возможности',
+      'nav.install': 'Установка',
+      'nav.community': 'Сообщество',
+      'nav.github': 'GitHub',
+      'nav.download': 'Скачать',
+      'hero.badge': 'Linux x86_64 · Steam Deck · MIT',
+      'hero.title1': 'Windows-игры на Linux —',
+      'hero.title2': 'без ручной настройки Wine.',
+      'hero.lead': 'ProteWine берёт скучную часть на себя: скачивает сборку Wine или Proton, создаёт отдельное окружение Windows и запускает ваши игры из одного простого меню.',
+      'hero.sub': 'Один файл около 9 МБ. Без Electron и Node.js. Работает и без Steam.',
+      'hero.download': 'Скачать start · 9 МБ',
+      'hero.github': 'GitHub проекта',
+      'hero.note': 'Бесплатно · MIT · при первом запуске ProteWine скачает нужные компоненты',
+      'screenshot.alt': 'Главное меню ProteWine: слева разделы Storage, Games, Manage, Add game и Exit, справа галерея обложек игр на синем анимированном фоне',
+      'stats.s1.value': '~9 МБ',
+      'stats.s1.label': 'скачиваемый файл start (AppImage)',
+      'stats.s2.value': '~200 МБ',
+      'stats.s2.label': 'оперативной памяти в главном меню',
+      'stats.s3.value': '22',
+      'stats.s3.label': 'анимированных фона окна',
+      'stats.s4.value': 'Rust + Svelte',
+      'stats.s4.label': 'ядро на GPUI и интерфейс в QuickJS',
+      'features.kicker': 'Возможности',
+      'features.title': 'Берёт скучную часть на себя',
+      'features.lead': 'От загрузки Wine или Proton до слоёв окружения, графики и обновлений — всё в одном меню.',
+      'f1.title': 'Wine и Proton',
+      'f1.desc': 'Скачивает сборки из Kron4ek, Proton GE, StartWine и других источников, включая Proton напрямую с контент-серверов Valve.',
+      'f2.title': 'Графика в Vulkan',
+      'f2.desc': 'DXVK и DXVK-Sarek, VKD3D Proton, D7VK, GXVK, FSR, Esync/Fsync/NTSync и исправления фокуса, мыши и звука.',
+      'f3.title': 'Установка игр',
+      'f3.desc': 'Установщики .exe, образы .iso/.nrg/.mdf/.img, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.',
+      'f4.title': 'Слои окружения',
+      'f4.desc': 'Соберите компоненты один раз, сохраните слой и применяйте его к другим играм. Auto Layers делает это автоматически.',
+      'f5.title': 'Реестр и инструменты',
+      'f5.desc': 'Встроенный редактор реестра без regedit, winecfg, joy.cpl и Winetricks для компонентов Windows.',
+      'f6.title': 'Геймпад и меню',
+      'f6.desc': 'Управление меню с геймпада с раскладками RetroArch, короткие звуки навигации и 22 анимированных фона.',
+      'f7.title': 'Сеть без препятствий',
+      'f7.desc': 'Локальный SOCKS5, автоматический поиск прокси HTTPS → HTTP → SOCKS5 → SOCKS4, балансировка и failover.',
+      'f8.title': 'Один файл и перенос',
+      'f8.desc': 'Программа, настройки, игры, сохранения и окружение лежат в одной папке. Обновления ProteWine и графики — из меню.',
+      'install.kicker': 'Быстрый старт',
+      'install.title': 'Установка за одну команду',
+      'install.lead': 'Скачайте один файл start, положите в новую пустую папку и запустите. На Steam Deck — в режиме рабочего стола.',
+      'step1.title': 'Скачайте start',
+      'step1.desc': 'Файл start — вся программа в одном AppImage, около 9 МБ. Ссылка ведёт на последний релиз.',
+      'step2.title': 'Создайте папку',
+      'step2.desc': 'Например, ~/ProteWine. Программа, игры, сохранения и окружение будут лежать рядом.',
+      'step3.title': 'Сделайте исполняемым',
+      'step3.desc': 'Команда chmod +x start просто говорит Linux, что этот файл — программа.',
+      'step4.title': 'Запустите',
+      'step4.desc': 'Выполните ./start. Первый запуск скачает инструменты, Wine, steamrt4 и файлы окружения Windows — это может занять несколько минут.',
+      'terminal.label': 'Терминал',
+      'terminal.copy': 'Копировать',
+      'terminal.copied': 'Скопировано',
+      'terminal.aria': 'Скопировать быструю команду установки',
+      'install.note': 'Нужны 64-битный Linux (x86_64), интернет при первом запуске, рабочий драйвер видеокарты (Vulkan рекомендуется) и несколько ГБ свободного места. На Windows и macOS ProteWine не запускается.',
+      'size.title': 'Размер и память',
+      'size.r1.t': 'start (AppImage)',
+      'size.r1.v': 'около 9 МБ',
+      'size.r2.t': 'Wine после распаковки',
+      'size.r2.v': 'около 280 МБ',
+      'size.r3.t': 'Proton после распаковки',
+      'size.r3.v': '1–2 ГБ',
+      'size.r4.t': 'Steam runtime steamrt4',
+      'size.r4.v': 'около 700 МБ',
+      'size.r5.t': 'Окружение Windows',
+      'size.r5.v': '250–300 МБ',
+      'size.r6.t': 'ProteWine в главном меню',
+      'size.r6.v': 'около 200 МБ RAM',
+      'community.kicker': 'Сообщество',
+      'community.title': 'Где скачать и обсудить',
+      'community.lead': 'Релизы, сообщения об ошибках, чаты и поддержка проекта.',
+      'l1.title': 'Скачать ProteWine',
+      'l1.desc': 'Последний релиз · файл start · около 9 МБ',
+      'l2.title': 'GitHub Releases',
+      'l2.desc': 'Скачивание и история версий',
+      'l3.title': 'GitHub Issues',
+      'l3.desc': 'Сообщения об ошибках и вопросы',
+      'l4.title': 'Telegram',
+      'l4.desc': 'Чат с другими пользователями',
+      'l5.title': 'StartWine',
+      'l5.desc': 'Сообщество',
+      'l6.title': 'Lolka',
+      'l6.desc': 'Сообщество',
+      'l7.title': 'Boosty',
+      'l7.desc': 'Поддержать проект',
+      'l8.title': 'Пожертвования',
+      'l8.desc': 'Разовый взнос',
+      'footer.tagline': 'ProteWine не содержит игр — вы добавляете свои. Лицензия MIT.',
+      'footer.tech': 'Rust + GPUI · Svelte + QuickJS',
+      'footer.github': 'GitHub',
+      'footer.readmeEn': 'README (EN)',
+      'footer.readmeRu': 'README (RU)',
+      'footer.architecture': 'Архитектура (RU)'
+    },
+    en: {
+      'doc.title': 'ProteWine — Windows games and programs on Linux',
+      'doc.desc': 'ProteWine runs Windows games and programs on Linux: it downloads Wine or Proton, creates the Windows environment and keeps your games in one simple menu. One start file, about 9 MB.',
+      'nav.features': 'Features',
+      'nav.install': 'Install',
+      'nav.community': 'Community',
+      'nav.github': 'GitHub',
+      'nav.download': 'Download',
+      'hero.badge': 'Linux x86_64 · Steam Deck · MIT',
+      'hero.title1': 'Windows games on Linux —',
+      'hero.title2': 'no manual Wine setup.',
+      'hero.lead': 'ProteWine takes care of the boring part: it downloads a Wine or Proton build, creates a separate Windows environment and launches your games from one simple menu.',
+      'hero.sub': 'One file of about 9 MB. No Electron, no Node.js at runtime. Works without Steam too.',
+      'hero.download': 'Download start · 9 MB',
+      'hero.github': 'GitHub repository',
+      'hero.note': 'Free · MIT · first launch downloads the required components',
+      'screenshot.alt': 'ProteWine main menu: Storage, Games, Manage, Add game and Exit sections on the left, game cover gallery on the right over a blue animated background',
+      'stats.s1.value': '~9 MB',
+      'stats.s1.label': 'start download (AppImage)',
+      'stats.s2.value': '~200 MB',
+      'stats.s2.label': 'RAM in the main menu',
+      'stats.s3.value': '22',
+      'stats.s3.label': 'animated window backgrounds',
+      'stats.s4.value': 'Rust + Svelte',
+      'stats.s4.label': 'GPUI core and QuickJS interface',
+      'features.kicker': 'Features',
+      'features.title': 'The boring part is handled',
+      'features.lead': 'From downloading Wine or Proton to environment layers, graphics and updates — all in one menu.',
+      'f1.title': 'Wine and Proton',
+      'f1.desc': "Downloads builds from Kron4ek, Proton GE, StartWine and other sources, including Proton straight from Valve's content servers.",
+      'f2.title': 'Vulkan graphics',
+      'f2.desc': 'DXVK and DXVK-Sarek, VKD3D Proton, D7VK, GXVK, FSR, Esync/Fsync/NTSync and fixes for focus, mouse and sound.',
+      'f3.title': 'Game installation',
+      'f3.desc': '.exe installers, .iso/.nrg/.mdf/.img images, .lnk shortcuts and existing folders. ProteWine finds game executables automatically.',
+      'f4.title': 'Environment layers',
+      'f4.desc': 'Install components once, save a layer and reuse it for other games. Auto Layers does this automatically.',
+      'f5.title': 'Registry and tools',
+      'f5.desc': 'Built-in registry editor without regedit, winecfg, joy.cpl and Winetricks for Windows components.',
+      'f6.title': 'Gamepad and menu',
+      'f6.desc': 'Gamepad menu control with RetroArch layouts, short navigation sounds and 22 animated backgrounds.',
+      'f7.title': 'Downloads behind blocks',
+      'f7.desc': 'Local SOCKS5, automatic proxy discovery HTTPS → HTTP → SOCKS5 → SOCKS4, load balancing and failover.',
+      'f8.title': 'One file, easy to move',
+      'f8.desc': 'Program, settings, games, saves and Windows environment live in one folder. ProteWine and graphics updates come from the menu.',
+      'install.kicker': 'Quick start',
+      'install.title': 'Install with one command',
+      'install.lead': 'Download the single start file, put it in a new empty folder and run it. On Steam Deck, use Desktop Mode.',
+      'step1.title': 'Download start',
+      'step1.desc': 'The start file is the whole application in one AppImage, about 9 MB. The link opens the latest release.',
+      'step2.title': 'Create a folder',
+      'step2.desc': 'For example ~/ProteWine. The program, games, saves and Windows environment will live next to it.',
+      'step3.title': 'Make it executable',
+      'step3.desc': 'chmod +x start simply tells Linux that this file is a program.',
+      'step4.title': 'Run it',
+      'step4.desc': 'Run ./start. The first launch downloads helper tools, Wine, steamrt4 and Windows environment files — this can take several minutes.',
+      'terminal.label': 'Terminal',
+      'terminal.copy': 'Copy',
+      'terminal.copied': 'Copied',
+      'terminal.aria': 'Copy quick install command',
+      'install.note': 'Requirements: 64-bit Linux (x86_64), an internet connection on first launch, a working graphics driver (Vulkan recommended) and a few GB of free disk space. ProteWine does not run on Windows or macOS.',
+      'size.title': 'Size and memory',
+      'size.r1.t': 'start (AppImage)',
+      'size.r1.v': 'about 9 MB',
+      'size.r2.t': 'Wine after unpacking',
+      'size.r2.v': 'about 280 MB',
+      'size.r3.t': 'Proton after unpacking',
+      'size.r3.v': '1–2 GB',
+      'size.r4.t': 'Steam runtime steamrt4',
+      'size.r4.v': 'about 700 MB',
+      'size.r5.t': 'Windows environment',
+      'size.r5.v': '250–300 MB',
+      'size.r6.t': 'ProteWine in the main menu',
+      'size.r6.v': 'about 200 MB RAM',
+      'community.kicker': 'Community',
+      'community.title': 'Download and discuss',
+      'community.lead': 'Releases, bug reports, chats and project support.',
+      'l1.title': 'Download ProteWine',
+      'l1.desc': 'Latest release · start file · about 9 MB',
+      'l2.title': 'GitHub Releases',
+      'l2.desc': 'Downloads and version history',
+      'l3.title': 'GitHub Issues',
+      'l3.desc': 'Bug reports and questions',
+      'l4.title': 'Telegram',
+      'l4.desc': 'Chat with other users',
+      'l5.title': 'StartWine',
+      'l5.desc': 'Community',
+      'l6.title': 'Lolka',
+      'l6.desc': 'Community',
+      'l7.title': 'Boosty',
+      'l7.desc': 'Support the project',
+      'l8.title': 'Donations',
+      'l8.desc': 'One-time contribution',
+      'footer.tagline': 'ProteWine does not include games — you add your own. MIT License.',
+      'footer.tech': 'Rust + GPUI · Svelte + QuickJS',
+      'footer.github': 'GitHub',
+      'footer.readmeEn': 'README (EN)',
+      'footer.readmeRu': 'README (RU)',
+      'footer.architecture': 'Architecture (RU)'
+    }
+  };
+
+  var currentLang = 'ru';
+
+  function t(key) {
+    return (i18n[currentLang] && i18n[currentLang][key]) || (i18n.ru[key] || '');
+  }
+
+  function applyLang(lang) {
+    if (!i18n[lang]) {
+      lang = 'ru';
+    }
+    currentLang = lang;
+    document.documentElement.lang = lang;
+
+    document.title = t('doc.title');
+    var meta = document.querySelector('meta[name="description"]');
+    if (meta) {
+      meta.setAttribute('content', t('doc.desc'));
+    }
+
+    var nodes = document.querySelectorAll('[data-i18n]');
+    Array.prototype.forEach.call(nodes, function (node) {
+      var key = node.getAttribute('data-i18n');
+      var value = i18n[lang][key];
+      if (typeof value === 'string') {
+        node.textContent = value;
+      }
+    });
+
+    var ariaNodes = document.querySelectorAll('[data-i18n-aria]');
+    Array.prototype.forEach.call(ariaNodes, function (node) {
+      var key = node.getAttribute('data-i18n-aria');
+      var value = i18n[lang][key];
+      if (typeof value === 'string') {
+        node.setAttribute('aria-label', value);
+      }
+    });
+
+    var altNodes = document.querySelectorAll('[data-i18n-alt]');
+    Array.prototype.forEach.call(altNodes, function (node) {
+      var key = node.getAttribute('data-i18n-alt');
+      var value = i18n[lang][key];
+      if (typeof value === 'string') {
+        node.setAttribute('alt', value);
+      }
+    });
+
+    var buttons = document.querySelectorAll('.lang-switch button');
+    Array.prototype.forEach.call(buttons, function (btn) {
+      var active = btn.getAttribute('data-lang') === lang;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    if (!copyTimer) {
+      setCopyLabel('terminal.copy', false);
+    }
+
+    try {
+      localStorage.setItem('protewine-landing-lang', lang);
+    } catch (error) {
+      /* Storage may be disabled; language still applies for this page. */
+    }
+  }
+
+  var langButtons = document.querySelectorAll('.lang-switch button');
+  Array.prototype.forEach.call(langButtons, function (btn) {
+    btn.addEventListener('click', function () {
+      applyLang(btn.getAttribute('data-lang'));
+    });
+  });
+
+  var savedLang = null;
+  try {
+    savedLang = localStorage.getItem('protewine-landing-lang');
+  } catch (error) {
+    savedLang = null;
+  }
+
+  var browserLang = (navigator.language || 'ru').toLowerCase();
+  var initialLang = savedLang && i18n[savedLang] ? savedLang : (browserLang.indexOf('ru') === 0 ? 'ru' : 'en');
+  applyLang(initialLang);
+})();
+</script>
+</body>
+</html>
