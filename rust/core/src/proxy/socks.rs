@@ -38,6 +38,22 @@ const MAX_UPSTREAM_ATTEMPTS: usize = 5;
 /// Ожидание появления прокси, когда пул ещё пуст.
 const WAIT_FOR_PROXY: Duration = Duration::from_secs(6);
 const DIRECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Сколько ждём первый байт цели после отправки клиентского запроса (как на
+/// прямом пути, так и через upstream-прокси), прежде чем переиграть запрос.
+/// Обычный TLS отвечает ServerHello за десятки миллисекунд; 7 s не задерживают
+/// рабочий путь, а зависший под фильтром или на плохом прокси поток не ждёт
+/// 30-секундного таймаута HTTP-клиента и получает новый upstream.
+#[cfg(not(test))]
+const FIRST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(7);
+#[cfg(test)]
+const FIRST_RESPONSE_TIMEOUT: Duration = Duration::from_millis(800);
+/// Верхняя граница на одну попытку upstream в `establish_proxy`: один
+/// зависший прокси не должен съедать весь 12-секундный бюджет и лишать
+/// соединение шанса перебрать следующие точки пула.
+#[cfg(not(test))]
+const PROXY_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const PROXY_ATTEMPT_TIMEOUT: Duration = Duration::from_millis(250);
 /// Буфер переигрывания клиентских байтов до первого ответа цели.
 const MAX_REPLAY: usize = 256 * 1024;
 /// Простой relay.
@@ -186,14 +202,16 @@ fn handle_client(
     let deadline = Instant::now() + ESTABLISH_TIMEOUT;
 
     let established: Option<(Transport, Option<Lease>)> = match route {
-        RouteDecision::Direct => establish_direct(router, &host, port, deadline, true),
+        RouteDecision::Direct => establish_direct(router, &host, port, deadline),
         RouteDecision::Proxy => match establish_proxy(router, &host, port, deadline) {
             Ok((transport, lease)) => Some((transport, Some(lease))),
             Err(error) => {
                 log::debug!("proxy: upstream to {host}:{port} failed: {error}");
-                // Последний шанс — напрямую. Если провайдер фильтрует только
-                // TLS, клиент увидит свой обычный сбой, но SOCKS не сломается.
-                establish_direct(router, &host, port, deadline, false)
+                // Для явно проксируемого домена не откатываемся напрямую:
+                // именно такой обход и создавал зависший TLS и осцилляцию
+                // политики. Клиент получит ошибку и повторит запрос, а пул
+                // успеет пересканироваться.
+                None
             }
         },
     };
@@ -206,7 +224,11 @@ fn handle_client(
     send_reply(client, 0x00)?;
     // Таймауты были нужны только на установку туннеля.
     transport.clear_timeouts();
-    relay(client, transport, lease, router, &host, port);
+    // Прямое соединение и upstream-прокси переигрываются до первого байта
+    // ответа цели: провайдерский фильтр или плохой прокси могут принять TCP,
+    // но молчать на TLS ClientHello.
+    let watch_first_response = matches!(port, 80 | 443) && !Target::new(host.clone(), port).is_local();
+    relay(client, transport, lease, router, &host, port, watch_first_response);
     Ok(())
 }
 
@@ -217,7 +239,6 @@ fn establish_direct(
     host: &str,
     port: u16,
     deadline: Instant,
-    allow_proxy_fallback: bool,
 ) -> Option<(Transport, Option<Lease>)> {
     match connect_direct(host, port, deadline) {
         Ok(socket) => {
@@ -227,9 +248,6 @@ fn establish_direct(
         Err(error) => {
             log::debug!("proxy: direct {host}:{port} failed: {error}");
             router.direct_failed(host, port);
-            if !allow_proxy_fallback {
-                return None;
-            }
             router.ensure(host, port);
             if !router.wait_for_proxy(host, port, WAIT_FOR_PROXY) {
                 return None;
@@ -288,8 +306,9 @@ fn establish_proxy(
 
         attempts += 1;
         let started = Instant::now();
+        let attempt_deadline = deadline.min(started + PROXY_ATTEMPT_TIMEOUT);
 
-        let socket = match tunnel::connect_proxy(&endpoint, deadline) {
+        let socket = match tunnel::connect_proxy(&endpoint, attempt_deadline) {
             Ok(socket) => socket,
             Err(error) => {
                 lease.failure();
@@ -299,9 +318,10 @@ fn establish_proxy(
         };
 
         // У серверного туннеля нет сторожа дедлайнов сканера, поэтому
-        // ограничиваем чтение/запись остатком бюджета: прокси, который принял
-        // TCP и молчит, не должен держать клиента вечно.
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        // ограничиваем чтение/запись остатком бюджета попытки: прокси, который
+        // принял TCP и молчит, не должен держать клиента вечно и съедать
+        // попытки на другие точки пула.
+        let remaining = attempt_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             lease.failure();
             last_error = "deadline exceeded".to_string();
@@ -310,7 +330,7 @@ fn establish_proxy(
         let _ = socket.set_read_timeout(Some(remaining));
         let _ = socket.set_write_timeout(Some(remaining));
 
-        match tunnel::open_tunnel(socket, &endpoint, protocol, &target, deadline) {
+        match tunnel::open_tunnel(socket, &endpoint, protocol, &target, attempt_deadline) {
             Ok((transport, effective)) => {
                 lease.success(started.elapsed(), effective);
                 return Ok((transport, lease));
@@ -454,249 +474,366 @@ fn send_reply(client: &mut TcpStream, code: u8) -> io::Result<()> {
 
 /// Двунаправленный relay через `poll`. Один поток на соединение, TLS
 /// верхнего слоя читается шагами.
-fn relay(
-    client: &mut TcpStream,
-    mut transport: Transport,
-    mut lease: Option<Lease>,
-    router: &dyn SocksRouter,
-    host: &str,
-    port: u16,
-) {
-    let mut replay: Vec<u8> = Vec::with_capacity(8192);
-    let mut delivered = false;
-    let mut client_open = true;
-    let mut upstream_failed = false;
-    let mut client_buffer = vec![0u8; RELAY_BUFFER];
-    let mut tunnel_buffer = vec![0u8; RELAY_BUFFER];
-    // Failover имеет смысл только для upstream-прокси. Прямое соединение
-    // нельзя «переиграть» через другой прокси: его просто закрываем.
-    let proxy_mode = lease.is_some();
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RelayRecovery {
+    Retried,
+    Failed,
+    Impossible,
+}
 
-    loop {
-        // TLS-слой мог прочитать больше одного record: остаток plaintext
-        // лежит в его буфере и не будит poll. Вычерпываем до poll.
-        match transport.pending_plaintext() {
-            Ok(pending) if pending > 0 => {
-                match transport.step_read(&mut tunnel_buffer) {
-                    Ok(ReadStep::Data(read)) => {
-                        delivered = true;
-                        replay.clear();
-                        if let Err(error) = client.write_all(&tunnel_buffer[..read]) {
-                            log::debug!("proxy: client write failed: {error}");
-                            break;
-                        }
-                        continue;
-                    }
-                    Ok(ReadStep::Pending) => continue,
-                    Ok(ReadStep::Eof) => {
-                        // Прокси закрыл соединение до первого байта цели:
-                        // клиент ничего не получил, можно переиграть запрос
-                        // через другую точку.
-                        if !delivered && proxy_mode {
-                            if let Some(lease) = lease.as_mut() {
-                                lease.failure();
-                            }
-                            match failover(router, host, port, &replay, delivered) {
-                                Some((new_transport, new_lease)) => {
-                                    transport = new_transport;
-                                    lease = new_lease;
-                                    continue;
-                                }
-                                None => upstream_failed = true,
-                            }
-                        }
-                        let _ = client.shutdown(std::net::Shutdown::Write);
-                        break;
-                    }
-                    Err(error) => {
-                        log::debug!("proxy: upstream read failed for {host}:{port}: {error}");
-                        if !proxy_mode {
-                            break;
-                        }
-                        if let Some(lease) = lease.as_mut() {
-                            lease.failure();
-                        }
-                        match failover(router, host, port, &replay, delivered) {
-                            Some((new_transport, new_lease)) => {
-                                transport = new_transport;
-                                lease = new_lease;
-                            }
-                            None => {
-                                upstream_failed = true;
-                                break;
-                            }
-                        }
-                        continue;
-                    }
+/// Состояние одного клиентского relay. Вынесено в структуру, чтобы failover
+/// из любого места цикла обновлял lifecycle transport/lease в одном методе,
+/// а не повторял одинаковый блок в каждой ветке `poll`.
+struct Relay<'a> {
+    client: &'a mut TcpStream,
+    transport: Transport,
+    lease: Option<Lease>,
+    router: &'a dyn SocksRouter,
+    host: &'a str,
+    port: u16,
+    replay: Vec<u8>,
+    delivered: bool,
+    client_open: bool,
+    upstream_failed: bool,
+    proxy_mode: bool,
+    watch_first_response: bool,
+    first_response_deadline: Option<Instant>,
+    client_buffer: Vec<u8>,
+    tunnel_buffer: Vec<u8>,
+}
+
+impl Relay<'_> {
+    /// Переиграть байты клиента через новый upstream. `Impossible` означает,
+    /// что ответ уже начал идти клиенту (или буфер слишком велик) и
+    /// произвольный TCP восстановить нельзя; `Failed` — перебор прокси не дал
+    /// живого туннеля.
+    fn try_failover(&mut self) -> RelayRecovery {
+        let direct = !self.proxy_mode;
+        if self.delivered
+            || self.replay.len() > MAX_REPLAY
+            || (direct && self.replay.is_empty())
+        {
+            return RelayRecovery::Impossible;
+        }
+
+        // Старую аренду забираем из relay: иначе её ошибка засчитается ещё
+        // раз в конце relay, а новый прокси уже выбран.
+        if let Some(mut old_lease) = self.lease.take() {
+            old_lease.failure();
+        }
+
+        let Some((new_transport, new_lease)) = failover(
+            self.router,
+            self.host,
+            self.port,
+            &self.replay,
+            self.delivered,
+            direct,
+        ) else {
+            return RelayRecovery::Failed;
+        };
+
+        self.transport = new_transport;
+        self.lease = new_lease;
+        self.proxy_mode = true;
+        // Следим за первым ответом только там, где это было нужно до
+        // failover: веб-порты/прямой путь. Внешний прокси на произвольном
+        // протоколе (SSH и т.п.) не должен получать 7-секундный watchdog.
+        self.first_response_deadline = if self.watch_first_response
+            && !self.replay.is_empty()
+        {
+            Some(Instant::now() + FIRST_RESPONSE_TIMEOUT)
+        } else {
+            None
+        };
+        RelayRecovery::Retried
+    }
+
+    /// Вернуть `true`, если соединение переиграно и цикл relay продолжается.
+    fn recover_or_fail(&mut self) -> bool {
+        match self.try_failover() {
+            RelayRecovery::Retried => true,
+            RelayRecovery::Failed => false,
+            RelayRecovery::Impossible => {
+                // Ответ уже пошёл клиенту (или буфер переполнен): переиграть
+                // TLS-состояние нельзя. Аренду и `proxy_failed` обработает
+                // завершение relay по флагу `upstream_failed`.
+                if self.proxy_mode {
+                    self.upstream_failed = true;
                 }
+                false
             }
-            Err(error) => {
-                log::debug!("proxy: upstream tls state failed for {host}:{port}: {error}");
-                upstream_failed = true;
+        }
+    }
+
+    fn mark_delivered(&mut self) {
+        self.delivered = true;
+        self.replay.clear();
+        self.watch_first_response = false;
+        self.first_response_deadline = None;
+    }
+
+    fn relay_timeout_ms(&self) -> i32 {
+        let mut timeout_ms = RELAY_IDLE_TIMEOUT.as_millis() as i32;
+        if !self.delivered
+            && self.watch_first_response
+            && let Some(deadline) = self.first_response_deadline
+        {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining_ms = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+            timeout_ms = timeout_ms.min(remaining_ms);
+        }
+        timeout_ms.max(0)
+    }
+
+    fn run(mut self) {
+        loop {
+            let response_watchdog_due = !self.delivered
+                && self.watch_first_response
+                && self
+                    .first_response_deadline
+                    .is_some_and(|deadline: Instant| deadline <= Instant::now());
+            if response_watchdog_due {
+                if self.recover_or_fail() {
+                    continue;
+                }
                 break;
             }
-            _ => {}
-        }
 
-        let mut fds = [
-            libc::pollfd {
-                fd: client.as_raw_fd(),
-                events: if client_open { libc::POLLIN as i16 } else { 0 },
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: transport.fd(),
-                events: libc::POLLIN as i16,
-                revents: 0,
-            },
-        ];
-
-        let timeout_ms = RELAY_IDLE_TIMEOUT.as_millis() as i32;
-        let result = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) };
-        if result < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            break;
-        }
-        if result == 0 {
-            // Простой: обе стороны молчат дольше 120 s.
-            break;
-        }
-
-        let client_events = fds[0].revents;
-        let tunnel_events = fds[1].revents;
-
-        if client_events & (libc::POLLERR | libc::POLLNVAL) != 0 {
-            break;
-        }
-
-        if client_open && client_events & (libc::POLLIN | libc::POLLHUP) != 0 {
-            match client.read(&mut client_buffer) {
-                Ok(0) => {
-                    client_open = false;
-                    transport.shutdown_write();
+            // TLS-слой мог прочитать больше одного record: остаток plaintext
+            // лежит в его буфере и не будит poll. Вычерпываем до poll.
+            match self.transport.pending_plaintext() {
+                Ok(pending) if pending > 0 => {
+                    match self.transport.step_read(&mut self.tunnel_buffer) {
+                        Ok(ReadStep::Data(read)) => {
+                            self.mark_delivered();
+                            if let Err(error) = self.client.write_all(&self.tunnel_buffer[..read]) {
+                                log::debug!("proxy: client write failed: {error}");
+                                break;
+                            }
+                            continue;
+                        }
+                        Ok(ReadStep::Pending) => continue,
+                        Ok(ReadStep::Eof) => {
+                            // Прокси/цель закрыли соединение до первого байта:
+                            // клиент ничего не получил, можно переиграть запрос
+                            // через прокси (в том числе с прямого пути).
+                            if !self.delivered
+                                && (self.proxy_mode || self.watch_first_response)
+                                && self.recover_or_fail()
+                            {
+                                continue;
+                            }
+                            let _ = self.client.shutdown(std::net::Shutdown::Write);
+                            break;
+                        }
+                        Err(error) => {
+                            log::debug!(
+                                "proxy: upstream read failed for {}:{}: {error}",
+                                self.host,
+                                self.port
+                            );
+                            if (self.proxy_mode || self.watch_first_response)
+                                && self.recover_or_fail()
+                            {
+                                continue;
+                            }
+                            break;
+                        }
+                    }
                 }
-                Ok(read) => {
-                    let data = &client_buffer[..read];
-                    if !delivered {
-                        if replay.len() + read <= MAX_REPLAY {
-                            replay.extend_from_slice(data);
+                Err(error) => {
+                    log::debug!(
+                        "proxy: upstream tls state failed for {}:{}: {error}",
+                        self.host,
+                        self.port
+                    );
+                    self.upstream_failed = true;
+                    break;
+                }
+                _ => {}
+            }
+
+            let mut fds = [
+                libc::pollfd {
+                    fd: self.client.as_raw_fd(),
+                    events: if self.client_open {
+                        libc::POLLIN as i16
+                    } else {
+                        0
+                    },
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.transport.fd(),
+                    events: libc::POLLIN as i16,
+                    revents: 0,
+                },
+            ];
+
+            let timeout_ms = self.relay_timeout_ms();
+            let result = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) };
+            if result < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                break;
+            }
+            if result == 0 {
+                // Простой: обе стороны молчат дольше 120 s. Если идёт ожидание
+                // первого ответа, poll мог проснуться на долю миллисекунды
+                // раньше дедлайна: пересчитываем остаток на следующем круге.
+                if !self.delivered
+                    && self.watch_first_response
+                    && self.first_response_deadline.is_some()
+                {
+                    continue;
+                }
+                break;
+            }
+
+            let client_events = fds[0].revents;
+            let tunnel_events = fds[1].revents;
+
+            if client_events & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                break;
+            }
+
+            if self.client_open && client_events & (libc::POLLIN | libc::POLLHUP) != 0 {
+                let read = match self.client.read(&mut self.client_buffer) {
+                    Ok(0) => {
+                        self.client_open = false;
+                        self.transport.shutdown_write();
+                        0
+                    }
+                    Ok(read) => read,
+                    Err(error) => {
+                        log::debug!("proxy: client read failed: {error}");
+                        break;
+                    }
+                };
+
+                if read > 0 {
+                    if !self.delivered {
+                        if self.watch_first_response && self.first_response_deadline.is_none() {
+                            self.first_response_deadline =
+                                Some(Instant::now() + FIRST_RESPONSE_TIMEOUT);
+                        }
+                        if self.replay.len() + read <= MAX_REPLAY {
+                            self.replay.extend_from_slice(&self.client_buffer[..read]);
                         } else {
                             // Слишком длинный pre-response поток: переиграть
                             // его целиком через новый прокси уже нельзя.
-                            replay.clear();
-                            delivered = true;
+                            self.mark_delivered();
                         }
                     }
-                    if let Err(error) = transport.write_all(data) {
-                        log::debug!("proxy: upstream write failed for {host}:{port}: {error}");
-                        if !proxy_mode {
-                            break;
+                    let write_failed = self
+                        .transport
+                        .write_all(&self.client_buffer[..read])
+                        .err();
+                    if let Some(error) = write_failed {
+                        log::debug!(
+                            "proxy: upstream write failed for {}:{}: {error}",
+                            self.host,
+                            self.port
+                        );
+                        if (self.proxy_mode || self.watch_first_response)
+                            && self.recover_or_fail()
+                        {
+                            continue;
                         }
-                        if let Some(lease) = lease.as_mut() {
-                            lease.failure();
-                        }
-                        match failover(router, host, port, &replay, delivered) {
-                            Some((new_transport, new_lease)) => {
-                                transport = new_transport;
-                                lease = new_lease;
-                            }
-                            None => {
-                                upstream_failed = true;
-                                break;
-                            }
-                        }
+                        break;
                     }
-                }
-                Err(error) => {
-                    log::debug!("proxy: client read failed: {error}");
-                    break;
                 }
             }
-        }
 
-        if tunnel_events & (libc::POLLERR | libc::POLLNVAL) != 0 {
-            log::debug!("proxy: upstream poll error for {host}:{port}");
-            if !proxy_mode {
+            if tunnel_events & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                log::debug!("proxy: upstream poll error for {}:{}", self.host, self.port);
+                if (self.proxy_mode || self.watch_first_response) && self.recover_or_fail() {
+                    continue;
+                }
                 break;
             }
-            if let Some(lease) = lease.as_mut() {
-                lease.failure();
-            }
-            match failover(router, host, port, &replay, delivered) {
-                Some((new_transport, new_lease)) => {
-                    transport = new_transport;
-                    lease = new_lease;
-                }
-                None => {
-                    upstream_failed = true;
-                    break;
-                }
-            }
-            continue;
-        }
 
-        if tunnel_events & (libc::POLLIN | libc::POLLHUP) != 0 {
-            match transport.step_read(&mut tunnel_buffer) {
-                Ok(ReadStep::Data(read)) => {
-                    delivered = true;
-                    replay.clear();
-                    if let Err(error) = client.write_all(&tunnel_buffer[..read]) {
-                        log::debug!("proxy: client write failed: {error}");
-                        break;
-                    }
-                }
-                Ok(ReadStep::Pending) => {}
-                Ok(ReadStep::Eof) => {
-                    if !delivered && proxy_mode {
-                        if let Some(lease) = lease.as_mut() {
-                            lease.failure();
-                        }
-                        match failover(router, host, port, &replay, delivered) {
-                            Some((new_transport, new_lease)) => {
-                                transport = new_transport;
-                                lease = new_lease;
-                                continue;
-                            }
-                            None => upstream_failed = true,
-                        }
-                    }
-                    // Цель/прокси закрыли поток: отдаём клиенту FIN, данные
-                    // уже записаны выше.
-                    let _ = client.shutdown(std::net::Shutdown::Write);
-                    break;
-                }
-                Err(error) => {
-                    log::debug!("proxy: upstream read failed for {host}:{port}: {error}");
-                    if !proxy_mode {
-                        break;
-                    }
-                    if let Some(lease) = lease.as_mut() {
-                        lease.failure();
-                    }
-                    match failover(router, host, port, &replay, delivered) {
-                        Some((new_transport, new_lease)) => {
-                            transport = new_transport;
-                            lease = new_lease;
-                        }
-                        None => {
-                            upstream_failed = true;
+            if tunnel_events & (libc::POLLIN | libc::POLLHUP) != 0 {
+                match self.transport.step_read(&mut self.tunnel_buffer) {
+                    Ok(ReadStep::Data(read)) => {
+                        self.mark_delivered();
+                        if let Err(error) = self.client.write_all(&self.tunnel_buffer[..read]) {
+                            log::debug!("proxy: client write failed: {error}");
                             break;
                         }
                     }
+                    Ok(ReadStep::Pending) => {}
+                    Ok(ReadStep::Eof) => {
+                        if !self.delivered
+                            && (self.proxy_mode || self.watch_first_response)
+                            && self.recover_or_fail()
+                        {
+                            continue;
+                        }
+                        // Цель/прокси закрыли поток: отдаём клиенту FIN, данные
+                        // уже записаны выше.
+                        let _ = self.client.shutdown(std::net::Shutdown::Write);
+                        break;
+                    }
+                    Err(error) => {
+                        log::debug!(
+                            "proxy: upstream read failed for {}:{}: {error}",
+                            self.host,
+                            self.port
+                        );
+                        if (self.proxy_mode || self.watch_first_response)
+                            && self.recover_or_fail()
+                        {
+                            continue;
+                        }
+                        break;
+                    }
                 }
             }
         }
-    }
 
-    if upstream_failed {
-        if let Some(lease) = lease.as_mut() {
-            lease.failure();
+        if self.upstream_failed {
+            if let Some(lease) = self.lease.as_mut() {
+                lease.failure();
+            }
+            self.router.proxy_failed(self.host, self.port);
         }
-        router.proxy_failed(host, port);
     }
+}
+
+/// Двунаправленный relay через `poll`. Один поток на соединение, TLS
+/// верхнего слоя читается шагами.
+fn relay(
+    client: &mut TcpStream,
+    transport: Transport,
+    lease: Option<Lease>,
+    router: &dyn SocksRouter,
+    host: &str,
+    port: u16,
+    watch_first_response: bool,
+) {
+    let proxy_mode = lease.is_some();
+    Relay {
+        client,
+        transport,
+        lease,
+        router,
+        host,
+        port,
+        replay: Vec::with_capacity(8192),
+        delivered: false,
+        client_open: true,
+        upstream_failed: false,
+        proxy_mode,
+        watch_first_response,
+        first_response_deadline: None,
+        client_buffer: vec![0u8; RELAY_BUFFER],
+        tunnel_buffer: vec![0u8; RELAY_BUFFER],
+    }
+    .run();
 }
 
 /// Переустановить туннель до первой порции данных от цели и переиграть
@@ -707,12 +844,25 @@ fn failover(
     port: u16,
     replay: &[u8],
     delivered: bool,
+    direct: bool,
 ) -> Option<(Transport, Option<Lease>)> {
-    if delivered || replay.len() > MAX_REPLAY {
+    if delivered || replay.len() > MAX_REPLAY || (direct && replay.is_empty()) {
         return None;
     }
+    if direct {
+        // Прямой путь не отдал ни байта ответа: помечаем домен проблемным,
+        // запускаем автопоиск и переигрываем уже отправленные клиентом байты.
+        router.direct_failed(host, port);
+    }
 
-    let deadline = Instant::now() + ESTABLISH_TIMEOUT / 2;
+    // Прямому пути нужен запас на сканер (около 3.5 s), прокси-путь обычно
+    // переключается на другой upstream сразу.
+    let budget = if direct {
+        ESTABLISH_TIMEOUT
+    } else {
+        ESTABLISH_TIMEOUT / 2
+    };
+    let deadline = Instant::now() + budget;
     match establish_proxy(router, host, port, deadline) {
         Ok((mut transport, mut lease)) => {
             if let Err(error) = transport.write_all(replay) {
@@ -812,6 +962,15 @@ mod tests {
         Close,
         /// Ответить на CONNECT и отразить 4 байта клиента.
         Echo,
+        /// Ответить на CONNECT, принять запрос и молчать: прокси жив на
+        /// этапе установки, но не проводит данные к цели.
+        Silent,
+        /// Ответить на CONNECT, принять запрос, подождать 900 ms и вернуть
+        /// его: проверка, что watchdog первого ответа не срабатывает на
+        /// не-веб-портах после failover.
+        DelayedEcho,
+        /// Принять TCP и молчать уже на SOCKS-greeting: connect/read stall.
+        GreetingHang,
     }
 
     fn spawn_fake_socks(mode: FakeMode) -> std::net::SocketAddr {
@@ -819,6 +978,12 @@ mod tests {
         let address = listener.local_addr().expect("fake addr");
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("fake accept");
+            if matches!(mode, FakeMode::GreetingHang) {
+                // Держим TCP открытым, но не отвечаем на SOCKS greeting:
+                // установка обязана уложиться в PROXY_ATTEMPT_TIMEOUT.
+                std::thread::sleep(Duration::from_secs(5));
+                return;
+            }
             let mut header = [0u8; 2];
             stream.read_exact(&mut header).expect("greeting");
             let mut methods = vec![0u8; header[1] as usize];
@@ -855,6 +1020,19 @@ mod tests {
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
+                FakeMode::Silent => {
+                    let mut payload = [0u8; 4];
+                    let _ = stream.read_exact(&mut payload);
+                    std::thread::sleep(Duration::from_secs(5));
+                }
+                FakeMode::DelayedEcho => {
+                    let mut payload = [0u8; 4];
+                    if stream.read_exact(&mut payload).is_ok() {
+                        std::thread::sleep(Duration::from_millis(900));
+                        let _ = stream.write_all(&payload);
+                    }
+                }
+                FakeMode::GreetingHang => unreachable!("handled before greeting"),
             }
         });
         address
@@ -958,6 +1136,265 @@ mod tests {
         let mut reply = [0u8; 10];
         client.read_exact(&mut reply).expect("reply");
         assert_eq!(reply[1], 0x07);
+
+        server.stop();
+    }
+
+    struct DirectFailoverRouter {
+        pool: Arc<super::super::pool::ProxyPool>,
+        failed: AtomicBool,
+    }
+
+    impl SocksRouter for DirectFailoverRouter {
+        fn decide(&self, _host: &str, _port: u16) -> RouteDecision {
+            RouteDecision::Direct
+        }
+        fn ensure(&self, _host: &str, _port: u16) {}
+        fn wait_for_proxy(&self, _host: &str, _port: u16, _max: Duration) -> bool {
+            true
+        }
+        fn lease(&self, host: &str) -> Option<Lease> {
+            self.pool.select(host)
+        }
+        fn direct_connected(&self, _host: &str, _port: u16) {}
+        fn direct_failed(&self, _host: &str, _port: u16) {
+            self.failed.store(true, Ordering::Release);
+        }
+        fn proxy_failed(&self, _host: &str, _port: u16) {}
+    }
+
+    /// Провайдер принял прямой TCP, но молчит на TLS ClientHello. Relay обязан
+    /// не ждать таймаута HTTP-клиента, а переиграть уже отправленные байты
+    /// через прокси и пометить домен проблемным.
+    #[test]
+    fn direct_relay_failover_replays_client_bytes_through_proxy() {
+        use super::super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+        use super::super::pool::ProxyPool;
+
+        let silent = TcpListener::bind(("127.0.0.1", 0)).expect("silent bind");
+        let silent_addr = silent.local_addr().expect("silent addr");
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+        let target_thread = std::thread::spawn(move || {
+            let (mut stream, _) = silent.accept().expect("silent accept");
+            let mut buffer = [0u8; 16];
+            let _ = stream.read(&mut buffer);
+            let _ = hold_rx.recv_timeout(Duration::from_secs(2));
+        });
+
+        let proxy_addr = spawn_fake_socks(FakeMode::Echo);
+        let pool = ProxyPool::new(None);
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), proxy_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(50),
+            },
+            "127.0.0.1",
+        );
+        let router = Arc::new(DirectFailoverRouter {
+            pool,
+            failed: AtomicBool::new(false),
+        });
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("client pair bind");
+        let mut client = TcpStream::connect(listener.local_addr().expect("pair addr"))
+            .expect("client pair connect");
+        let (mut relay_client, _) = listener.accept().expect("relay side accept");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("client timeout");
+
+        let target_socket = TcpStream::connect(silent_addr).expect("direct target connect");
+        let router_for_thread = router.clone();
+        let relay_thread = std::thread::spawn(move || {
+            relay(
+                &mut relay_client,
+                Transport::plain(target_socket),
+                None,
+                router_for_thread.as_ref(),
+                "127.0.0.1",
+                80,
+                true,
+            );
+        });
+
+        client.write_all(b"ping").expect("client payload");
+        let mut echoed = [0u8; 4];
+        client
+            .read_exact(&mut echoed)
+            .expect("failover replay echo");
+        assert_eq!(&echoed, b"ping");
+        assert!(
+            router.failed.load(Ordering::Acquire),
+            "прямой сбой обязан пометить домен проблемным"
+        );
+
+        drop(hold_tx);
+        relay_thread.join().expect("relay thread");
+        target_thread.join().expect("target thread");
+    }
+
+    /// Прокси установил туннель, но после ClientHello молчит. Relay обязан
+    /// сработать по первому-response watchdog, пометить точку в пуле и
+    /// переиграть байты через второй прокси, не дожидаясь 30 s таймаута ureq.
+    #[test]
+    fn proxy_relay_failover_after_silent_first_response() {
+        use super::super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+        use super::super::pool::ProxyPool;
+
+        let silent_addr = spawn_fake_socks(FakeMode::Silent);
+        let echo_addr = spawn_fake_socks(FakeMode::Echo);
+        let pool = ProxyPool::new(None);
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), silent_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(50),
+            },
+            "127.0.0.1",
+        );
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), echo_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(100),
+            },
+            "127.0.0.1",
+        );
+
+        let router = Arc::new(PoolRouter { pool });
+        let server = SocksServer::start(0, router).expect("start socks");
+        let mut client = TcpStream::connect(server.addr()).expect("connect socks");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+
+        client.write_all(&[0x05, 0x01, 0x00]).expect("greeting");
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).expect("method");
+        let host = b"cdn2.steamgriddb.com";
+        let mut request = vec![0x05, 0x01, 0x00, 0x03, host.len() as u8];
+        request.extend_from_slice(host);
+        request.extend_from_slice(&443u16.to_be_bytes());
+        client.write_all(&request).expect("request");
+        let mut reply = [0u8; 10];
+        client.read_exact(&mut reply).expect("connect reply");
+        assert_eq!(reply[1], 0x00);
+
+        let started = Instant::now();
+        client.write_all(b"ping").expect("payload");
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).expect("failover echo");
+        assert_eq!(&echoed, b"ping");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "failover не должен ждать 30-секундный таймаут клиента"
+        );
+
+        server.stop();
+    }
+
+    /// Первый прокси принял TCP и завис на SOCKS greeting. Одна попытка
+    /// ограничена PROXY_ATTEMPT_TIMEOUT, поэтому соединение перебирает
+    /// следующую точку пула, а не получает general SOCKS failure.
+    #[test]
+    fn establish_proxy_skips_stalled_proxy_attempt() {
+        use super::super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+        use super::super::pool::ProxyPool;
+
+        let stalled_addr = spawn_fake_socks(FakeMode::GreetingHang);
+        let echo_addr = spawn_fake_socks(FakeMode::Echo);
+        let pool = ProxyPool::new(None);
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), stalled_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(10),
+            },
+            "127.0.0.1",
+        );
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), echo_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(100),
+            },
+            "127.0.0.1",
+        );
+
+        let router = Arc::new(PoolRouter { pool });
+        let server = SocksServer::start(0, router).expect("start socks");
+        let mut client = TcpStream::connect(server.addr()).expect("connect socks");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+
+        client.write_all(&[0x05, 0x01, 0x00]).expect("greeting");
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).expect("method");
+        client.write_all(&[0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0, 80])
+            .expect("request");
+        let mut reply = [0u8; 10];
+        client.read_exact(&mut reply).expect("connect reply");
+        assert_eq!(reply[1], 0x00);
+
+        client.write_all(b"ping").expect("payload");
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).expect("echo through second proxy");
+        assert_eq!(&echoed, b"ping");
+
+        server.stop();
+    }
+    /// После failover внешнего прокси на произвольном порту (не 80/443)
+    /// watchdog первого ответа не должен включаться: иначе медленный, но
+    /// живой протокол (SSH и т.п.) получал бы 7-секундный обрыв и лишний
+    /// перебор прокси.
+    #[test]
+    fn proxy_failover_keeps_non_web_without_first_response_watchdog() {
+        use super::super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+        use super::super::pool::ProxyPool;
+
+        let dead_addr = spawn_fake_socks(FakeMode::Close);
+        let slow_addr = spawn_fake_socks(FakeMode::DelayedEcho);
+        let pool = ProxyPool::new(None);
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), dead_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(10),
+            },
+            "127.0.0.1",
+        );
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), slow_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(100),
+            },
+            "127.0.0.1",
+        );
+
+        let router = Arc::new(PoolRouter { pool });
+        let server = SocksServer::start(0, router).expect("start socks");
+        let mut client = TcpStream::connect(server.addr()).expect("connect socks");
+        client
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .expect("timeout");
+
+        client.write_all(&[0x05, 0x01, 0x00]).expect("greeting");
+        let mut method = [0u8; 2];
+        client.read_exact(&mut method).expect("method");
+        client
+            .write_all(&[0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1, 0, 22])
+            .expect("request");
+        let mut reply = [0u8; 10];
+        client.read_exact(&mut reply).expect("connect reply");
+        assert_eq!(reply[1], 0x00);
+
+        client.write_all(b"ping").expect("payload");
+        let mut echoed = [0u8; 4];
+        client.read_exact(&mut echoed).expect("delayed non-web echo");
+        assert_eq!(&echoed, b"ping");
 
         server.stop();
     }

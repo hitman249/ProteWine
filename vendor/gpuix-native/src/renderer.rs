@@ -195,6 +195,12 @@ thread_local! {
 const SELECTION_SCROLL_TICK_MS: u64 = 24;
 const SELECTION_SCROLL_EDGE_PX: f32 = 36.0;
 const SELECTION_SCROLL_MAX_STEP_PX: f32 = 24.0;
+/// Частота повторного представления уже собранной сцены для волнового фона
+/// (~30 fps) и редкий опрос (250 ms), пока окно не в фокусе или свёрнуто.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const BACKGROUND_TICK_MS: u64 = 33;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+const BACKGROUND_IDLE_TICK_MS: u64 = 250;
 
 /// Базовое логическое разрешение интерфейса ProteWine: окно по умолчанию
 /// 1280x720 (`WINDOW_WIDTH`/`WINDOW_HEIGHT` в `src/setup.ts`). На экранах
@@ -2181,6 +2187,10 @@ pub struct GpuixView {
     /// maximized, не переводим в fullscreen, пока оно не побывало оконным:
     /// иначе `--fullscreen` и авто-вход могли сработать дважды.
     auto_fullscreen_ready: bool,
+    /// Нативные часы анимированного фона: представляют готовую сцену повторно
+    /// без полного `GpuixView::render` и Svelte-обновлений.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    background_ticker: Option<gpui::Task<()>>,
 }
 
 #[derive(Default)]
@@ -2517,6 +2527,8 @@ impl GpuixView {
             reported_window_active: None,
             reported_window_minimized: None,
             auto_fullscreen_ready: false,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            background_ticker: None,
         }
     }
 
@@ -3815,7 +3827,38 @@ impl gpui::Render for GpuixView {
             let reduce_motion = cx.reduce_motion();
             let paused = !active || !hardware_gpu || reduce_motion;
             let animate = active && hardware_gpu && !reduce_motion;
-            crate::background::wave_background(paused, animate)
+            if animate && self.background_ticker.is_none() {
+                self.background_ticker = Some(window.spawn(cx, async move |cx| {
+                    let mut delay_ms: u64 = BACKGROUND_TICK_MS;
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        match cx.update(|window, app| {
+                            let animate = window.is_window_active()
+                                && !window.is_window_minimized()
+                                && !app.reduce_motion()
+                                && window
+                                    .gpu_specs()
+                                    .is_some_and(|specs| !specs.is_software_emulated);
+                            if animate {
+                                window.request_present_cached_frame();
+                            }
+                            animate
+                        }) {
+                            Ok(animate) => {
+                                delay_ms = if animate {
+                                    BACKGROUND_TICK_MS
+                                } else {
+                                    BACKGROUND_IDLE_TICK_MS
+                                };
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                }));
+            }
+            crate::background::wave_background(paused)
         };
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         let background: gpui::AnyElement = gpui::Empty.into_any_element();

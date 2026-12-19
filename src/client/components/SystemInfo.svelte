@@ -194,7 +194,9 @@
 
   /**
    * Прокси-подсистема: `off` — не запущена, `active` — есть живой upstream,
-   * `scanning` — идёт автопоиск, `idle` — сервер жив, рабочих точек нет.
+   * `scanning` — идёт автопоиск, `queued` — цель ждёт сканер, `idle` — сервер
+   * жив, рабочих точек нет. `idle · N blocked` показывает, что проблемные
+   * домены уже отмечены, а не что прокси «просто простаивает».
    * Живой статус обновляется отдельно от тяжёлого снимка CPU/GPU: автопоиск
    * запускается из нативного транспорта картинок без события в JS.
    */
@@ -211,7 +213,18 @@
       return `active · ${proxy.upstreams} upstream${1 === proxy.upstreams ? '' : 's'}`;
     }
 
-    return proxy.discovery.startsWith('scanning') ? `scanning · ${proxy.blockedDomains} blocked` : 'idle';
+    const discovery: string = proxy.discovery || '';
+    const blocked: string = `${proxy.blockedDomains} blocked`;
+
+    if (discovery.startsWith('scanning')) {
+      return `scanning · ${blocked}`;
+    }
+
+    if (discovery.startsWith('queued')) {
+      return `queued · ${blocked}`;
+    }
+
+    return proxy.blockedDomains > 0 ? `idle · ${blocked}` : 'idle';
   }
 
   const proxy_state: SystemInfoType['proxy'] | undefined = $derived(live_proxy || system_info.data?.proxy);

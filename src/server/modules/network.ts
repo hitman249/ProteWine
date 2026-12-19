@@ -90,15 +90,19 @@ export default class Network extends AbstractModule {
     }
 
     if (!await core.net.isConnected()) {
-      // Провайдер может резать пробные TCP-адреса, но пускать HTTPS через
-      // прокси. Если прокси-подсистема жива — считаем сеть доступной.
-      let proxyReady: boolean = false;
+      // Провайдер может резать пробные TCP-адреса, но пускать настоящие
+      // запросы. Живой локальный SOCKS5 получает запрос и сам запускает
+      // автопоиск при фильтре, поэтому его `running` достаточно; требовать
+      // уже найденный upstream нельзя — на старте пул ещё пуст.
+      let proxyAlive: boolean = false;
       try {
-        proxyReady = await this.isProxyActive();
+        if (this.proxy) {
+          proxyAlive = (await this.proxy.getStatus()).running;
+        }
       } catch (error: unknown) {
         console.warn('[network] proxy status failed:', Utils.formatError(error));
       }
-      if (!proxyReady) {
+      if (!proxyAlive) {
         throw new Error('offline');
       }
     }

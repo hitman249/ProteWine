@@ -1,6 +1,5 @@
 <script lang="ts">
   import Icon from '../icons/Icon.svelte';
-  import {focus_glow} from '../../modules/pulse.svelte.ts';
   import Image from '../../models/image.ts';
 
   let {
@@ -55,7 +54,8 @@
    * `transform: scale(...)` масштабировал бы саму тень.
    */
   const GLOW_BLUR: number = 5;
-  const GLOW_MIN_ALPHA: number = 0.1;
+  /** Базовая альфа ореола: пульсацию 0→1→0 ведёт нативный GPU-фактор. */
+  const GLOW_BASE_ALPHA: number = 1.0;
 
   const natural_width: number = $derived(
     image && image.width > 0 && image.height > 0 ? image.width : ICON_HEIGHT
@@ -75,16 +75,17 @@
   const border_width: number = $derived(ICON_SCALE);
   const border_radius: number = $derived(2 * ICON_SCALE);
 
-  const glow_alpha: number = $derived(active ? GLOW_MIN_ALPHA + (1 - GLOW_MIN_ALPHA) * focus_glow() : 0);
+  const glow_alpha: number = $derived(active ? GLOW_BASE_ALPHA : 0);
   const glow_radius: number = $derived(GLOW_BLUR * ICON_SCALE);
   const footer_opacity: number = $derived(Math.max(percent / 100, 0.3));
   /**
    * Пропы свечения передаются спредом: типы npm-пакета `gpuix-svelte/html`
    * не знают о пропах img-ореола, они есть только в вендоренном адаптере.
    */
-  const glow_props: Record<string, number> = $derived({
+  const glow_props: Record<string, number | boolean> = $derived({
     glowRadius: glow_radius,
     glowAlpha: glow_alpha,
+    glowPulse: active,
   });
 </script>
 

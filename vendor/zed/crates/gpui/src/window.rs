@@ -1290,6 +1290,9 @@ pub struct Window {
     /// Окно свёрнуто. В отличие от `active`, это пауза отрисовки, а не фокус.
     minimized: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    /// Запрос представить последнюю сцену повторно без полной перерисовки
+    /// (анимация волнового фона двигает только GPU-uniform времени).
+    cached_present_requested: Rc<Cell<bool>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -1538,6 +1541,7 @@ impl Window {
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let minimized = Rc::new(Cell::new(platform_window.is_minimized()));
         let needs_present = Rc::new(Cell::new(false));
+        let cached_present_requested = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
         let last_frame_time = Rc::new(Cell::new(None));
@@ -1652,6 +1656,7 @@ impl Window {
             let active = active.clone();
             let minimized = minimized.clone();
             let needs_present = needs_present.clone();
+            let cached_present_requested = cached_present_requested.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -1686,6 +1691,7 @@ impl Window {
                 let is_minimized = minimized.get();
                 let must_present =
                     request_frame_options.require_presentation || needs_present.get();
+                let cached_present = cached_present_requested.replace(false);
                 if is_minimized && !must_present {
                     return;
                 }
@@ -1772,9 +1778,9 @@ impl Window {
                             })
                             .log_err();
                     })
-                } else if needs_present {
+                } else if needs_present || cached_present {
                     handle
-                        .update(&mut cx, |_, window, _| window.present())
+                        .update(&mut cx, |_, window, _| window.present_cached_frame())
                         .log_err();
                 }
 
@@ -2009,6 +2015,7 @@ impl Window {
             hovered,
             minimized,
             needs_present,
+            cached_present_requested,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3351,6 +3358,18 @@ impl Window {
         self.present();
     }
 
+    /// Попросить платформу представить последнюю сцену повторно, не
+    /// помечая view dirty и не пересобирая дерево элементов.
+    ///
+    /// Нужно нативным часам фонового шейдера: каждый тик меняет только
+    /// GPU-uniform времени в `record_frame`, поэтому полный `draw(cx)` с
+    /// обходом retained-tree и Svelte-мутациями не требуется.
+    pub fn request_present_cached_frame(&self) {
+        self.cached_present_requested.set(true);
+        self.platform_window.schedule_frame();
+        self.invalidator.wake_platform();
+    }
+
     /// Presents the most recently drawn frame if it hasn't been presented yet.
     ///
     /// Benchmarks drive drawing synchronously rather than through a platform
@@ -3995,7 +4014,13 @@ impl Window {
     fn insert_primitive(&mut self, primitive: impl Into<crate::Primitive>) {
         self.next_frame
             .scene
-            .insert_transformed_primitive(primitive, self.current_transform());
+            .insert_transformed_primitive(primitive, self.current_transform(), false);
+    }
+
+    fn insert_pulsed_primitive(&mut self, primitive: impl Into<crate::Primitive>) {
+        self.next_frame
+            .scene
+            .insert_transformed_primitive(primitive, self.current_transform(), true);
     }
 
     /// Updates the global element offset relative to the current offset. This is used to implement
@@ -4128,6 +4153,159 @@ impl Window {
     pub fn get_asset<A: Asset>(&mut self, source: &A::Source, cx: &mut App) -> Option<A::Output> {
         let (task, _) = cx.fetch_asset::<A>(source);
         task.now_or_never()
+    }
+
+    /// Вариант `use_asset` для `Result`-ассетов: ошибка не остаётся в кэше
+    /// навсегда, а повторяется с экспоненциальной паузой. Иначе один
+    /// транспортный сбой картинки (`img: load failed`) не лечится ни
+    /// повторным открытием галереи, ни перезапуском загрузки в рантайме.
+    pub fn use_asset_result<A, T, E>(
+        &mut self,
+        source: &A::Source,
+        cx: &mut App,
+    ) -> Option<Result<T, E>>
+    where
+        A: Asset<Output = Result<T, E>>,
+        T: Clone + Send + 'static,
+        E: Clone + Send + 'static,
+    {
+        const BASE_RETRY_MS: u64 = 2_000;
+        const MAX_RETRY_MS: u64 = 15_000;
+        const MAX_BACKOFF_SHIFT: u32 = 3;
+
+        let asset_id = (TypeId::of::<A>(), crate::hash(source));
+        let (task, is_first) = cx.fetch_asset::<A>(source);
+        let Some(result) = task.clone().now_or_never() else {
+            if is_first {
+                self.notify_when_asset_ready::<A>(task, cx);
+            }
+            return None;
+        };
+
+        if result.is_ok() {
+            cx.asset_failures.remove(&asset_id);
+            return Some(result);
+        }
+
+        // Часы executor'а: в production это системное время, в тестах —
+        // управляемые часы планировщика, поэтому backoff и таймер совпадают.
+        let now = cx.background_executor().now();
+        let previous = cx.asset_failures.get(&asset_id).copied();
+        let retry_in_flight = previous.is_some_and(|failure| failure.retry_in_flight);
+        if let Some(failure) = previous
+            && !retry_in_flight
+            && now < failure.retry_at
+        {
+            return Some(result);
+        }
+
+        let failures = if retry_in_flight {
+            previous.map_or(1u32, |failure| failure.failures.saturating_add(1))
+        } else {
+            1
+        };
+        let retry_delay_ms = BASE_RETRY_MS
+            .saturating_mul(1u64 << failures.saturating_sub(1).min(MAX_BACKOFF_SHIFT))
+            .min(MAX_RETRY_MS);
+        let retry_at = now + Duration::from_millis(retry_delay_ms);
+
+        if previous.is_none() || retry_in_flight {
+            cx.asset_failures.insert(
+                asset_id,
+                crate::app::AssetFailure {
+                    failures,
+                    retry_at,
+                    retry_in_flight: false,
+                },
+            );
+            self.schedule_asset_retry(retry_at, cx);
+            return Some(result);
+        }
+
+        // Пауза истекла: убираем закэшированную ошибку и сразу начинаем
+        // новую загрузку с тем же источником.
+        cx.forget_asset_task(asset_id);
+        cx.asset_failures.insert(
+            asset_id,
+            crate::app::AssetFailure {
+                failures: previous.map_or(0, |failure| failure.failures),
+                retry_at: now,
+                retry_in_flight: true,
+            },
+        );
+        let next_failures = previous.map_or(1, |failure| failure.failures.saturating_add(1));
+        let next_retry_ms = BASE_RETRY_MS
+            .saturating_mul(1u64 << next_failures.saturating_sub(1).min(MAX_BACKOFF_SHIFT))
+            .min(MAX_RETRY_MS);
+        let next_retry_at = now + Duration::from_millis(next_retry_ms);
+        let (retry_task, retry_first) = cx.fetch_asset::<A>(source);
+        match retry_task.clone().now_or_never() {
+            Some(retry_result) => {
+                if retry_result.is_ok() {
+                    cx.asset_failures.remove(&asset_id);
+                } else {
+                    cx.asset_failures.insert(
+                        asset_id,
+                        crate::app::AssetFailure {
+                            failures: next_failures,
+                            retry_at: next_retry_at,
+                            retry_in_flight: false,
+                        },
+                    );
+                    self.schedule_asset_retry(next_retry_at, cx);
+                }
+                Some(retry_result)
+            }
+            None => {
+                if retry_first {
+                    self.notify_when_asset_ready::<A>(retry_task, cx);
+                }
+                None
+            }
+        }
+    }
+
+    /// Разбудить view в момент истечения backoff, чтобы повторная загрузка
+    /// началась без действия пользователя и без 32-мс таймера перерисовки.
+    fn schedule_asset_retry(&mut self, retry_at: Instant, cx: &mut App) {
+        let delay = retry_at.saturating_duration_since(cx.background_executor().now());
+        let entity_id = self.rendered_entity_stack.last().copied();
+        self.spawn(cx, async move |cx| {
+            cx.background_executor.timer(delay).await;
+            cx.on_next_frame(move |window, cx| match entity_id {
+                Some(entity_id) => cx.notify(entity_id),
+                None => {
+                    window.refresh();
+                    cx.refresh_windows();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn notify_when_asset_ready<A: Asset>(
+        &mut self,
+        task: futures::future::Shared<Task<A::Output>>,
+        cx: &mut App,
+    ) {
+        // Во время отрисовки уведомляем конкретный view; вне её (тесты или
+        // вызов до первого кадра) достаточно разбудить все окна.
+        let entity_id = self.rendered_entity_stack.last().copied();
+        self.spawn(cx, {
+            let task = task.clone();
+            async move |cx| {
+                task.await;
+
+                cx.on_next_frame(move |window, cx| match entity_id {
+                    Some(entity_id) => cx.notify(entity_id),
+                    None => {
+                        window.refresh();
+                        cx.refresh_windows();
+                    }
+                });
+            }
+        })
+        .detach();
     }
     /// Obtain the current element offset. This method should only be called during the
     /// prepaint phase of element drawing.
@@ -4422,7 +4600,7 @@ impl Window {
                 continue;
             }
             let shadow_bounds = (bounds + shadow.offset).dilate(shadow.spread_radius);
-            self.insert_primitive(Shadow {
+            let primitive = Shadow {
                 order: 0,
                 blur_radius: shadow.blur_radius.scale(scale_factor),
                 bounds: self.cover_bounds(shadow_bounds),
@@ -4433,7 +4611,12 @@ impl Window {
                 element_corner_radii,
                 inset: 0,
                 pad: 0,
-            });
+            };
+            if shadow.pulse {
+                self.insert_pulsed_primitive(primitive);
+            } else {
+                self.insert_primitive(primitive);
+            }
         }
     }
 
@@ -4961,6 +5144,7 @@ impl Window {
             frame_index,
             grayscale,
             false,
+            false,
         )
     }
 
@@ -4982,6 +5166,31 @@ impl Window {
             frame_index,
             grayscale,
             true,
+            false,
+        )
+    }
+
+    /// Нарисовать картинку, альфа которой домножается нативным pulse-фактором
+    /// GPU-рендерера (пульсация ореолов без пересборки дерева из JS).
+    pub(crate) fn paint_image_pulsed(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+        nearest_neighbor: bool,
+    ) -> Result<()> {
+        self.paint_image_with_sampling(
+            bounds,
+            image_bounds,
+            corner_radii,
+            data,
+            frame_index,
+            grayscale,
+            nearest_neighbor,
+            true,
         )
     }
 
@@ -4994,6 +5203,7 @@ impl Window {
         frame_index: usize,
         grayscale: bool,
         nearest_neighbor: bool,
+        pulse: bool,
     ) -> Result<()> {
         self.invalidator.debug_assert_paint();
 
@@ -5071,7 +5281,7 @@ impl Window {
             .scale(self.scale_factor());
         let opacity = self.element_opacity();
 
-        self.insert_primitive(PolychromeSprite {
+        let sprite = PolychromeSprite {
             order: 0,
             nearest_neighbor: nearest_neighbor.into(),
             grayscale: grayscale.into(),
@@ -5080,7 +5290,12 @@ impl Window {
             corner_radii,
             tile: sub_tile,
             opacity,
-        });
+        };
+        if pulse {
+            self.insert_pulsed_primitive(sprite);
+        } else {
+            self.insert_primitive(sprite);
+        }
         Ok(())
     }
 
@@ -7766,6 +7981,246 @@ mod tests {
         assert!(
             test_window.frame_wake_count() > baseline,
             "scheduling a next-frame callback in an idle window must wake the frame source"
+        );
+    }
+
+    /// Ошибка ассета не должна навсегда застревать в `loading_assets`:
+    /// после экспоненциальной паузы загрузка повторяется, а успех очищает
+    /// состояние ошибки (повторное открытие галереи снова качает картинки).
+    #[gpui::test]
+    fn test_failed_asset_is_retried_after_backoff(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static LOADS: AtomicU32 = AtomicU32::new(0);
+
+        struct RetryAsset;
+
+        impl crate::Asset for RetryAsset {
+            type Source = u64;
+            type Output = Result<u32, &'static str>;
+
+            fn load(
+                source: Self::Source,
+                _cx: &mut crate::App,
+            ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+                let attempt = LOADS.fetch_add(1, Ordering::AcqRel);
+                async move {
+                    if attempt == 0 {
+                        Err("first attempt fails")
+                    } else {
+                        Ok(source as u32)
+                    }
+                }
+            }
+        }
+
+        let window = cx.add_window(|_, _| EmptyView);
+        let first = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&7, cx)
+            })
+            .unwrap();
+        assert!(first.is_none(), "первая загрузка ещё выполняется");
+        cx.run_until_parked();
+
+        let failed = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&7, cx)
+            })
+            .unwrap();
+        assert!(matches!(failed, Some(Err("first attempt fails"))));
+        assert_eq!(LOADS.load(Ordering::Acquire), 1);
+
+        // Во время паузы закэшированная ошибка отдаётся без нового запроса.
+        let still_failed = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&7, cx)
+            })
+            .unwrap();
+        assert!(matches!(still_failed, Some(Err(_))));
+        assert_eq!(LOADS.load(Ordering::Acquire), 1);
+
+        // Сдвигаем дедлайн повтора в прошлое вместо реального ожидания 2 s.
+        cx.update(|cx| {
+            for failure in cx.asset_failures.values_mut() {
+                failure.retry_at = scheduler::Instant::now() - std::time::Duration::from_secs(1);
+            }
+        });
+        let pending = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&7, cx)
+            })
+            .unwrap();
+        assert!(pending.is_none(), "повторная загрузка запущена");
+        cx.run_until_parked();
+
+        let recovered = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&7, cx)
+            })
+            .unwrap();
+        assert!(matches!(recovered, Some(Ok(7))));
+        assert_eq!(LOADS.load(Ordering::Acquire), 2);
+        cx.update(|cx| {
+            assert!(
+                cx.asset_failures.is_empty(),
+                "успех очищает состояние ошибки"
+            );
+        });
+    }
+
+    /// Backoff-таймер сам будит кадр: после истечения паузы view получает
+    /// уведомление и перерисовывается для повторной загрузки, даже если
+    /// пользователь ничего не нажимал и 32-мс таймера пульсации больше нет.
+    #[gpui::test]
+    fn test_failed_asset_backoff_timer_wakes_view(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static RETRY_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+        struct RetryAsset;
+
+        impl crate::Asset for RetryAsset {
+            type Source = u64;
+            type Output = Result<u32, &'static str>;
+
+            fn load(
+                source: Self::Source,
+                _cx: &mut crate::App,
+            ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+                let attempt = RETRY_LOADS.fetch_add(1, Ordering::AcqRel);
+                async move {
+                    if attempt == 0 {
+                        Err("temporary failure")
+                    } else {
+                        Ok(source as u32)
+                    }
+                }
+            }
+        }
+
+        struct CountRenders(Rc<Cell<usize>>);
+
+        impl Render for CountRenders {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                div()
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let renders = renders.clone();
+            move |_, _| CountRenders(renders)
+        });
+        let test_window = cx.test_window(window.into());
+        window
+            .update(cx, |_, window, cx| window.set_active_for_tests(true, cx))
+            .unwrap();
+
+        // Первая загрузка завершается ошибкой, но ещё не успевает
+        // записать паузу до отрисовки.
+        let first = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&9, cx)
+            })
+            .unwrap();
+        assert!(first.is_none());
+        cx.run_until_parked();
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+
+        let failed = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&9, cx)
+            })
+            .unwrap();
+        assert!(matches!(failed, Some(Err("temporary failure"))));
+        let renders_before = renders.get();
+
+        // Истекает пауза 2 s: timer-задача планирует on_next_frame; кадр
+        // исполняет callback, уведомляет view и перерисовывает его.
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+        assert!(
+            renders.get() > renders_before,
+            "backoff-таймер обязан разбудить кадр и перерисовать view"
+        );
+
+        let retry = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&9, cx)
+            })
+            .unwrap();
+        assert!(retry.is_none(), "после паузы запущена повторная загрузка");
+        assert_eq!(RETRY_LOADS.load(Ordering::Acquire), 2);
+        cx.run_until_parked();
+        let recovered = window
+            .update(cx, |_, window, cx| {
+                window.use_asset_result::<RetryAsset, u32, &'static str>(&9, cx)
+            })
+            .unwrap();
+        assert!(matches!(recovered, Some(Ok(9))));
+    }
+
+    /// Анимация фона просит представить уже собранную сцену: платформа
+    /// получает кадр, а `Render::render` (полный обход retained-tree) не
+    /// вызывается. Это и есть оптимизация CPU для Breathe и остальных шейдеров.
+    #[gpui::test]
+    fn test_cached_present_skips_view_render(cx: &mut TestAppContext) {
+        struct CountRenders(Rc<Cell<usize>>);
+
+        impl Render for CountRenders {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                div()
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let renders = renders.clone();
+            move |_, _| CountRenders(renders)
+        });
+        let test_window = cx.test_window(window.into());
+        assert_eq!(renders.get(), 1, "первый кадр строится один раз");
+        let draws_before = test_window.draw_count();
+        let wakes_before = test_window.frame_wake_count();
+
+        window
+            .update(cx, |_, window, _| window.request_present_cached_frame())
+            .unwrap();
+        assert!(
+            test_window.frame_wake_count() > wakes_before,
+            "запрос cached present будит платформу"
+        );
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+
+        assert_eq!(
+            renders.get(),
+            1,
+            "cached present не должен заново строить дерево элементов"
+        );
+        assert_eq!(
+            test_window.draw_count(),
+            draws_before + 1,
+            "cached present передаёт сцену платформе один раз"
+        );
+
+        test_window.simulate_frame_request(RequestFrameOptions::default());
+        assert_eq!(
+            test_window.draw_count(),
+            draws_before + 1,
+            "без нового запроса idle-кадр ничего не представляет"
         );
     }
 

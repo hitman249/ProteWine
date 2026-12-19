@@ -5,24 +5,23 @@
 //! (Vulkan или OpenGL ES). Кадры лишь обновляют uniform с временем, поэтому
 //! стоимость кадра — один draw call на полноэкранный треугольник.
 //!
-//! Анимацию двигает `AnimationExt`. Фон замирает, когда окно не в фокусе,
-//! когда включён `reduce_motion` и на программном растеризаторе
-//! (`llvmpipe`/`lavapipe`): тогда шейдер получает `paused` и не продвигает
-//! свою фазу, а кадры из-за фона больше не запрашиваются.
+//! Кадры фона запрашивает нативный тикер `GpuixView` через
+//! `Window::request_present_cached_frame`: он представляет уже собранную
+//! сцену без полного обхода retained-tree и Svelte-мутаций. Фон замирает,
+//! когда окно не в фокусе, когда включён `reduce_motion` и на программном
+//! растеризаторе (`llvmpipe`/`lavapipe`): тогда шейдер получает `paused` и
+//! не продвигает свою фазу, а кадры из-за фона больше не запрашиваются.
 //!
-//! При запуске выбирается один случайный вариант из `WaveShader::ALL`, если
-//! приложение не передало сохранённый вариант в `WindowOptions.background`.
+//! Приложение передаёт сохранённый вариант из `settings.json` (по умолчанию
+//! Breathe) через `WindowOptions.background`; только явный выбор Random
+//! оставляет вариант пустым, и тогда выбирается случайный из `WaveShader::ALL`.
 //! Активный вариант хранится в `AtomicU8` (а не в `OnceLock`), поэтому его
 //! можно переключить в рантайме — настройка Background применяет выбранный
 //! фон сразу, не пересоздавая окно.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
 
-use gpui::{
-    Animation, AnimationExt as _, AnyElement, Hsla, IntoElement, Styled, WaveBackground, WaveShader,
-    canvas, rgb,
-};
+use gpui::{canvas, rgb, Hsla, IntoElement, Styled, WaveBackground, WaveShader};
 
 /// Значение «вариант ещё не выбран». Первый кадр (или явный вызов
 /// `set_background_shader`) фиксирует вариант до конца жизни процесса.
@@ -144,33 +143,15 @@ fn background_params(paused: bool) -> WaveBackground {
 /// Полноэкранная процедурная поверхность под всем деревом элементов.
 ///
 /// `paused` замораживает фазу (нет фокуса, reduce-motion, программный GPU).
-/// `animate` включает таймер кадров фона; при `false` поверхность рисуется
-/// только тогда, когда кадр уже запрошен чем-то другим, и не создаёт
-/// собственный поток перерисовок.
-pub(crate) fn wave_background(paused: bool, animate: bool) -> impl IntoElement {
+/// Когда фон анимируется на аппаратном GPU, `GpuixView` запускает нативный
+/// тикер, который повторно представляет уже готовую сцену.
+pub(crate) fn wave_background(paused: bool) -> impl IntoElement {
     let params: WaveBackground = background_params(paused);
 
-    let surface: AnyElement = canvas(
+    canvas(
         |_, _, _| (),
         move |bounds, _, window, _| window.paint_wave_background(bounds, params),
     )
     .absolute()
     .size_full()
-    .into_any_element();
-
-    if !animate {
-        return surface;
-    }
-
-    // `AnimationElement` сам планирует кадры, поэтому фон не зависит от
-    // таймеров бизнес-логики и продолжает двигаться в простое.
-    surface
-        .with_animation(
-            "__gpuix_wave_background",
-            Animation::new(Duration::from_secs(1))
-                .repeat()
-                .with_max_fps(30.0),
-            |element, _| element,
-        )
-        .into_any_element()
 }

@@ -50,6 +50,11 @@ pub struct Scene {
     pub subpixel_sprites: Vec<SubpixelSprite>,
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
+    /// Индексы теней/спрайтов, чья альфа домножается нативным pulse-фактором
+    /// при каждой записи кадра. Отдельные векторы не меняют POD-раскладку
+    /// GPU-структур и не требуют правок WGSL.
+    pub pulse_shadows: Vec<usize>,
+    pub pulse_sprites: Vec<usize>,
 }
 
 #[expect(missing_docs)]
@@ -66,6 +71,8 @@ impl Scene {
         self.subpixel_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+        self.pulse_shadows.clear();
+        self.pulse_sprites.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -85,13 +92,18 @@ impl Scene {
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
-        self.insert_transformed_primitive(primitive, TransformationMatrix::unit());
+        self.insert_transformed_primitive(primitive, TransformationMatrix::unit(), false);
+    }
+
+    pub(crate) fn insert_pulsed_primitive(&mut self, primitive: impl Into<Primitive>) {
+        self.insert_transformed_primitive(primitive, TransformationMatrix::unit(), true);
     }
 
     pub(crate) fn insert_transformed_primitive(
         &mut self,
         primitive: impl Into<Primitive>,
         transform: TransformationMatrix,
+        pulse: bool,
     ) {
         let mut primitive = primitive.into().transform(transform);
         let clipped_bounds = primitive
@@ -110,7 +122,11 @@ impl Scene {
         match &mut primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
+                let index = self.shadows.len();
                 self.shadows.push(*shadow);
+                if pulse {
+                    self.pulse_shadows.push(index);
+                }
             }
             Primitive::Quad(quad) => {
                 quad.order = order;
@@ -135,21 +151,33 @@ impl Scene {
             }
             Primitive::PolychromeSprite(sprite) => {
                 sprite.order = order;
+                let index = self.polychrome_sprites.len();
                 self.polychrome_sprites.push(*sprite);
+                if pulse {
+                    self.pulse_sprites.push(index);
+                }
             }
             Primitive::Surface(surface) => {
                 surface.order = order;
                 self.surfaces.push(surface.clone());
             }
         }
-        self.paint_operations
-            .push(PaintOperation::Primitive(primitive));
+        self.paint_operations.push(PaintOperation::Primitive {
+            primitive,
+            pulse,
+        });
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
-                PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::Primitive { primitive, pulse } => {
+                    if *pulse {
+                        self.insert_pulsed_primitive(primitive.clone());
+                    } else {
+                        self.insert_primitive(primitive.clone());
+                    }
+                }
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
@@ -157,7 +185,9 @@ impl Scene {
     }
 
     pub fn finish(&mut self) {
-        self.shadows.sort_by_key(|shadow| shadow.order);
+        sort_with_pulses(&mut self.shadows, &mut self.pulse_shadows, |shadow| {
+            shadow.order
+        });
         self.quads.sort_by_key(|quad| quad.order);
         self.paths.sort_by_key(|path| path.order);
         self.underlines.sort_by_key(|underline| underline.order);
@@ -165,8 +195,11 @@ impl Scene {
             .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
         self.subpixel_sprites
             .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
-        self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.tile_id));
+        sort_with_pulses(
+            &mut self.polychrome_sprites,
+            &mut self.pulse_sprites,
+            |sprite| (sprite.order, sprite.tile.tile_id),
+        );
         self.surfaces.sort_by_key(|surface| surface.order);
     }
 
@@ -220,9 +253,38 @@ pub(crate) enum PrimitiveKind {
 }
 
 pub(crate) enum PaintOperation {
-    Primitive(Primitive),
+    Primitive { primitive: Primitive, pulse: bool },
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+}
+
+/// Стабильная сортировка с пересчётом индексов пульсирующих примитивов:
+/// после `finish` индексы должны указывать на те же элементы в GPU-массивах.
+fn sort_with_pulses<T: Copy, K: Ord>(
+    items: &mut Vec<T>,
+    pulse_indices: &mut Vec<usize>,
+    key: impl Fn(&T) -> K,
+) {
+    let previous = std::mem::take(pulse_indices);
+    if previous.is_empty() {
+        items.sort_by_key(key);
+        return;
+    }
+
+    let mut marked = vec![false; items.len()];
+    for index in previous {
+        if let Some(slot) = marked.get_mut(index) {
+            *slot = true;
+        }
+    }
+    let mut indexed: Vec<(usize, T)> = std::mem::take(items).into_iter().enumerate().collect();
+    indexed.sort_by_key(|(_, item)| key(item));
+    for (new_index, (old_index, item)) in indexed.into_iter().enumerate() {
+        if marked.get(old_index).copied().unwrap_or(false) {
+            pulse_indices.push(new_index);
+        }
+        items.push(item);
+    }
 }
 
 #[derive(Clone)]
@@ -1323,7 +1385,7 @@ mod tests {
         };
 
         let mut scene = Scene::default();
-        scene.insert_transformed_primitive(sprite, transform);
+        scene.insert_transformed_primitive(sprite, transform, false);
 
         assert_eq!(scene.monochrome_sprites.len(), 1);
 
@@ -1349,7 +1411,7 @@ mod tests {
         };
 
         let mut scene = Scene::default();
-        scene.insert_transformed_primitive(sprite, transform);
+        scene.insert_transformed_primitive(sprite, transform, false);
 
         assert_eq!(scene.subpixel_sprites.len(), 1);
 
@@ -1359,6 +1421,20 @@ mod tests {
 
         assert_eq!(sprite.bounds, test_subpixel_sprite().bounds);
         assert_eq!(sprite.transformation, transform);
+    }
+
+    #[test]
+    fn sort_with_pulses_remaps_indices_stably() {
+        let mut items = vec![(2u32, 'a'), (1, 'b'), (2, 'c'), (1, 'd')];
+        let mut pulses = vec![0usize, 2];
+        sort_with_pulses(&mut items, &mut pulses, |item| item.0);
+
+        assert_eq!(
+            items,
+            vec![(1, 'b'), (1, 'd'), (2, 'a'), (2, 'c')],
+            "равные order сохраняют исходный порядок"
+        );
+        assert_eq!(pulses, vec![2, 3], "индексы пересчитаны после сортировки");
     }
 
     fn test_quad() -> Quad {

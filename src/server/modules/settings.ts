@@ -198,14 +198,16 @@ export default class Settings extends AbstractModule {
   }
 
   /**
-   * Активный вариант фона окна. Старое имя или битое значение из
-   * settings.json не должно ломать запуск: неизвестный вариант равен RANDOM.
+   * Активный вариант фона окна. По умолчанию — Breathe. Старое имя или
+   * битое значение из settings.json не должно ломать запуск: неизвестный
+   * вариант тоже равен Breathe. Явно сохранённый RANDOM остаётся случайным
+   * выбором на каждый запуск.
    */
   public getBackground(): Backgrounds {
-    const value: string | boolean = this.get('background', Backgrounds.RANDOM);
+    const value: string | boolean = this.get('background', Backgrounds.BREATHE);
     const known: string[] = Object.values(Backgrounds);
 
-    return known.includes(value as string) ? value as Backgrounds : Backgrounds.RANDOM;
+    return known.includes(value as string) ? value as Backgrounds : Backgrounds.BREATHE;
   }
 
   public isPulse(): boolean {
@@ -296,7 +298,7 @@ export default class Settings extends AbstractModule {
   public getDefaultConfig(): SettingsType {
     return {
       windowsVersion: 'win10',  // Windows version (win11, win10, win7, winxp, win2k),
-      background: Backgrounds.RANDOM,  // Случайный шейдер фона при каждом запуске
+      background: Backgrounds.BREATHE, // Breathe по умолчанию; Random — явный выбор
       info: true,              // Блок информации о системе в правом верхнем углу
       autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
       menuSounds: true,        // Звуковые эффекты при навигации по меню

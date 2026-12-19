@@ -736,6 +736,10 @@ pub struct App {
 
     // assets
     pub(crate) loading_assets: FxHashMap<(TypeId, u64), Box<dyn Any>>,
+    /// Backoff для ассетов, загрузка которых завершилась ошибкой. Без этого
+    /// `Shared<Task<Result<...>>>` навсегда оставался в `loading_assets` и
+    /// повторное открытие галереи показывало `img: load failed` до перезапуска.
+    pub(crate) asset_failures: FxHashMap<(TypeId, u64), AssetFailure>,
     asset_source: Arc<dyn AssetSource>,
     pub(crate) svg_renderer: SvgRenderer,
     http_client: Arc<dyn HttpClient>,
@@ -783,6 +787,15 @@ pub struct App {
     _ref_counts: Arc<RwLock<EntityRefCounts>>,
 }
 
+/// Состояние повторной попытки для ассета с ошибкой.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AssetFailure {
+    pub(crate) failures: u32,
+    pub(crate) retry_at: Instant,
+    /// Повторная задача уже запущена; ошибка завершит её и увеличит backoff.
+    pub(crate) retry_in_flight: bool,
+}
+
 impl App {
     #[allow(clippy::new_ret_no_self)]
     pub(crate) fn new_app(
@@ -826,6 +839,7 @@ impl App {
                 foreground_journal,
                 svg_renderer: SvgRenderer::new(asset_source.clone()),
                 loading_assets: Default::default(),
+                asset_failures: Default::default(),
                 asset_source,
                 http_client,
                 globals_by_type: Default::default(),
@@ -2695,9 +2709,15 @@ impl App {
         self.prompt_builder = Some(PromptBuilder::Default);
     }
 
-    /// Remove an asset from GPUI's cache
+    /// Remove an asset from GPUI's cache, including its retry backoff.
     pub fn remove_asset<A: Asset>(&mut self, source: &A::Source) {
         let asset_id = (TypeId::of::<A>(), hash(source));
+        self.loading_assets.remove(&asset_id);
+        self.asset_failures.remove(&asset_id);
+    }
+
+    /// Удалить только закэшированную задачу, сохранив состояние backoff.
+    pub(crate) fn forget_asset_task(&mut self, asset_id: (TypeId, u64)) {
         self.loading_assets.remove(&asset_id);
     }
 

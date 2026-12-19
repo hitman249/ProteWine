@@ -814,23 +814,31 @@ impl Service {
     }
 
     /// Маршрут для произвольного TCP-соединения (в том числе WebSocket-CM).
-    /// Пользовательский внешний прокси ведёт все порты; найденный пул
-    /// проверяется только на веб-портах 80/443.
+    /// Пользовательский внешний прокси ведёт все порты; найденный пул и
+    /// его ожидание работают только на веб-портах 80/443.
+    ///
+    /// Заблокированный домен всегда идёт через локальный SOCKS5, даже если
+    /// пул ещё пуст: сервер сам запустит автопоиск и дождётся upstream'а.
+    /// Раньше условие `verified_count > 0` отправляло такой запрос напрямую,
+    /// а успешный прямой ответ снимал домен с чёрного списка — блокировка
+    /// осциллировала и сканер не запускался (`idle`).
     pub fn route_host(host: &str, port: u16) -> Route {
+        let Some(service) = super::current_service() else {
+            return Route::Direct;
+        };
+        service.route_for_host(host, port)
+    }
+
+    /// Instance-вариант `route_host`: нужен тестам и локальному SOCKS5.
+    pub fn route_for_host(&self, host: &str, port: u16) -> Route {
         let target = Target::new(host.to_string(), port);
         if target.is_local() {
             return Route::Direct;
         }
-        let Some(service) = super::current_service() else {
-            return Route::Direct;
-        };
-        if service.pool.external_active() {
+        if self.pool.external_active() {
             return Route::Proxy;
         }
-        if matches!(port, 80 | 443)
-            && service.policy.is_blocked(&target.host)
-            && service.pool.verified_count(&target.host) > 0
-        {
+        if matches!(port, 80 | 443) && self.policy.is_blocked(&target.host) {
             return Route::Proxy;
         }
         Route::Direct
@@ -1165,6 +1173,32 @@ mod tests {
             "SSH не должен уходить в веб-прокси"
         );
         assert_eq!(service.decide("nas.lan", 443), RouteDecision::Direct);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_domain_routes_to_proxy_before_pool_is_ready() {
+        let dir =
+            std::env::temp_dir().join(format!("pw-service-route-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let service = Service::create(Options {
+            dir: Some(dir.to_string_lossy().to_string()),
+            ..Options::default()
+        });
+        service.policy.mark_blocked("cdn2.steamgriddb.com");
+        assert_eq!(service.pool.verified_count("cdn2.steamgriddb.com"), 0);
+
+        assert_eq!(
+            service.route_for_host("cdn2.steamgriddb.com", 443),
+            Route::Proxy,
+            "заблокированный домен должен идти в локальный SOCKS5 без ожидания пула"
+        );
+        assert_eq!(
+            service.route_for_host("cdn2.steamgriddb.com", 22),
+            Route::Direct,
+            "не-веб-порт остаётся прямым"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

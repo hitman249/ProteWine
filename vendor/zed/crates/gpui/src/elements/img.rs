@@ -194,6 +194,8 @@ pub struct Img {
     source: ImageSource,
     style: ImageStyle,
     image_cache: Option<AnyImageCache>,
+    /// Домножать альфу спрайта нативным pulse-фактором GPU-рендерера.
+    pulse_opacity: bool,
 }
 
 /// Create a new image element.
@@ -204,6 +206,7 @@ pub fn img(source: impl Into<ImageSource>) -> Img {
         source: source.into(),
         style: ImageStyle::default(),
         image_cache: None,
+        pulse_opacity: false,
     }
 }
 
@@ -232,6 +235,12 @@ impl Img {
             image_cache: Some(image_cache.clone().into()),
             ..self
         }
+    }
+
+    /// Включить нативную пульсацию прозрачности изображения.
+    pub fn pulse_opacity(mut self, pulse: bool) -> Self {
+        self.pulse_opacity = pulse;
+        self
     }
 }
 
@@ -502,16 +511,30 @@ impl Element for Img {
                         .object_fit
                         .get_bounds(bounds, data.size(layout_state.frame_index));
                     let corner_radii = style.corner_radii.to_pixels(window.rem_size());
-                    window
-                        .paint_image(
-                            bounds,
-                            new_bounds,
-                            corner_radii,
-                            data,
-                            layout_state.frame_index,
-                            self.style.grayscale,
-                        )
-                        .log_err();
+                    if self.pulse_opacity {
+                        window
+                            .paint_image_pulsed(
+                                bounds,
+                                new_bounds,
+                                corner_radii,
+                                data,
+                                layout_state.frame_index,
+                                self.style.grayscale,
+                                false,
+                            )
+                            .log_err();
+                    } else {
+                        window
+                            .paint_image(
+                                bounds,
+                                new_bounds,
+                                corner_radii,
+                                data,
+                                layout_state.frame_index,
+                                self.style.grayscale,
+                            )
+                            .log_err();
+                    }
                 } else if let Some(replacement) = &mut layout_state.replacement {
                     replacement.paint(window, cx);
                 }
@@ -554,7 +577,7 @@ impl ImageSource {
                 if let Some(cache) = cache {
                     cache.load(resource, window, cx)
                 } else {
-                    window.use_asset::<ImgResourceLoader>(resource, cx)
+                    window.use_asset_result::<ImgResourceLoader, _, _>(resource, cx)
                 }
             }
             ImageSource::Custom(loading_fn) => loading_fn(window, cx),
@@ -574,7 +597,10 @@ impl ImageSource {
                 if let Some(cache) = cache {
                     cache.load(resource, window, cx)
                 } else {
-                    window.get_asset::<ImgResourceLoader>(resource, cx)
+                    // В paint ошибка уже показана fallback из request_layout:
+                    // use_asset_result не перезапускает загрузку, пока
+                    // действует пауза повтора.
+                    window.use_asset_result::<ImgResourceLoader, _, _>(resource, cx)
                 }
             }
             ImageSource::Custom(loading_fn) => loading_fn(window, cx),

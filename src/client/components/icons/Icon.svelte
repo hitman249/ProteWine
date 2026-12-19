@@ -1,7 +1,6 @@
 ﻿<script lang="ts">
-  import {onDestroy, untrack} from 'svelte';
+  import {onDestroy} from 'svelte';
   import {ICONS, type IconAsset} from './icons.ts';
-  import {focus_glow} from '../../modules/pulse.svelte.ts';
   import Animate from '../../modules/animate.ts';
   import {css_ease} from '../../modules/easing.ts';
 
@@ -116,8 +115,8 @@
    */
   let glow_kind: GlowKind = $state<GlowKind>(GLOW_ACTIVE);
   let glow_level: number = $state(0);
-  /** Пульс в момент снятия `focused`: во время затухания он замирает. */
-  let exit_pulse: number = $state(1);
+  /** Средняя фаза затухания после снятия `focused`: пульс считает GPU. */
+  const EXIT_PULSE_FACTOR: number = 0.55;
 
   $effect.pre((): void => {
     if (status === 'active' || status === 'focused') {
@@ -126,24 +125,12 @@
     }
   });
 
-  $effect.pre((): void => {
-    if (status !== 'normal') {
-      return;
-    }
-
-    // `untrack` обязателен: иначе эффект перезапускался бы на каждый тик
-    // пульсации и затухание шло бы с живой фазой вместо замороженной.
-    exit_pulse = glow_kind === 'focused' ? untrack(focus_glow) : 1;
-  });
-
   const glow_focused: boolean = $derived(glow_kind === GLOW_FOCUSED);
   /** `blur radius` теней: 4px у активного пункта, 6px у фокуса. */
   const glow_radius: number = $derived(glow_focused ? 6 : 4);
   const glow_layer_count: number = $derived(glow_focused ? 3 : 2);
   const glow_alpha: number = $derived.by((): number => {
-    const pulse_factor: number = status === 'normal'
-      ? exit_pulse
-      : glow_focused ? focus_glow() : 1;
+    const pulse_factor: number = status === 'normal' ? EXIT_PULSE_FACTOR : 1;
     const alpha: number = 0.5 * glow_level * glow_presence * pulse_factor;
 
     return alpha <= 0.001 ? 0 : alpha;
@@ -153,11 +140,13 @@
    * Свойства размытия передаются спредом: `<svg>` — встроенный GPUI-элемент,
    * и типы npm-пакета `gpuix-svelte/html` не знают о пропах свечения (они есть
    * только в вендоренном адаптере, которым собирается приложение).
+   * `glowPulse` включает нативную GPU-пульсацию фокусного ореола.
    */
-  const glow_props: Record<string, number> = $derived({
+  const glow_props: Record<string, number | boolean> = $derived({
     glowRadius: glow_radius,
     glowAlpha: glow_alpha,
     glowLayer: glow_layer_count,
+    glowPulse: status === 'focused',
   });
 
   /**

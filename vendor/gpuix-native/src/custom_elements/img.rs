@@ -97,6 +97,9 @@ pub struct ImgElement {
     /// Альфа единственного слоя ореола (0..1). Эталонный keyframes меняет
     /// только её: 0.1 → 1 → 0.1.
     glow_alpha: f32,
+    /// Домножать альфу ореола нативным pulse-фактором GPU-рендерера вместо
+    /// 32-мс обновлений Svelte (пульсация без пересборки дерева).
+    glow_pulse: bool,
 }
 
 impl ImgElement {
@@ -235,9 +238,12 @@ impl CustomElement for ImgElement {
             let color: gpui::Hsla = gpui::rgba(0xffffffff)
                 .opacity(self.glow_alpha.clamp(0.0, 1.0))
                 .into();
-            let shadow = gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), color)
+            let mut shadow = gpui::BoxShadow::new(gpui::px(0.0), gpui::px(0.0), color)
                 .blur_radius(gpui::px(self.glow_radius))
                 .spread_radius(gpui::px(0.0));
+            if self.glow_pulse {
+                shadow = shadow.pulse();
+            }
             el = el.shadow(vec![shadow]);
         }
 
@@ -272,12 +278,22 @@ impl CustomElement for ImgElement {
             "glowalpha" | "glowAlpha" => {
                 self.glow_alpha = prop_number(&value).unwrap_or(0.0).clamp(0.0, 1.0);
             }
+            "glowpulse" | "glowPulse" => {
+                self.glow_pulse = prop_bool(&value);
+            }
             _ => {}
         }
     }
 
     fn supported_props(&self) -> &'static [&'static str] {
-        &["src", "objectFit", "alt", "glowRadius", "glowAlpha"]
+        &[
+            "src",
+            "objectFit",
+            "alt",
+            "glowRadius",
+            "glowAlpha",
+            "glowPulse",
+        ]
     }
 
     fn supported_events(&self) -> &'static [&'static str] {
@@ -474,6 +490,8 @@ pub struct SvgElement {
     source: String,
     glow: BlurParams,
     shadow: BlurParams,
+    /// Нативная пульсация слоёв свечения (фокус меню).
+    glow_pulse: bool,
     glow_cache: Option<BlurCache>,
     shadow_cache: Option<BlurCache>,
     /// Размытые копии, ждущие `window.drop_image` (нет окна в `set_prop`).
@@ -488,6 +506,7 @@ impl std::fmt::Debug for SvgElement {
             .field("source_len", &self.source.len())
             .field("glow", &self.glow)
             .field("shadow", &self.shadow)
+            .field("glow_pulse", &self.glow_pulse)
             .field("glow_cached", &self.glow_cache.is_some())
             .field("shadow_cached", &self.shadow_cache.is_some())
             .finish()
@@ -562,14 +581,14 @@ impl SvgElement {
             let black: gpui::Rgba = gpui::rgb(0x000000).into();
             let sigma_scale = tuning_scale("PROTEWINE_SHADOW_SIGMA", SHADOW_SIGMA_SCALE);
             if let Some((image, pad)) = blurred_image(&mut self.shadow_cache, bytes, black, &self.shadow, sigma_scale, width_px, height_px, window, cx) {
-                wrapper = blur_layers(wrapper, image, width_px, height_px, pad, &self.shadow, shadow_opacity(&self.shadow));
+                wrapper = blur_layers(wrapper, image, width_px, height_px, pad, &self.shadow, shadow_opacity(&self.shadow), false);
             }
         }
 
         if self.glow.alpha > 0.001 && self.glow.radius > 0.0 && self.glow.layers > 0 {
             let sigma_scale = tuning_scale("PROTEWINE_GLOW_SIGMA", GLOW_SIGMA_SCALE);
             if let Some((image, pad)) = blurred_image(&mut self.glow_cache, bytes, tint, &self.glow, sigma_scale, width_px, height_px, window, cx) {
-                wrapper = blur_layers(wrapper, image, width_px, height_px, pad, &self.glow, glow_opacity(&self.glow));
+                wrapper = blur_layers(wrapper, image, width_px, height_px, pad, &self.glow, glow_opacity(&self.glow), self.glow_pulse);
             }
         }
 
@@ -607,6 +626,7 @@ fn blur_layers<E: gpui::ParentElement>(
     pad_px: f32,
     params: &BlurParams,
     opacity: f32,
+    pulse: bool,
 ) -> E {
     use gpui::prelude::*;
 
@@ -623,7 +643,8 @@ fn blur_layers<E: gpui::ParentElement>(
                 .top(gpui::px(top))
                 .w(gpui::px(width_px as f32 + 2.0 * pad_px))
                 .h(gpui::px(height_px as f32 + 2.0 * pad_px))
-                .opacity(opacity),
+                .opacity(opacity)
+                .pulse_opacity(pulse),
         );
     }
 
@@ -777,6 +798,14 @@ fn prop_number(value: &serde_json::Value) -> Option<f32> {
         .as_f64()
         .map(|number| number as f32)
         .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f32>().ok()))
+}
+
+/// Булевы пропы из JS приходят как bool или 0/1.
+fn prop_bool(value: &serde_json::Value) -> bool {
+    value
+        .as_bool()
+        .or_else(|| prop_number(value).map(|number| number != 0.0))
+        .unwrap_or(false)
 }
 
 /// Гауссово ядро радиусом `pad`. `sigma` приходит уже с поправкой профиля
@@ -980,6 +1009,9 @@ impl CustomElement for SvgElement {
             "glowalpha" | "glowAlpha" => {
                 self.glow.alpha = prop_number(&value).unwrap_or(0.0).clamp(0.0, 1.0);
             }
+            "glowpulse" | "glowPulse" => {
+                self.glow_pulse = prop_bool(&value);
+            }
             "glowlayer" | "glowLayer" | "glowLayers" => {
                 self.glow.layers = prop_number(&value).unwrap_or(0.0).round().clamp(0.0, 4.0) as u8;
             }
@@ -1008,6 +1040,7 @@ impl CustomElement for SvgElement {
             "source",
             "glowRadius",
             "glowAlpha",
+            "glowPulse",
             "glowLayer",
             "shadowRadius",
             "shadowAlpha",

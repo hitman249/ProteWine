@@ -2,8 +2,8 @@ use crate::{CompositorGpuHint, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, Point, PrimitiveBatch,
-    ScaledPixels, Scene, Size, get_gamma_correction_ratios,
+    AtlasTextureId, Background, Bounds, DevicePixels, GpuSpecs, Path, Point, PolychromeSprite,
+    PrimitiveBatch, ScaledPixels, Scene, Shadow, Size, get_gamma_correction_ratios,
 };
 use log::warn;
 #[cfg(not(target_family = "wasm"))]
@@ -305,6 +305,29 @@ struct WaveCache {
     globals_bind_group: wgpu::BindGroup,
 }
 
+/// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1)`) — та же кривая, что
+/// `css_ease` в клиенте, чтобы нативная пульсация совпадала с эталоном.
+fn pulse_ease(t: f32) -> f32 {
+    let sample = |p: f32, a: f32, b: f32| -> f32 {
+        let c = 3.0 * a;
+        let bb = 3.0 * (b - a) - c;
+        let aa = 1.0 - c - bb;
+        ((aa * p + bb) * p + c) * p
+    };
+    let (x1, y1, x2, y2) = (0.25_f32, 0.1_f32, 0.25_f32, 1.0_f32);
+    let mut low = 0.0_f32;
+    let mut high = 1.0_f32;
+    for _ in 0..20 {
+        let middle = (low + high) / 2.0;
+        if sample(middle, x1, x2) < t {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    sample((low + high) / 2.0, y1, y2).clamp(0.0, 1.0)
+}
+
 /// HSLA-цвет в те же sRGB-компоненты, которые GPUI пишет в unorm-таргет.
 fn rgba_components(color: gpui::Hsla) -> [f32; 4] {
     let rgba = gpui::Rgba::from(color);
@@ -479,6 +502,16 @@ pub struct WgpuRenderer {
     wave_elapsed: f32,
     wave_last_draw: web_time::Instant,
     wave_paused: bool,
+    /// Фаза нативной пульсации ореолов (0..1 за 1.2 s). Часы идут, пока
+    /// аппаратный фон активен и не на паузе; на программном GPU и в паузе
+    /// остаётся средняя неподвижная фаза, поэтому ореол видим, но кадры не
+    /// форсируются.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pulse_phase: f32,
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pulse_last_draw: Option<web_time::Instant>,
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pulse_factor: f32,
 }
 
 impl WgpuRenderer {
@@ -921,6 +954,12 @@ impl WgpuRenderer {
             wave_elapsed: 0.0,
             wave_last_draw: web_time::Instant::now(),
             wave_paused: false,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            pulse_phase: 0.16,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            pulse_last_draw: None,
+            #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+            pulse_factor: 0.55,
         })
     }
 
@@ -1945,9 +1984,18 @@ impl WgpuRenderer {
     }
 
     fn record_frame(&mut self, scene: &Scene, frame_view: &wgpu::TextureView) -> Result<()> {
+        // Часы фона и пульсации идут только на кадрах с `paused = false`;
+        // пауза фокуса и программный GPU замораживают текущую фазу.
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let wave_time = self.advance_wave_clock(scene);
+        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+        let pulse_factor = self.advance_pulse_clock(scene);
+        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+        let pulse_factor: f32 = 1.0;
+
         let mut instance_offset = 0;
         let instance_bindings = self
-            .write_instances(scene, &mut instance_offset)
+            .write_instances(scene, pulse_factor, &mut instance_offset)
             .with_context(|| {
                 format!(
                     "scene too large: {} paths, {} shadows, {} quads, {} underlines, {} monochrome sprites, {} subpixel sprites, {} polychrome sprites",
@@ -1960,11 +2008,6 @@ impl WgpuRenderer {
                     scene.polychrome_sprites.len(),
                 )
             })?;
-
-        // Часы фона двигаются только на кадрах с `paused = false`; пауза
-        // фокуса и программный GPU замораживают текущую фазу.
-        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        let wave_time = self.advance_wave_clock(scene);
 
         // Компилируем pipeline ровно того варианта, который выбрало
         // приложение, до начала render pass; остальные шейдеры не трогаем.
@@ -2302,6 +2345,37 @@ impl WgpuRenderer {
         Some(self.wave_elapsed)
     }
 
+    /// Часы фокуса: та же CSS-пульсация 0→1→0 за 1.2 s, что раньше считал
+    /// 32-мс JS-таймер. Идут только вместе с аппаратным фоном, поэтому не
+    /// требуют отдельных кадров и не пересобирают retained-tree.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn advance_pulse_clock(&mut self, scene: &Scene) -> f32 {
+        const PULSE_PERIOD_SECS: f32 = 1.2;
+
+        let animating = scene
+            .surfaces
+            .iter()
+            .any(|surface| surface.wave.is_some_and(|wave| !wave.paused));
+        let now = web_time::Instant::now();
+        if animating {
+            if let Some(last_draw) = self.pulse_last_draw {
+                let delta = now.duration_since(last_draw).as_secs_f32();
+                self.pulse_phase = (self.pulse_phase + delta / PULSE_PERIOD_SECS).fract();
+                let triangle = if self.pulse_phase <= 0.5 {
+                    self.pulse_phase / 0.5
+                } else {
+                    (1.0 - self.pulse_phase) / 0.5
+                };
+                self.pulse_factor = pulse_ease(triangle);
+            }
+            self.pulse_last_draw = Some(now);
+        } else {
+            self.pulse_last_draw = None;
+        }
+
+        self.pulse_factor
+    }
+
     /// Программный растеризатор: вычислить волновой шейдер один раз и
     /// положить результат в текстуру. Дальше кадры сэмплируют её, поэтому
     /// анимации фона нет и шейдер не исполняется каждый кадр.
@@ -2460,8 +2534,40 @@ impl WgpuRenderer {
     fn write_instances(
         &mut self,
         scene: &Scene,
+        pulse_factor: f32,
         instance_offset: &mut u64,
     ) -> Result<InstanceBindings> {
+        // Копируем только при наличии пульсирующих примитивов: обычно это
+        // единицы элементов, а остальные кадры пишутся без аллокаций.
+        let pulsed_shadows: Option<Vec<Shadow>> = if scene.pulse_shadows.is_empty() {
+            None
+        } else {
+            let mut shadows = scene.shadows.clone();
+            for index in &scene.pulse_shadows {
+                if let Some(shadow) = shadows.get_mut(*index) {
+                    shadow.color = shadow.color.opacity(pulse_factor);
+                }
+            }
+            Some(shadows)
+        };
+        let shadows = pulsed_shadows.as_deref().unwrap_or(&scene.shadows);
+
+        let pulsed_sprites: Option<Vec<PolychromeSprite>> =
+            if scene.pulse_sprites.is_empty() {
+                None
+            } else {
+                let mut sprites = scene.polychrome_sprites.clone();
+                for index in &scene.pulse_sprites {
+                    if let Some(sprite) = sprites.get_mut(*index) {
+                        sprite.opacity = (sprite.opacity * pulse_factor).clamp(0.0, 1.0);
+                    }
+                }
+                Some(sprites)
+            };
+        let sprites = pulsed_sprites
+            .as_deref()
+            .unwrap_or(&scene.polychrome_sprites);
+
         Ok(InstanceBindings {
             quads: self.write_instance_binding(
                 "quads_bind_group",
@@ -2471,7 +2577,7 @@ impl WgpuRenderer {
             shadows: self.write_instance_binding(
                 "shadows_bind_group",
                 instance_offset,
-                &scene.shadows,
+                shadows,
             )?,
             underlines: self.write_instance_binding(
                 "underlines_bind_group",
@@ -2491,7 +2597,7 @@ impl WgpuRenderer {
             polychrome_sprites: self.write_instance_binding(
                 "polychrome_sprites_bind_group",
                 instance_offset,
-                &scene.polychrome_sprites,
+                sprites,
             )?,
         })
     }
@@ -3308,6 +3414,22 @@ mod tests {
 
     // Порядок источников обязан совпадать с `WaveShader::ALL`: renderer
     // выбирает pipeline по `WaveShader::index()`, а не по имени.
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[test]
+    fn pulse_ease_matches_css_profile_and_is_bounded() {
+        assert!(pulse_ease(0.0).abs() < 0.001);
+        assert!(pulse_ease(1.0) > 0.999);
+        let middle = pulse_ease(0.5);
+        assert!(
+            (middle - 0.802).abs() < 0.01,
+            "CSS ease(0.5) ≈ 0.802, got {middle}"
+        );
+        for step in 0..=100 {
+            let value = pulse_ease(step as f32 / 100.0);
+            assert!((0.0..=1.0).contains(&value));
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     #[test]
     fn wave_background_shaders_match_enum_and_validate() {

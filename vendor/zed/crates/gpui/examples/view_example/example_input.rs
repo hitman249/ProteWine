@@ -107,6 +107,7 @@ impl gpui::View for Input {
                     blur_radius: px(4.),
                     spread_radius: px(1.),
                     inset: false,
+                    pulse: false,
                 }])
             })
             .rounded(px(4.))

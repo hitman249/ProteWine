@@ -38,6 +38,7 @@ pub(crate) struct TestWindowState {
     appearance_change_callback: Option<Box<dyn FnMut()>>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     frame_wake_count: Rc<Cell<usize>>,
+    draw_count: Rc<Cell<usize>>,
     frame_scheduled: bool,
     frame_callback_pending: bool,
     input_handler: Option<PlatformInputHandler>,
@@ -100,6 +101,7 @@ impl TestWindow {
             appearance_change_callback: None,
             request_frame_callback: None,
             frame_wake_count: Rc::new(Cell::new(0)),
+            draw_count: Rc::new(Cell::new(0)),
             frame_scheduled: false,
             frame_callback_pending: false,
             input_handler: None,
@@ -169,6 +171,11 @@ impl TestWindow {
     /// Returns how many times this window's frame waker has been invoked.
     pub fn frame_wake_count(&self) -> usize {
         self.0.lock().frame_wake_count.get()
+    }
+
+    /// Returns how many scenes this window has presented (`draw` calls).
+    pub fn draw_count(&self) -> usize {
+        self.0.lock().draw_count.get()
     }
 
     /// Delivers a frame request to the window, as the platform's frame source
@@ -394,6 +401,7 @@ impl PlatformWindow for TestWindow {
     fn draw(&self, scene: &Scene) {
         let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
+        state.draw_count.set(state.draw_count.get() + 1);
         state.frame_callback_pending = true;
         state.frame_scheduled = true;
         let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);

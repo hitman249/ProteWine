@@ -431,6 +431,10 @@ pub struct BoxShadow {
     pub spread_radius: Pixels,
     /// Whether this is an inset shadow (drawn inside the element's bounds).
     pub inset: bool,
+    /// Whether the renderer should multiply this shadow's alpha by the native
+    /// focus-glow pulse factor instead of baking a JS-driven alpha each frame.
+    #[serde(default)]
+    pub pulse: bool,
 }
 
 impl BoxShadow {
@@ -444,6 +448,7 @@ impl BoxShadow {
             blur_radius: px(0.),
             spread_radius: px(0.),
             inset: false,
+            pulse: false,
         }
     }
 
@@ -462,6 +467,12 @@ impl BoxShadow {
     /// Marks the shadow as inset (drawn inside the element's bounds).
     pub fn inset(mut self) -> Self {
         self.inset = true;
+        self
+    }
+
+    /// Анимировать альфу тени нативным pulse-фактором GPU-рендерера.
+    pub fn pulse(mut self) -> Self {
+        self.pulse = true;
         self
     }
 }

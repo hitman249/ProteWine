@@ -127,22 +127,23 @@ impl Policy {
     }
 
     pub fn mark_direct(&self, domain: &str) {
-        // Чёрный список не снимаем: успешное TLS-рукопожатие не доказывает,
-        // что приложение получит ответ (фильтр может резать уже HTTP).
-        // Блокировка снимается только явным подтверждением прямого запроса
-        // на уровне приложения (`confirm_direct` при успешном fetch).
+        // Чёрный список не снимаем и не дублируем домен в белом: успешное
+        // TLS-рукопожатие/один прямой путь не доказывает, что фильтр не
+        // режет другой путь. Раньше `confirm_direct` удалял домен из
+        // blocked, и API на www возвращал его в белый список, хотя корень/API
+        // через прокси уже были нужны.
+        if self.blocked.lock().unwrap().contains(domain) {
+            return;
+        }
         self.direct.lock().unwrap().insert(domain);
         self.dirty.lock().unwrap().0 = true;
         self.save_if_due();
     }
 
-    /// Прямой запрос приложения прошёл: домен точно обслуживается напрямую,
-    /// поэтому снимаем прежнюю блокировку. Это сильнее фоновой TLS-проверки.
+    /// Прямой запрос приложения прошёл. Успешный запрос НЕ снимает прежнюю
+    /// блокировку домена по той же причине: чёрный список сильнее белого.
     pub fn mark_direct_confirmed(&self, domain: &str) {
-        self.direct.lock().unwrap().insert(domain);
-        self.blocked.lock().unwrap().remove(domain);
-        self.dirty.lock().unwrap().0 = true;
-        self.save_if_due();
+        self.mark_direct(domain);
     }
 
     pub fn mark_blocked(&self, domain: &str) {
@@ -291,12 +292,12 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_direct_unblocks_domain() {
+    fn confirmed_direct_keeps_block() {
         let policy = Policy::new(None);
         policy.mark_blocked("example.com");
         assert_eq!(policy.route("example.com"), Some(Route::Proxy));
         policy.mark_direct_confirmed("example.com");
-        assert_eq!(policy.route("example.com"), Some(Route::Direct));
+        assert_eq!(policy.route("example.com"), Some(Route::Proxy));
     }
 
     #[test]

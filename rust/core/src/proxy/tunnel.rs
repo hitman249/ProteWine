@@ -272,6 +272,15 @@ impl Transport {
         let _ = sock.set_write_timeout(Some(RELAY_WRITE_TIMEOUT));
     }
 
+    /// Ограничить блокирующее чтение ответа (используется пробой цели).
+    pub fn set_read_timeout(&self, timeout: Duration) {
+        let sock = match &self.kind {
+            TransportKind::Plain(sock) => sock,
+            TransportKind::Tls { sock, .. } => sock,
+        };
+        let _ = sock.set_read_timeout(Some(timeout));
+    }
+
     pub fn shutdown_both(&mut self) {
         let sock = match &self.kind {
             TransportKind::Plain(sock) => sock,
@@ -687,14 +696,19 @@ fn truncate(value: &str, limit: usize) -> String {
     value.chars().take(limit).collect()
 }
 
-/// Проверка, что прокси действительно достаёт цель: запрос через туннель и
-/// разбор статуса. Для порта 443 TLS-клиент проверяет сертификат цели, то
-/// есть MITM-прокси будет отвергнут.
+/// Проверка, что прокси действительно достаёт цель. Для порта 443 TLS-клиент
+/// проверяет сертификат цели, то есть MITM-прокси будет отвергнут.
+///
 /// HTTP-коды, которые означают «туннель есть, но цели не достигли»:
 /// фильтр/бан прокси, обязательная авторизация прокси или rate limit.
 /// Такой прокси нельзя класть в пул как рабочий, иначе приложение будет
 /// получать 403/429 вместо постера.
 const BLOCKED_PROBE_STATUSES: [u16; 4] = [403, 407, 429, 451];
+/// Сколько ждём HTTP-строку после успешного TLS-рукопожатия. Корень сайта
+/// может отвечать медленно/висеть, хотя API и CDN работают; сам TLS-канал с
+/// валидным сертификатом уже доказывает достижимость цели через прокси,
+/// а быстрый 403/429 от забаненного прокси успевает прийти раньше и отсеяться.
+const TLS_HTTP_HEAD_WAIT: Duration = Duration::from_millis(800);
 
 pub fn verify_target(
     transport: Transport,
@@ -712,8 +726,14 @@ pub fn verify_target(
     let head = if target.port == 443 {
         let server_name = ServerName::try_from(target.host.clone())
             .map_err(|error| format!("target server name: {error}"))?;
-        let conn = ClientConnection::new(tls_config, server_name)
+        let mut conn = ClientConnection::new(tls_config, server_name)
             .map_err(|error| format!("target tls client: {error}"))?;
+        let mut transport = transport;
+        while conn.is_handshaking() {
+            ensure_deadline(deadline)?;
+            conn.complete_io(&mut transport)
+                .map_err(|error| format!("target tls handshake: {error}"))?;
+        }
         let mut stream = rustls::StreamOwned::new(conn, transport);
         stream
             .write_all(request.as_bytes())
@@ -721,8 +741,32 @@ pub fn verify_target(
         stream
             .flush()
             .map_err(|error| format!("target tls flush: {error}"))?;
-        read_head(&mut stream, 16 * 1024)
-            .map_err(|error| format!("target tls response: {error}"))?
+
+        // TLS уже подтверждён валидным сертификатом цели. Быстрый HTTP-ответ
+        // проверяем на бан прокси, но молчание дольше короткого окна не
+        // считаем отказом: корень сайта может висеть, а /api/v2 — работать.
+        // Таймаут ставим на сокет, а не на poll: rustls сам вычитывает
+        // post-handshake TLS-записи (NewSessionTicket) и уже расшифрованные
+        // байты, поэтому poll по сырому fd мог бы пропустить быстрый 403.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("deadline exceeded".to_string());
+        }
+        stream
+            .sock
+            .set_read_timeout(remaining.min(TLS_HTTP_HEAD_WAIT));
+        match read_head(&mut stream, 16 * 1024) {
+            Ok(head) => head,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(format!("target tls response: {error}")),
+        }
     } else {
         let mut stream = transport;
         stream
@@ -734,6 +778,9 @@ pub fn verify_target(
         read_head(&mut stream, 16 * 1024).map_err(|error| format!("target response: {error}"))?
     };
 
+    if head.is_empty() && target.port == 443 {
+        return Err("target tls closed before response".to_string());
+    }
     let status = parse_status(&head)
         .ok_or_else(|| format!("bad target response: {}", truncate(&head, 120)))?;
     if !(100..600).contains(&status) {
