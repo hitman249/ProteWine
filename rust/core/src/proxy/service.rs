@@ -482,6 +482,38 @@ impl Service {
         let mut batch: Vec<Candidate> = Vec::new();
         let mut added: usize = 0;
         let mut stop = false;
+        let mut egress_error: Option<String> = None;
+
+        // Сначала перепроверяем точки, уже лежащие в пуле (включая кеш
+        // прошлой сессии). Список GitHub может быть недоступен под фильтром
+        // провайдера, но рабочие прокси из кеша всё ещё годны для цели —
+        // без этого сканер возвращал «0 working» за 0.0 s, хотя пул не пуст.
+        let mut cached: Vec<Candidate> = self.pool.cached_candidates();
+        cached.sort_by_key(|candidate: &Candidate| candidate.protocol);
+        for candidate in cached {
+            let protocol = candidate.protocol;
+            push_candidate(
+                self,
+                target,
+                protocol,
+                candidate,
+                false,
+                &mut seen,
+                &mut queues,
+                &mut batch,
+                &mut added,
+                &mut stop,
+            );
+            if stop {
+                break;
+            }
+        }
+        if !stop && !batch.is_empty() {
+            flush_batch(self, target, &mut batch, &mut added);
+            if self.pool.verified_count(&domain) >= self.options.min_working {
+                stop = true;
+            }
+        }
 
         'phases: for protocol in ProxyProtocol::PRIORITY {
             if self.scan_stop(&domain) {
@@ -574,6 +606,20 @@ impl Service {
                     stop = true;
                     break 'phases;
                 }
+                if report.transport_failed
+                    && report.lines == 0
+                    && report.accepted == 0
+                    && !report.stopped
+                {
+                    // Все источники лежат на одном хосте. Если он недоступен
+                    // и напрямую, и через локальный SOCKS, остальные списки
+                    // в этом проходе упрутся в тот же таймаут.
+                    egress_error = report
+                        .error
+                        .clone()
+                        .or_else(|| Some("source transport failed".to_string()));
+                    break 'phases;
+                }
                 // Пауза после любого реального запроса к GitHub, даже
                 // неудачного: иначе мёртвые/лимитированные источники идут
                 // подряд без передышки.
@@ -596,7 +642,10 @@ impl Service {
             flush_batch(self, target, &mut batch, &mut added);
         }
 
-        Ok(())
+        match egress_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn set_current_protocol(&self, protocol: Option<ProxyProtocol>) {
@@ -1042,6 +1091,13 @@ fn flush_batch(service: &Service, target: &Target, batch: &mut Vec<Candidate>, a
 
     let mut working: Vec<_> = results.iter().filter(|result| result.ok).collect();
     working.sort_by_key(|result| result.latency_ms);
+
+    // Провал точки, уже известной пулу, обязан включить ей cooldown/мёртвое
+    // состояние: иначе она оставалась доступным fallback'ом и снова
+    // выбиралась каждым клиентским соединением. Для новых кандидатов это no-op.
+    for result in results.iter().filter(|result| !result.ok) {
+        service.pool.note_failure(&result.candidate.endpoint);
+    }
 
     let mut successes = 0usize;
     for result in working {

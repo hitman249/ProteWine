@@ -227,6 +227,10 @@ pub struct SourceReport {
     pub cache: CacheState,
     /// Был ли реальный запрос к GitHub (а не чтение кеша).
     pub network_attempted: bool,
+    /// Сетевой путь до источника недоступен и напрямую, и через прокси.
+    /// Все источники лежат на одном хосте, поэтому сканер прекращает
+    /// чтение остальных списков в этом проходе.
+    pub transport_failed: bool,
     /// Чтение оборвано из-за достигнутого порога: кешировать огрызок
     /// списка нельзя, иначе следующие 12 часов будем читать только его.
     pub stopped: bool,
@@ -354,6 +358,18 @@ impl ListCache {
         };
         !meta.ok && self.age(&meta) < FAILED_SOURCE_RETRY
     }
+
+    /// Можно ли пережить недавнюю неудачу источника старым кешем.
+    /// Пустой кеш (первый сбой без строк) не повод два часа вообще не
+    /// пытаться скачать список: иначе сканер завершается за 0.0 s с нулём
+    /// кандидатов и не восстанавливается до истечения окна повтора.
+    fn skip_network(&self, index: usize, url: &str) -> Option<Vec<String>> {
+        if !self.recent_failure(index, url) {
+            return None;
+        }
+        self.stale(index, url)
+            .filter(|lines: &Vec<String>| !lines.is_empty())
+    }
 }
 
 /// Решение callback по строке источника.
@@ -386,6 +402,7 @@ where
         bytes: 0,
         cache: CacheState::Skipped,
         network_attempted: false,
+        transport_failed: false,
         stopped: false,
         error: None,
     };
@@ -395,14 +412,9 @@ where
         return report;
     }
 
-    if cache.recent_failure(index, source.url) {
-        if let Some(lines) = cache.stale(index, source.url) {
-            emit_lines(&mut on_line, &lines, &mut report, CacheState::StaleCache);
-            report.error = Some("source recently failed; stale cache used".to_string());
-            return report;
-        }
-        report.cache = CacheState::Skipped;
-        report.error = Some("source recently failed; retry window not elapsed".to_string());
+    if let Some(lines) = cache.skip_network(index, source.url) {
+        emit_lines(&mut on_line, &lines, &mut report, CacheState::StaleCache);
+        report.error = Some("source recently failed; stale cache used".to_string());
         return report;
     }
 
@@ -425,7 +437,10 @@ where
         }
         Err(error) => {
             report.error = Some(error);
-            if let Some(lines) = cache.stale(index, source.url) {
+            let usable_stale = cache
+                .stale(index, source.url)
+                .filter(|lines: &Vec<String>| !lines.is_empty());
+            if let Some(lines) = usable_stale {
                 // Строки из сети уже могли попасть в callback до обрыва.
                 // Кеш — отдельный источник, поэтому отдаём его целиком.
                 report.lines = 0;
@@ -463,9 +478,24 @@ where
     }
 }
 
+/// Прямой запрос к источнику похож на провайдерский фильтр: транспортный
+/// сбой (DNS/TCP/TLS) или HTTP-код фильтра, а не 404/ошибка формата.
+fn source_blocked(error: &str) -> bool {
+    proxy::classify_transport_error(error)
+        || ["HTTP 403", "HTTP 407", "HTTP 451"]
+            .iter()
+            .any(|marker: &&str| error.contains(*marker))
+}
+
 /// Потоковое чтение. Первая значимая строка проверяется на HTML/JSON,
 /// потому что мёртвые ссылки GitHub часто отдают `404: Not Found` или
 /// страницу ошибки с кодом 200.
+///
+/// Все источники лежат на `raw.githubusercontent.com`. Если прямой запрос
+/// упал по транспорту (DNS timeout/DPI) и домен ещё не был в чёрном списке,
+/// помечаем его проблемным и один раз пробуем локальный SOCKS: пул мог уже
+/// знать рабочие upstream'ы (например, из кеша прошлой сессии), даже если
+/// сканер их ещё не проверял для этого хоста.
 fn fetch_stream<F>(
     source: &ProxySource,
     on_line: &mut F,
@@ -474,18 +504,64 @@ fn fetch_stream<F>(
 where
     F: FnMut(&str) -> LineAction,
 {
-    let mut builder = agent_builder()
-        .timeout_connect(Duration::from_secs(10))
-        .timeout_read(Duration::from_secs(20));
+    let via_proxy =
+        proxy::route_for_url(source.url) == Route::Proxy && proxy::local_socks_url().is_some();
+    if via_proxy {
+        let result = fetch_stream_once(source, on_line, report, true);
+        if let Err(error) = &result {
+            report.transport_failed = proxy::classify_transport_error(error);
+        }
+        return result;
+    }
 
-    // GitHub тоже может быть заблокирован провайдером. Если домен уже в
-    // чёрном списке и пул успел найти прокси — тянем список через локальный
-    // SOCKS5. Первый список всё равно идёт напрямую: прокси ещё нет.
-    if proxy::route_for_url(source.url) == Route::Proxy
-        && let Some(local) = proxy::local_socks_url()
-        && let Ok(proxy) = Proxy::new(&local)
-    {
-        builder = builder.proxy(proxy);
+    match fetch_stream_once(source, on_line, report, false) {
+        Ok(lines) => Ok(lines),
+        Err(error) => {
+            if report.bytes > 0 || !source_blocked(&error) {
+                return Err(error);
+            }
+            if proxy::local_socks_url().is_none() {
+                report.transport_failed = true;
+                return Err(error);
+            }
+            // Прямой путь к GitHub недоступен: локальный SOCKS должен вести
+            // запрос через пул, а не повторять тот же прямой DNS-timeout.
+            proxy::confirm_blocked(source.url);
+            match fetch_stream_once(source, on_line, report, true) {
+                Ok(lines) => Ok(lines),
+                Err(proxy_error) => {
+                    // HTTP-статус или HTML от прокси означает, что сеть до
+                    // источника есть; фатальный по транспорту отказ — нет.
+                    report.transport_failed = proxy::classify_transport_error(&proxy_error);
+                    Err(format!("{error}; proxy retry: {proxy_error}"))
+                }
+            }
+        }
+    }
+}
+
+fn fetch_stream_once<F>(
+    source: &ProxySource,
+    on_line: &mut F,
+    report: &mut SourceReport,
+    via_proxy: bool,
+) -> Result<Vec<String>, String>
+where
+    F: FnMut(&str) -> LineAction,
+{
+    let mut builder = agent_builder().timeout_read(Duration::from_secs(20));
+    if via_proxy {
+        let local =
+            proxy::local_socks_url().ok_or_else(|| "local SOCKS5 is not running".to_string())?;
+        let proxy =
+            Proxy::new(&local).map_err(|error| format!("bad local proxy url {local}: {error}"))?;
+        // Локальный SOCKS сначала пробует прямого клиента и перебирает пул:
+        // короткий connect-таймаут оборвал бы такой туннель до ответа.
+        builder = builder
+            .timeout_connect(Duration::from_secs(25))
+            .proxy(proxy);
+    } else {
+        builder = builder.timeout_connect(Duration::from_secs(10));
     }
 
     let agent = builder.build();
@@ -619,6 +695,38 @@ mod tests {
                 .stale(0, "https://b.example/list")
                 .is_some_and(|lines| lines.is_empty())
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_source_errors_include_filter_statuses() {
+        assert!(source_blocked("dns timeout"));
+        assert!(source_blocked("HTTP 403"));
+        assert!(!source_blocked("HTTP 404"));
+        assert!(!source_blocked("markup response: <html>"));
+    }
+
+    #[test]
+    fn empty_failed_cache_does_not_skip_network() {
+        let dir = temp_cache_dir("empty");
+        let _ = fs::remove_dir_all(&dir);
+        let cache = ListCache::new(dir.clone(), Duration::from_secs(12 * 3600));
+        let url = SOURCES[0].url;
+
+        // Первый сбой без строк: кеш помечен failed и пуст.
+        cache.write_lines(0, url, &[], false);
+        assert!(cache.recent_failure(0, url));
+        assert!(cache.stale(0, url).is_some());
+        assert!(
+            cache.skip_network(0, url).is_none(),
+            "пустой stale-кеш не должен блокировать сетевую попытку"
+        );
+
+        // Непустой stale-кеш по-прежнему переживает окно повтора.
+        cache.write_lines(0, url, &["1.2.3.4:8080".to_string()], false);
+        let lines = cache.skip_network(0, url).expect("usable stale cache");
+        assert_eq!(lines, vec!["1.2.3.4:8080".to_string()]);
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -38,6 +38,14 @@ const MAX_UPSTREAM_ATTEMPTS: usize = 5;
 /// Ожидание появления прокси, когда пул ещё пуст.
 const WAIT_FOR_PROXY: Duration = Duration::from_secs(6);
 const DIRECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Бюджет прямого TCP-подключения (включая DNS) до перехода на прокси.
+/// Раньше прямой путь мог занять весь 12-секундный `ESTABLISH_TIMEOUT` на
+/// провайдерский DNS-timeout, и на перебор прокси не оставалось времени:
+/// первая картинка галереи падала по 30-секундному таймауту HTTP-клиента.
+#[cfg(not(test))]
+const DIRECT_CONNECT_BUDGET: Duration = Duration::from_secs(7);
+#[cfg(test)]
+const DIRECT_CONNECT_BUDGET: Duration = Duration::from_millis(250);
 /// Сколько ждём первый байт цели после отправки клиентского запроса (как на
 /// прямом пути, так и через upstream-прокси), прежде чем переиграть запрос.
 /// Обычный TLS отвечает ServerHello за десятки миллисекунд; 7 s не задерживают
@@ -240,7 +248,8 @@ fn establish_direct(
     port: u16,
     deadline: Instant,
 ) -> Option<(Transport, Option<Lease>)> {
-    match connect_direct(host, port, deadline) {
+    let direct_deadline = deadline.min(Instant::now() + DIRECT_CONNECT_BUDGET);
+    match connect_direct(host, port, direct_deadline) {
         Ok(socket) => {
             router.direct_connected(host, port);
             Some((Transport::plain(socket), None))
@@ -249,17 +258,14 @@ fn establish_direct(
             log::debug!("proxy: direct {host}:{port} failed: {error}");
             router.direct_failed(host, port);
             router.ensure(host, port);
-            if !router.wait_for_proxy(host, port, WAIT_FOR_PROXY) {
-                return None;
-            }
-            establish_proxy(
-                router,
-                host,
-                port,
-                deadline.max(Instant::now() + WAIT_FOR_PROXY),
-            )
-            .ok()
-            .map(|(transport, lease)| (transport, Some(lease)))
+            // Прямой путь уже потратил свой короткий бюджет. Прокси-пути
+            // даём отдельный ESTABLISH_TIMEOUT: сканер успеет проверить
+            // кеш пула, а локальный SOCKS — установить upstream-туннель
+            // раньше, чем HTTP-клиент (30 s) отменит запрос.
+            let proxy_deadline = deadline.max(Instant::now() + ESTABLISH_TIMEOUT);
+            establish_proxy(router, host, port, proxy_deadline)
+                .ok()
+                .map(|(transport, lease)| (transport, Some(lease)))
         }
     }
 }
@@ -1161,6 +1167,45 @@ mod tests {
             self.failed.store(true, Ordering::Release);
         }
         fn proxy_failed(&self, _host: &str, _port: u16) {}
+    }
+
+    /// Прямое подключение не удалось (connection refused): `establish_direct`
+    /// обязан перейти к пулу с отдельным бюджетом и отдать рабочий транспорт.
+    #[test]
+    fn direct_connect_failure_uses_proxy_budget() {
+        use super::super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+        use super::super::pool::ProxyPool;
+
+        let proxy_addr = spawn_fake_socks(FakeMode::Echo);
+        let pool = ProxyPool::new(None);
+        pool.add_working(
+            &WorkingProxy {
+                endpoint: ProxyEndpoint::new("127.0.0.1".to_string(), proxy_addr.port()),
+                protocol: ProxyProtocol::Socks5,
+                latency: Duration::from_millis(40),
+            },
+            "127.0.0.1",
+        );
+        let router = Arc::new(DirectFailoverRouter {
+            pool,
+            failed: AtomicBool::new(false),
+        });
+
+        // Порт 1 на loopback закрыт: прямой connect отказывает сразу.
+        let established = establish_direct(
+            router.as_ref(),
+            "127.0.0.1",
+            1,
+            Instant::now() + Duration::from_secs(3),
+        );
+        let (mut transport, lease) = established.expect("proxy fallback transport");
+        assert!(lease.is_some(), "fallback must use a pool lease");
+        assert!(router.failed.load(Ordering::Acquire));
+
+        transport.write_all(b"ping").expect("write through proxy");
+        let mut echoed = [0u8; 4];
+        transport.read_exact(&mut echoed).expect("read through proxy");
+        assert_eq!(&echoed, b"ping");
     }
 
     /// Провайдер принял прямой TCP, но молчит на TLS ClientHello. Relay обязан

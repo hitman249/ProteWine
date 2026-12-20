@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::model::{ProxyEndpoint, ProxyProtocol, WorkingProxy};
+use super::model::{Candidate, ProxyEndpoint, ProxyProtocol, WorkingProxy};
 
 /// Штраф за одно активное соединение при выборе прокси. Должен быть больше
 /// типичного разброса задержек: иначе самый быстрый прокси забирает все
@@ -54,6 +54,17 @@ impl Entry {
         self.latency_ms
             .saturating_add(self.active as u64 * LOAD_PENALTY_MS)
             .saturating_add(self.failures as u64 * 500)
+    }
+
+    /// Отвал точки: экспоненциальная пауза, после `DEAD_AFTER_FAILURES` — мёртв.
+    fn fail(&mut self, now: Instant) {
+        self.failures = self.failures.saturating_add(1);
+        if self.failures >= DEAD_AFTER_FAILURES {
+            self.dead = true;
+        } else {
+            let seconds = 1u64 << self.failures.min(5);
+            self.cooldown_until = Some(now + Duration::from_secs(seconds));
+        }
     }
 }
 
@@ -120,6 +131,23 @@ impl ProxyPool {
             .any(|entry: &Entry| entry.external && !entry.dead)
     }
 
+    /// Точки, уже лежащие в пуле (в том числе из кеша прошлой сессии).
+    /// Сканер обязан проверять их для нового домена: иначе при недоступных
+    /// списках GitHub кеш пула простаивал бы, а скан завершался за 0.0 s.
+    pub fn cached_candidates(&self) -> Vec<Candidate> {
+        self.inner
+            .lock()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|entry: &&Entry| !entry.dead)
+            .map(|entry: &Entry| Candidate {
+                endpoint: entry.endpoint.clone(),
+                protocol: entry.protocol,
+            })
+            .collect()
+    }
+
     /// Точка уже проверена именно для этого домена (или принята как
     /// пользовательский upstream). Проверка для другого домена не считается:
     /// прокси, работающий с Site A, может не достать Site B — его надо
@@ -170,6 +198,7 @@ impl ProxyPool {
         Some(Lease {
             pool: self.clone(),
             id,
+            domain,
         })
     }
 
@@ -215,6 +244,26 @@ impl ProxyPool {
         drop(inner);
         self.save_if_due();
         true
+    }
+
+    /// Отметить отказ проверки уже известной в пуле точки. Кандидаты из
+    /// свежих списков в пуле отсутствуют — для них это no-op.
+    pub fn note_failure(&self, endpoint: &ProxyEndpoint) {
+        let mut inner = self.inner.lock().unwrap();
+        let now = Instant::now();
+        let mut changed = false;
+        if let Some(entry) = inner
+            .entries
+            .iter_mut()
+            .find(|entry: &&mut Entry| same_endpoint(&entry.endpoint, endpoint))
+        {
+            entry.fail(now);
+            changed = true;
+        }
+        drop(inner);
+        if changed {
+            self.save_if_due();
+        }
     }
 
     /// Принять пользовательский ALL_PROXY как единственный upstream.
@@ -397,6 +446,7 @@ impl ProxyPool {
 pub struct Lease {
     pool: Arc<ProxyPool>,
     id: u64,
+    domain: String,
 }
 
 impl Lease {
@@ -436,6 +486,10 @@ impl Lease {
             entry.failures = 0;
             entry.cooldown_until = None;
             entry.dead = false;
+            // Успешный туннель — это и есть проверка домена. Без записи
+            // домена `ensure/wait_ready` считали пул пустым и гоняли новый
+            // скан, хотя прокси уже работал с целью.
+            add_domain(&mut entry.domains, &self.domain);
         }
         drop(inner);
         self.pool.save_if_due();
@@ -444,18 +498,13 @@ impl Lease {
     /// Отвал: экспоненциальная пауза; после `DEAD_AFTER_FAILURES` — мёртв.
     pub fn failure(&mut self) {
         let mut inner = self.pool.inner.lock().unwrap();
+        let now = Instant::now();
         if let Some(entry) = inner
             .entries
             .iter_mut()
             .find(|entry: &&mut Entry| entry.id == self.id)
         {
-            entry.failures = entry.failures.saturating_add(1);
-            if entry.failures >= DEAD_AFTER_FAILURES {
-                entry.dead = true;
-            } else {
-                let seconds = 1u64 << entry.failures.min(5);
-                entry.cooldown_until = Some(Instant::now() + Duration::from_secs(seconds));
-            }
+            entry.fail(now);
         }
         drop(inner);
         self.pool.save_if_due();
@@ -645,6 +694,41 @@ mod tests {
         drop(lease);
         let lease = pool.select("a.com").expect("lease after fallback");
         assert_eq!(lease.protocol(), ProxyProtocol::Http);
+    }
+
+    #[test]
+    fn lease_success_marks_domain_verified() {
+        let pool = ProxyPool::new(None);
+        pool.add_working(&working("5.5.5.5", 8080, ProxyProtocol::Http, 120), "b.com");
+        // Для нового домена пул отдаёт точку как fallback.
+        let mut lease = pool.select("c.com").expect("fallback lease");
+        assert_eq!(pool.verified_count("c.com"), 0);
+        lease.success(Duration::from_millis(110), ProxyProtocol::Http);
+        drop(lease);
+        assert_eq!(
+            pool.verified_count("c.com"),
+            1,
+            "успешный туннель должен отмечать домен проверенным"
+        );
+    }
+
+    #[test]
+    fn cached_candidates_expose_pool_entries() {
+        let pool = ProxyPool::new(None);
+        pool.add_working(&working("6.6.6.6", 443, ProxyProtocol::Https, 90), "a.com");
+        let candidates = pool.cached_candidates();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].endpoint.host, "6.6.6.6");
+        assert_eq!(candidates[0].protocol, ProxyProtocol::Https);
+    }
+
+    #[test]
+    fn note_failure_cools_down_existing_entry() {
+        let pool = ProxyPool::new(None);
+        pool.add_working(&working("8.8.8.8", 8080, ProxyProtocol::Http, 100), "a.com");
+        let endpoint = ProxyEndpoint::new("8.8.8.8".to_string(), 8080);
+        pool.note_failure(&endpoint);
+        assert_eq!(pool.available_count("a.com"), 0);
     }
 
     #[test]
