@@ -755,6 +755,16 @@
             return;
           }
 
+          if (-1 !== menu.getFpsKeys().indexOf(item.id)) {
+            // Настройка MangoHud: сохраняем в settings.json и перезагружаем
+            // колонку, чтобы пункт показал выбранное значение.
+            await api.getFps().set(item.id, value.value);
+            menu.clearFpsSettings();
+            await refresh_inner_list();
+            closeSelect();
+            return;
+          }
+
           if (-1 !== menu.getPluginsKeys().indexOf(item.id)) {
             await api.getSettings().set(item.id, value.value);
             menu.clearPrefixPlugins();
@@ -903,6 +913,11 @@
 
           if (ValueLabels.GAME === item.template) {
             if (GameAction.RUN === value.value) {
+              popup.open(PopupNames.RUN_GAME, formData);
+            } else if (GameAction.RUN_FPS === value.value) {
+              // Флаг едет в попап запуска: `runById()` поставит MangoHud и
+              // включит его окружение согласно FPS Mode из настроек игры.
+              formData.setAdditionalData({fps: true});
               popup.open(PopupNames.RUN_GAME, formData);
             } else if (GameAction.DEBUG === value.value) {
               formData.setOperation(GameOperation.DEBUG);
@@ -1057,6 +1072,13 @@
         }
 
         return;
+      } else if (MenuItemId.FPS_TEST === item.id) {
+        // Отдельное Vulkan-окно Test открывает сервер; ошибка установки
+        // MangoHud не должна глотаться молча. Полноэкранное состояние меню
+        // переносится на Test-окно, чтобы предпросмотр шёл на весь экран.
+        api.getFps().test(true === is_fullscreen()).catch((error: unknown): void => {
+          console.error('[ProteWine] FPS test failed:', error);
+        });
       }
     }
 

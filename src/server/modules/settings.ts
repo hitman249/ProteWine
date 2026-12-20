@@ -6,6 +6,7 @@ import type Command from './command';
 import type FileSystem from './file-system';
 import type System from './system';
 import {Backgrounds, DxvkModes} from './plugins/types';
+import {DEFAULT_FPS_SETTINGS, FPS_SETTINGS, coerceFpsSetting, type FpsSettingValue} from './fps-settings';
 
 /** Громкость звуковых эффектов интерфейса по умолчанию, проценты. */
 export const DEFAULT_SOUND_VOLUME: number = 50;
@@ -31,6 +32,11 @@ export type SettingsType = {
   menuSounds: boolean,
   /** Громкость звуковых эффектов приложения в процентах (0..100). */
   soundVolume: number,
+  /**
+   * Настройки мониторинга FPS (MangoHud) из раздела `Prefix → FPS Settings`.
+   * Ключи — `FPS_SETTINGS.key`, запись идёт через `MangoHud.setSettingValue`.
+   */
+  fps: {[key: string]: FpsSettingValue},
   /**
    * Автопоиск прокси при провайдерских блокировках. Локальный SOCKS5
    * поднимается на `proxy.port`. Выключение оставляет только прямой путь.
@@ -142,6 +148,28 @@ export default class Settings extends AbstractModule {
     }
 
     this.migrateDxvkMode();
+    this.migrateFpsSettings();
+  }
+
+  /**
+   * Старые `settings.json` не содержат объекта `fps`: дополняем его
+   * значениями по умолчанию и отбрасываем неизвестные/битые ключи. После
+   * миграции меню видит полный набор настроек MangoHud.
+   */
+  private migrateFpsSettings(): void {
+    const current: unknown = this.config?.fps;
+    const source: {[key: string]: unknown} = 'object' === typeof current && current !== null
+      ? current as {[key: string]: unknown}
+      : {};
+    const next: {[key: string]: FpsSettingValue} = Object.assign({}, DEFAULT_FPS_SETTINGS);
+
+    for (const definition of FPS_SETTINGS) {
+      if (Object.prototype.hasOwnProperty.call(source, definition.key)) {
+        next[definition.key] = coerceFpsSetting(definition, source[definition.key]);
+      }
+    }
+
+    this.config.fps = next;
   }
 
   /**
@@ -303,6 +331,7 @@ export default class Settings extends AbstractModule {
       autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
       menuSounds: true,        // Звуковые эффекты при навигации по меню
       soundVolume: DEFAULT_SOUND_VOLUME, // Громкость эффектов приложения, проценты
+      fps: Object.assign({}, DEFAULT_FPS_SETTINGS), // Настройки мониторинга MangoHud
       proxy: {
         enabled: true,         // Автопоиск прокси при блокировках и локальный SOCKS5
         port: 11088,           // ALL_PROXY=socks5h://127.0.0.1:11088

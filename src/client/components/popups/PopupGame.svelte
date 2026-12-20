@@ -13,6 +13,8 @@
 
   const formData: FormData<MenuItem> = client.getPopup().getData();
   const item: MenuItem = formData.getData();
+  /** Выбран ли запуск `Play & FPS`: флаг положил `Menu.svelte` в `additionalData`. */
+  const fps: boolean = Boolean((formData.getAdditionalData() as {fps?: boolean} | undefined)?.fps);
   const api = client.getApi();
   const tasks = api.getTasks();
 
@@ -97,7 +99,7 @@
       }
 
       if (!config) {
-        await api.getGames().runById(item.id);
+        await api.getGames().runById(item.id, fps);
       }
     }).catch((error: unknown): void => {
       console.error('[ProteWine] game launch failed:', error);

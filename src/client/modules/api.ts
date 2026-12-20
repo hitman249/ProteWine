@@ -19,6 +19,7 @@ import type {CoreRegistryQueryReport} from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ProxyStatus} from '../../server/modules/proxy';
 import type {GamepadProfilesSync} from '../../server/modules/gamepads';
+import type {FpsMenuItem} from '../../server/modules/mangohud';
 import type {ConfigType} from '../../server/modules/games/config';
 import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
@@ -242,8 +243,8 @@ class GamesApi {
     return new Config(config);
   }
 
-  public async runById(id: string | number): Promise<void> {
-    await app.getGames().runById(id);
+  public async runById(id: string | number, fps: boolean = false): Promise<void> {
+    await app.getGames().runById(id, KernelOperation.RUN, fps);
   }
 
   public async debugById(id: string | number): Promise<void> {
@@ -866,6 +867,49 @@ class GamepadsApi {
   }
 }
 
+/** Настройки MangoHud и окно Test из раздела `Prefix → FPS Settings`. */
+class FpsApi {
+  public async init(): Promise<void> {
+  }
+
+  public async getSettings(): Promise<MenuItemType[]> {
+    const items: FpsMenuItem[] = app.getMangoHud().getMenuItems();
+
+    return items.map((item: FpsMenuItem): MenuItemType => {
+      const menuItem: MenuItemType = {
+        id: item.id,
+        title: item.title,
+        description: item.description,
+        icon: item.icon,
+        type: item.type,
+      };
+
+      if (item.value) {
+        menuItem.value = {
+          value: item.value.value,
+          labels: item.value.labels as unknown as ValueLabels,
+          type: ValueTypes.SELECT,
+          hidden: item.value.hidden,
+        };
+      }
+
+      return menuItem;
+    });
+  }
+
+  public async set(id: string, value: string | boolean | number): Promise<void> {
+    await app.getMangoHud().setMenuItemValue(id, value);
+  }
+
+  public async test(fullscreen: boolean = false): Promise<void> {
+    await app.getMangoHud().openTest(fullscreen);
+  }
+
+  public async getVersion(): Promise<string> {
+    return app.getMangoHud().getVersion();
+  }
+}
+
 export default class Api {
   private readonly FILE_SYSTEM: FileSystemApi = new FileSystemApi();
   private readonly KERNEL: KernelApi = new KernelApi();
@@ -885,6 +929,7 @@ export default class Api {
   private readonly NATIVE_KEYBOARD: NativeKeyboardApi = new NativeKeyboardApi();
   private readonly GAMEPADS: GamepadsApi = new GamepadsApi();
   private readonly REGISTRY: RegistryApi = new RegistryApi();
+  private readonly FPS: FpsApi = new FpsApi();
 
   public async init(): Promise<void> {
     const modules: Array<{init(): Promise<void>}> = [
@@ -905,6 +950,7 @@ export default class Api {
       this.LAYERS,
       this.NATIVE_KEYBOARD,
       this.GAMEPADS,
+      this.FPS,
       this.REGISTRY,
     ];
 
@@ -932,4 +978,5 @@ export default class Api {
   public getGamepads(): GamepadsApi { return this.GAMEPADS; }
   public getRegistry(): RegistryApi { return this.REGISTRY; }
   public getAppFolders(): AppFoldersApi { return this.APP_FOLDERS; }
+  public getFps(): FpsApi { return this.FPS; }
 }

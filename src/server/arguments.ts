@@ -53,6 +53,11 @@ export default  class Arguments {
     return this.isEnable(this.params['fullscreen']);
   }
 
+  /** Отдельное окно Test для раздела `Prefix → FPS Settings`. */
+  public isFpsTest(): boolean {
+    return this.isEnable(this.params['fps-test']);
+  }
+
   public getGameId(): string {
     return this.params['game'] as string;
   }

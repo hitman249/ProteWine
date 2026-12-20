@@ -10,6 +10,8 @@ export type BootResult = {
   fullscreen: boolean,
   /** Сохранённый фон окна; `undefined` — случайный выбор на этот запуск. */
   background?: string,
+  /** Режим запуска: обычное меню или отдельное окно FPS Test. */
+  mode?: 'fps-test',
 };
 
 /** Размер окна по умолчанию; он же — минимальный размер (окно не ужимается меньше). */
@@ -55,10 +57,12 @@ async function quit(): Promise<void> {
 
   // Прокси и демонтаж ФС независимы: параллельный запуск убирает лишнюю
   // последовательную задержку, из-за которой окно висело после выбора Exit.
-  const [proxy, system]: PromiseSettledResult<void>[] = await Promise.allSettled([
+  const [proxy, system, fpsTest]: PromiseSettledResult<void>[] = await Promise.allSettled([
     // Остановка прокси пишет пул и политику доменов на диск до выхода.
     $app.getProxy().stop(),
     $app.getSystem().closeApp(),
+    // Отдельное окно Test — самостоятельный процесс и не гаснет вместе с меню.
+    $app.getMangoHud().closeTest(),
   ]);
 
   if ('rejected' === proxy.status) {
@@ -69,11 +73,26 @@ async function quit(): Promise<void> {
     console.error('[ProteWine] shutdown failed:', system.reason);
   }
 
+  if ('rejected' === fpsTest.status) {
+    console.error('[ProteWine] FPS test shutdown failed:', fpsTest.reason);
+  }
+
   core.quit(0);
 }
 
 export async function bootstrap(): Promise<BootResult | undefined> {
   const arguments_: Arguments = new Arguments();
+
+  if (arguments_.isFpsTest()) {
+    // Окно Test не поднимает серверные модули (прокси, prefix, задачи): ему
+    // нужен только Vulkan-инстанс wgpu и подключённый к нему слой MangoHud.
+    // `--fullscreen` передаёт режим основного окна, если оно раскрыто на весь экран.
+    return {
+      fullscreen: arguments_.isFullscreen(),
+      background: 'fps_test',
+      mode: 'fps-test',
+    };
+  }
 
   const host: AppHost = {
     isHeadless: (): boolean => arguments_.isHeadless(),

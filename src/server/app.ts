@@ -35,6 +35,7 @@ import WineAddons from './modules/wine-addons';
 import SystemInfo from './modules/system-info';
 import Proxy from './modules/proxy';
 import Gamepads from './modules/gamepads';
+import MangoHud from './modules/mangohud';
 import type {Resolution} from './modules/monitor';
 
 export interface AppHost {
@@ -82,6 +83,7 @@ export class App {
   private readonly SYSTEM_INFO: SystemInfo;
   private readonly NATIVE_KEYBOARD: NativeKeyboard;
   private readonly GAMEPADS: Gamepads;
+  private readonly MANGO_HUD: MangoHud;
   private readonly REPLACES: Replaces;
   private readonly SNAPSHOT: Snapshot;
   private readonly LAYERS: Layers;
@@ -109,6 +111,7 @@ export class App {
     this.PROXY = new Proxy(this.APP_FOLDERS, this.SETTINGS);
     this.NETWORK.setProxy(this.PROXY);
     this.GAMEPADS = new Gamepads(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK);
+    this.MANGO_HUD = new MangoHud(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS);
     this.WINE_ADDONS = new WineAddons(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS, this.KERNELS);
     this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.KERNELS);
     this.TASKS = new Tasks(this.COMMAND, this.KERNELS, this.FILE_SYSTEM, this);
@@ -136,6 +139,7 @@ export class App {
       this.SETTINGS,
       this.PROXY,
       this.GAMEPADS,
+      this.MANGO_HUD,
       this.WINE_ADDONS,
       this.LINK_INFO,
       this.TASKS,
@@ -392,6 +396,10 @@ export class App {
 
   public getGamepads(): Gamepads {
     return this.GAMEPADS;
+  }
+
+  public getMangoHud(): MangoHud {
+    return this.MANGO_HUD;
   }
 
   public getWineTricks(): WineTricks {

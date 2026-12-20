@@ -277,7 +277,7 @@ export type CoreProcessHandle = {
   isFinish: () => boolean,
 };
 
-export type CoreSpawnOptions = {cwd?: string, env?: {[name: string]: string}, shell?: boolean, detached?: boolean};
+export type CoreSpawnOptions = {cwd?: string, env?: {[name: string]: string}, shell?: boolean, detached?: boolean, pdeathsig?: boolean};
 
 export type CoreGpuiApi = {
   create(callback: (payloadJson: string) => void): number,

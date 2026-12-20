@@ -14,10 +14,10 @@
 //!
 //! Приложение передаёт сохранённый вариант из `settings.json` (по умолчанию
 //! Breathe) через `WindowOptions.background`; только явный выбор Random
-//! оставляет вариант пустым, и тогда выбирается случайный из `WaveShader::ALL`.
-//! Активный вариант хранится в `AtomicU8` (а не в `OnceLock`), поэтому его
-//! можно переключить в рантайме — настройка Background применяет выбранный
-//! фон сразу, не пересоздавая окно.
+//! оставляет вариант пустым, и тогда выбирается случайный из
+//! `WaveShader::BACKGROUNDS` (без служебного FpsTest). Активный вариант хранится в
+//! `AtomicU8` (а не в `OnceLock`), поэтому его можно переключить в рантайме —
+//! настройка Background применяет выбранный фон сразу, не пересоздавая окно.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -107,16 +107,24 @@ pub(crate) fn background_shader_name() -> &'static str {
     background_shader().name()
 }
 
+/// Служебный шейдер окна FPS Test анимируется даже на программном
+/// растеризаторе и игнорирует reduce-motion: это отдельное окно предпросмотра
+/// мониторинга, где вращение кубов — часть демонстрируемой сцены.
+pub(crate) fn animates_on_software() -> bool {
+    WaveShader::FpsTest == background_shader()
+}
+
 /// Случайный вариант без внешних крейтов: `RandomState` получает ключи от OS
-/// при создании, поэтому выбор разный у каждого процесса.
+/// при создании, поэтому выбор разный у каждого процесса. Служебный FpsTest в
+/// пользовательский случайный выбор не входит.
 fn random_background_shader() -> WaveShader {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher as _, Hasher as _};
 
     let mut hasher = RandomState::new().build_hasher();
     hasher.write_u64(0);
-    let index: usize = (hasher.finish() as usize) % WaveShader::ALL.len();
-    WaveShader::ALL[index]
+    let index: usize = (hasher.finish() as usize) % WaveShader::BACKGROUNDS.len();
+    WaveShader::BACKGROUNDS[index]
 }
 
 /// Параметры фона. Для `Breathe` палитра повторяет эталон: плоский синий

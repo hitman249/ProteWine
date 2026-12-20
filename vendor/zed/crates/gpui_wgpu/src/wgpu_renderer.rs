@@ -204,6 +204,13 @@ const WAVE_SHADER_SOURCES: [(gpui::WaveShader, &str); gpui::WaveShader::COUNT] =
             include_str!("background/waves01.wgsl"),
         ),
     ),
+    (
+        gpui::WaveShader::FpsTest,
+        concat!(
+            include_str!("background/common.wgsl"),
+            include_str!("background/fps_test.wgsl"),
+        ),
+    ),
 ];
 
 fn least_common_multiple(left: u64, right: u64) -> u64 {
@@ -2029,8 +2036,15 @@ impl WgpuRenderer {
 
         // llvmpipe/lavapipe: шейдер фона считается один раз в текстуру.
         // Следующие кадры сэмплируют кэш и не исполняют волновой шейдер.
+        // Окно FPS Test анимировано и на программном растеризаторе, поэтому
+        // его сцену считаем каждый кадр без кэша.
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-        if adapter_is_software(&self.adapter_info) {
+        if adapter_is_software(&self.adapter_info)
+            && !scene
+                .surfaces
+                .iter()
+                .any(|surface| surface.wave.is_some_and(|wave| wave.shader == gpui::WaveShader::FpsTest))
+        {
             self.ensure_wave_cache(&mut encoder, scene, wave_time)?;
         }
 

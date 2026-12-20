@@ -41,6 +41,7 @@ import Gstreamer from './gstreamer';
 import Nvapi from './nvapi';
 import FsrMode from './fsr-mode';
 import FsrStrength from './fsr-strength';
+import FpsMode from './fps-mode';
 import type Config from '../games/config';
 import BiasMode from './bias-mode';
 import Window from './window';
@@ -79,6 +80,7 @@ export default class Plugins extends AbstractModule {
   private readonly NVAPI: Nvapi;
   private readonly FSR_MODE: FsrMode;
   private readonly FSR_STRENGTH: FsrStrength;
+  private readonly FPS_MODE: FpsMode;
   private readonly BIAS_MODE: BiasMode;
   private readonly BACKGROUND: Background;
   private readonly INFO: Info;
@@ -137,6 +139,7 @@ export default class Plugins extends AbstractModule {
     this.NVAPI = new Nvapi(this);
     this.FSR_MODE = new FsrMode(this);
     this.FSR_STRENGTH = new FsrStrength(this);
+    this.FPS_MODE = new FpsMode(this);
     this.BIAS_MODE = new BiasMode(this);
     this.BACKGROUND = new Background(this);
     this.INFO = new Info(this);
@@ -169,6 +172,7 @@ export default class Plugins extends AbstractModule {
 
       // config
       this.WINDOW,
+      this.FPS_MODE,
       this.FSR_MODE,
       this.FSR_STRENGTH,
       this.BIAS_MODE,
@@ -437,6 +441,12 @@ export default class Plugins extends AbstractModule {
 
     if (env) {
       result = Object.assign(result, env);
+    }
+
+    if (this.app.getGames().isFpsRun()) {
+      // `Play & FPS`: MangoHud подключается к Vulkan-слою или OpenGL-preload
+      // согласно FPS Mode из настроек игры.
+      result = Object.assign(result, await this.app.getMangoHud().getGameEnv(this.config));
     }
 
     return result;

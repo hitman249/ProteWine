@@ -3820,13 +3820,17 @@ impl gpui::Render for GpuixView {
         // удерживает фазу неподвижной.
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let background = {
-            let hardware_gpu = window
-                .gpu_specs()
-                .is_some_and(|specs| !specs.is_software_emulated);
+            // FPS Test анимируется и на llvmpipe, и при reduce-motion: это
+            // отдельное окно предпросмотра, где вращение кубов обязательно.
+            let preview = crate::background::animates_on_software();
+            let hardware_gpu = preview
+                || window
+                    .gpu_specs()
+                    .is_some_and(|specs| !specs.is_software_emulated);
             let active = window.is_window_active();
             let reduce_motion = cx.reduce_motion();
-            let paused = !active || !hardware_gpu || reduce_motion;
-            let animate = active && hardware_gpu && !reduce_motion;
+            let paused = !active || !hardware_gpu || (!preview && reduce_motion);
+            let animate = active && hardware_gpu && (preview || !reduce_motion);
             if animate && self.background_ticker.is_none() {
                 self.background_ticker = Some(window.spawn(cx, async move |cx| {
                     let mut delay_ms: u64 = BACKGROUND_TICK_MS;
@@ -3835,12 +3839,14 @@ impl gpui::Render for GpuixView {
                             .timer(Duration::from_millis(delay_ms))
                             .await;
                         match cx.update(|window, app| {
+                            let preview = crate::background::animates_on_software();
                             let animate = window.is_window_active()
                                 && !window.is_window_minimized()
-                                && !app.reduce_motion()
-                                && window
-                                    .gpu_specs()
-                                    .is_some_and(|specs| !specs.is_software_emulated);
+                                && (preview || !app.reduce_motion())
+                                && (preview
+                                    || window
+                                        .gpu_specs()
+                                        .is_some_and(|specs| !specs.is_software_emulated));
                             if animate {
                                 window.request_present_cached_frame();
                             }

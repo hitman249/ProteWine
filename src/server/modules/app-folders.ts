@@ -29,6 +29,10 @@ export default class AppFolders extends AbstractModule {
   private dosboxConfFile: string = '/data/configs/dosbox.conf';
   private dosboxRuLangFile: string = '/data/configs/russian.txt';
   private vkBasaltConfFile: string = '/data/configs/vkBasalt.conf';
+  private mangohudDir: string = '/bin/mangohud';
+  private mangohudCacheDir: string = '/data/cache/mangohud';
+  private mangohudConfFile: string = '/data/configs/MangoHud.conf';
+  private mangohudTestConfFile: string = '/data/cache/MangoHud-test.conf';
   private cacheDir: string = '/data/cache';
   private implicitLayerDir: string = '/data/cache/implicit_layer.d';
   private runPidFile: string = '/data/cache/run.pid';
@@ -265,6 +269,31 @@ export default class AppFolders extends AbstractModule {
 
   public async getVkBasaltConfFile(): Promise<string> {
     return await this.getRootDir() + this.vkBasaltConfFile;
+  }
+
+  /** Переносимая установка MangoHud: библиотеки, манифесты Vulkan и версия. */
+  public async getMangohudDir(): Promise<string> {
+    return await this.getRootDir() + this.mangohudDir;
+  }
+
+  /** Каталог скачанных архивов и временной распаковки MangoHud. */
+  public async getMangohudCacheDir(): Promise<string> {
+    return await this.getRootDir() + this.mangohudCacheDir;
+  }
+
+  /** Генерируемый `MangoHud.conf` из раздела `Prefix → FPS Settings`. */
+  public async getMangohudConfFile(): Promise<string> {
+    return await this.getRootDir() + this.mangohudConfFile;
+  }
+
+  /** Конфиг окна Test: тот же набор настроек плюс позиция top-right. */
+  public async getMangohudTestConfFile(): Promise<string> {
+    return await this.getRootDir() + this.mangohudTestConfFile;
+  }
+
+  /** Манифесты implicit-слоя Vulkan, указывающие на переносимые библиотеки. */
+  public async getMangohudImplicitLayerDir(): Promise<string> {
+    return `${await this.getMangohudDir()}/implicit_layer.d`;
   }
 
   public async getRunPidFile(): Promise<string> {

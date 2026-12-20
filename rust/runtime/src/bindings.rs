@@ -1042,6 +1042,7 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                         env,
                         shell: options.shell.unwrap_or(false),
                         detached: options.detached.unwrap_or(true),
+                        pdeathsig: options.pdeathsig.unwrap_or(false),
                     };
                     let spawned = match protewine_core::process::spawn(&cmd, &args, &options) {
                         Ok(spawned) => spawned,
@@ -1388,6 +1389,7 @@ struct SpawnOptionsJson {
     env: Option<HashMap<String, String>>,
     shell: Option<bool>,
     detached: Option<bool>,
+    pdeathsig: Option<bool>,
 }
 
 fn parse_signal(name: &str) -> i32 {

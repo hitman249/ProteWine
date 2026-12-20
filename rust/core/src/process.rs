@@ -11,6 +11,9 @@ pub struct SpawnOptions {
     pub shell: bool,
     /// Своя process group: killTree убивает всю группу.
     pub detached: bool,
+    /// Завершать процесс сигналом SIGTERM при смерти родительского процесса.
+    /// Нужно окнам-сателлитам (FPS Test), которые не должны пережить меню.
+    pub pdeathsig: bool,
 }
 
 pub struct Spawned {
@@ -105,10 +108,24 @@ pub fn spawn(cmd: &str, args: &[String], options: &SpawnOptions) -> anyhow::Resu
         .stderr(Stdio::piped());
 
     // setsid делает дочерний процесс лидером своей группы: killTree шлёт сигнал всей группе.
+    // PR_SET_PDEATHSIG привязывает сателлит к времени жизни родителя, даже если
+    // родитель завершился аварийно или его окно закрыто средствами WM.
+    let pdeathsig = options.pdeathsig;
+    // В дочернем процессе getppid() вернёт PID того, кто вызвал fork.
+    let parent_pid = std::process::id() as libc::pid_t;
     unsafe {
-        command.pre_exec(|| {
+        command.pre_exec(move || {
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
+            }
+            if pdeathsig {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // Родитель мог умереть между fork и prctl: сигнал тогда не придёт.
+                if libc::getppid() != parent_pid {
+                    libc::_exit(0);
+                }
             }
             Ok(())
         });

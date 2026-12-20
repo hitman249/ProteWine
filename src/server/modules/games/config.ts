@@ -5,6 +5,7 @@ import {SessionType} from '../kernels/abstract-kernel';
 import type AppFolders from '../app-folders';
 import type FileSystem from '../file-system';
 import type Settings from '../settings';
+import {FpsModes} from '../plugins/types';
 import type {BiasModes, FsrModes, FsrSharpening} from '../plugins/types';
 import type {EnvType} from '../kernels/environment';
 import type {App} from '../../app';
@@ -43,6 +44,8 @@ export type ConfigType = {
     fsrMode: FsrModes,
     fsrStrength: FsrSharpening,
     bias: BiasModes,
+    /** API оверлея FPS (`Play & FPS`), по умолчанию Vulkan. */
+    fpsMode: FpsModes,
   },
 }
 
@@ -393,6 +396,7 @@ ${container}`;
         fsrMode: '',
         fsrStrength: '2',
         bias: '',
+        fpsMode: FpsModes.VULKAN,
       },
     };
   }
@@ -452,5 +456,15 @@ ${container}`;
 
   public getBiasMode(): string {
     return _.get(this.config, 'kernel.bias', '');
+  }
+
+  /**
+   * Графический API оверлея FPS. Старые конфиги игры не содержат
+   * `kernel.fpsMode` — по умолчанию используется Vulkan.
+   */
+  public getFpsMode(): FpsModes {
+    const value: unknown = _.get(this.config, 'kernel.fpsMode', FpsModes.VULKAN);
+
+    return FpsModes.OPENGL === value ? FpsModes.OPENGL : FpsModes.VULKAN;
   }
 }

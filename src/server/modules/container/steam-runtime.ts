@@ -628,26 +628,50 @@ export default class SteamRuntime {
 
     const run: string = `"${this.path}/run" -- `;
     const lib64: string = await this.appFolders.getLib64Dir();
+    const mangohud: string = await this.appFolders.getMangohudDir();
+    const hasLib64: boolean = await this.fs.isDirectory(lib64);
+    // MangoHud лежит в переносимом `<root>/bin/mangohud`: без монтирования
+    // контейнер не увидит его библиотеки и манифесты Vulkan-слоя.
+    const hasMangohud: boolean = await this.fs.isDirectory(mangohud);
 
-    if (!await this.fs.isDirectory(lib64)) {
+    if (!hasLib64 && !hasMangohud) {
       return `${run}${cmd}`;
     }
 
+    const mounted: string[] = [];
+    if (hasLib64) {
+      mounted.push(lib64);
+    }
+    if (hasMangohud) {
+      mounted.push(mangohud);
+    }
+
     const existingFilesystems: string = core.env.get(FILESYSTEMS_RO_ENV) ?? '';
-    const filesystems: string = existingFilesystems ? `${existingFilesystems}:${lib64}` : lib64;
+    const filesystems: string = [existingFilesystems, ...mounted].filter(Boolean).join(':');
     const hostPath: string = core.env.get('PATH') ?? '';
 
     // Запускаем исходную shell-команду во внутреннем sh, предварительно добавив
     // bin/lib64 к LD_LIBRARY_PATH контейнера. PATH берётся с хоста, как было при
     // обычном раскрытии `$PATH` внешним shell'ом, — поведение запуска не меняется.
-    const script: string = [
-      `LD_LIBRARY_PATH="\${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:$` + LIB64_PATH_ENV + '}"',
-      `PATH="\${` + HOST_PATH_ENV + `:-$PATH}"`,
-      'export LD_LIBRARY_PATH PATH',
-      `unset ${LIB64_PATH_ENV} ${HOST_PATH_ENV}`,
-      `exec ${cmd}`,
-    ].join('; ');
+    const scriptParts: string[] = [];
+    if (hasLib64) {
+      scriptParts.push(`LD_LIBRARY_PATH="\${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:$` + LIB64_PATH_ENV + '}"');
+    }
+    scriptParts.push(`PATH="\${` + HOST_PATH_ENV + `:-$PATH}"`);
+    scriptParts.push(`export ${hasLib64 ? 'LD_LIBRARY_PATH ' : ''}PATH`);
+    scriptParts.push(`unset ${hasLib64 ? `${LIB64_PATH_ENV} ` : ''}${HOST_PATH_ENV}`);
+    scriptParts.push(`exec ${cmd}`);
+    const script: string = scriptParts.join('; ');
 
-    return `env ${FILESYSTEMS_RO_ENV}=${shellQuote(filesystems)} ${LIB64_PATH_ENV}=${shellQuote(lib64)} ${HOST_PATH_ENV}=${shellQuote(hostPath)} ${run}sh -c ${shellQuote(script)}`;
+    const envParts: string[] = [
+      `${FILESYSTEMS_RO_ENV}=${shellQuote(filesystems)}`,
+      `${HOST_PATH_ENV}=${shellQuote(hostPath)}`,
+    ];
+
+    if (hasLib64) {
+      envParts.splice(1, 0, `${LIB64_PATH_ENV}=${shellQuote(lib64)}`);
+    }
+
+    return `env ${envParts.join(' ')} ${run}sh -c ${shellQuote(script)}`;
   }
 }

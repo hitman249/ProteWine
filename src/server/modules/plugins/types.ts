@@ -9,6 +9,16 @@ export enum DxvkModes {
   ENABLE_ASYNC = 'enable-async',
 }
 
+/**
+ * Графический API, через который MangoHud рисует оверлей в игре.
+ * `VULKAN` — implicit-слой Vulkan (`MANGOHUD=1`), `OPENGL` — preload
+ * `libMangoHud_shim.so`, перехватывающий вызовы GL.
+ */
+export enum FpsModes {
+  VULKAN = 'vulkan',
+  OPENGL = 'opengl',
+}
+
 export enum FsrModes {
   DISABLE = '',
   ULTRA = 'ultra',

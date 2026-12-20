@@ -25,6 +25,16 @@ export enum ValueTemplate {
   BIAS_MODE = 'biasMode',
   MOUSE_OVERRIDE_ACCELERATION = 'mouseOverrideAcceleration',
   BACKGROUND = 'background',
+  FPS_MODE = 'fpsMode',
+  FPS_POSITION = 'fpsPosition',
+  FPS_PRESET = 'fpsPreset',
+  FPS_LIMIT = 'fpsLimit',
+  FPS_FONT_SIZE = 'fpsFontSize',
+  FPS_FONT_SCALE = 'fpsFontScale',
+  FPS_ROUND_CORNERS = 'fpsRoundCorners',
+  FPS_BACKGROUND_ALPHA = 'fpsBackgroundAlpha',
+  FPS_TEXT_ALPHA = 'fpsTextAlpha',
+  FPS_SAMPLING_PERIOD = 'fpsSamplingPeriod',
 }
 
 export type PluginType = {

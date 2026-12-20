@@ -1,4 +1,4 @@
-import {Backgrounds, BiasModes, DxvkModes, FsrModes, FsrSharpening, MouseOverrideAcceleration} from '../../server/modules/plugins/types';
+import {Backgrounds, BiasModes, DxvkModes, FpsModes, FsrModes, FsrSharpening, MouseOverrideAcceleration} from '../../server/modules/plugins/types';
 
 type ValueData = string | boolean | number;
 
@@ -33,6 +33,16 @@ export enum ValueLabels {
   MOUSE_OVERRIDE_ACCELERATION = 'mouseOverrideAcceleration',
   BACKGROUND = 'background',
   REGISTRY = 'registry',
+  FPS_MODE = 'fpsMode',
+  FPS_POSITION = 'fpsPosition',
+  FPS_PRESET = 'fpsPreset',
+  FPS_LIMIT = 'fpsLimit',
+  FPS_FONT_SIZE = 'fpsFontSize',
+  FPS_FONT_SCALE = 'fpsFontScale',
+  FPS_ROUND_CORNERS = 'fpsRoundCorners',
+  FPS_BACKGROUND_ALPHA = 'fpsBackgroundAlpha',
+  FPS_TEXT_ALPHA = 'fpsTextAlpha',
+  FPS_SAMPLING_PERIOD = 'fpsSamplingPeriod',
 }
 
 export enum ValueTypes {
@@ -42,6 +52,7 @@ export enum ValueTypes {
 
 export enum GameAction {
   RUN = 'run',
+  RUN_FPS = 'run-fps',
   DEBUG = 'debug',
   INFO = 'info',
 }
@@ -114,8 +125,79 @@ export default class Value {
       {value: DxvkModes.ENABLE_ASYNC, title: 'Enable & Async'},
       {value: DxvkModes.DISABLE, title: 'Disable'},
     ],
+    [ValueLabels.FPS_MODE]: [
+      {value: FpsModes.VULKAN, title: 'Vulkan'},
+      {value: FpsModes.OPENGL, title: 'OpenGL'},
+    ],
+    [ValueLabels.FPS_POSITION]: [
+      {value: 'top-left', title: 'Top left'},
+      {value: 'top-center', title: 'Top center'},
+      {value: 'top-right', title: 'Top right'},
+      {value: 'middle-left', title: 'Middle left'},
+      {value: 'middle-right', title: 'Middle right'},
+      {value: 'bottom-left', title: 'Bottom left'},
+      {value: 'bottom-center', title: 'Bottom center'},
+      {value: 'bottom-right', title: 'Bottom right'},
+    ],
+    [ValueLabels.FPS_PRESET]: [
+      {value: -1, title: 'Default'},
+      {value: 1, title: 'FPS only'},
+      {value: 2, title: 'Horizontal'},
+      {value: 3, title: 'Extended'},
+      {value: 4, title: 'Detailed'},
+    ],
+    [ValueLabels.FPS_LIMIT]: [
+      {value: 0, title: 'Unlimited'},
+      {value: 30, title: '30 FPS'},
+      {value: 60, title: '60 FPS'},
+      {value: 90, title: '90 FPS'},
+      {value: 120, title: '120 FPS'},
+      {value: 144, title: '144 FPS'},
+      {value: 165, title: '165 FPS'},
+      {value: 240, title: '240 FPS'},
+    ],
+    [ValueLabels.FPS_FONT_SIZE]: [
+      {value: 16, title: '16 px'},
+      {value: 18, title: '18 px'},
+      {value: 20, title: '20 px'},
+      {value: 24, title: '24 px'},
+      {value: 28, title: '28 px'},
+      {value: 32, title: '32 px'},
+    ],
+    [ValueLabels.FPS_FONT_SCALE]: [
+      {value: 0.75, title: '0.75x'},
+      {value: 1, title: '1x'},
+      {value: 1.25, title: '1.25x'},
+      {value: 1.5, title: '1.5x'},
+    ],
+    [ValueLabels.FPS_ROUND_CORNERS]: [
+      {value: 0, title: '0 px'},
+      {value: 4, title: '4 px'},
+      {value: 8, title: '8 px'},
+      {value: 12, title: '12 px'},
+      {value: 16, title: '16 px'},
+    ],
+    [ValueLabels.FPS_BACKGROUND_ALPHA]: [
+      {value: 0.2, title: '20%'},
+      {value: 0.35, title: '35%'},
+      {value: 0.5, title: '50%'},
+      {value: 0.65, title: '65%'},
+      {value: 0.8, title: '80%'},
+    ],
+    [ValueLabels.FPS_TEXT_ALPHA]: [
+      {value: 0.6, title: '60%'},
+      {value: 0.75, title: '75%'},
+      {value: 0.85, title: '85%'},
+      {value: 1, title: '100%'},
+    ],
+    [ValueLabels.FPS_SAMPLING_PERIOD]: [
+      {value: 250, title: '250 ms'},
+      {value: 500, title: '500 ms'},
+      {value: 1000, title: '1000 ms'},
+    ],
     [ValueLabels.GAME]: [
       {value: GameAction.RUN, title: 'Play'},
+      {value: GameAction.RUN_FPS, title: 'Play & FPS'},
       {value: GameAction.DEBUG, title: 'Debug'},
       {value: GameAction.INFO, title: 'Info'},
     ],

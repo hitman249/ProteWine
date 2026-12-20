@@ -40,6 +40,11 @@ export default class Games extends AbstractModule {
 
   private configs: Config[];
   private runningGame: {config: Config, process: WatchProcess};
+  /**
+   * Текущий запуск идёт в режиме `Play & FPS`: `Plugins.getEnv()` добавляет
+   * окружение MangoHud, а `Games.runById()` перед стартом ставит оверлей.
+   */
+  private fpsRun: boolean = false;
   /** `kill()` до того, как `tasks.kernel()` вернул процесс. */
   private launchCanceled: boolean = false;
   private windowWatchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -167,6 +172,7 @@ export default class Games extends AbstractModule {
   ): Promise<boolean> {
     timer.stop();
     this.runningGame = undefined;
+    this.fpsRun = false;
     this.launchCanceled = false;
 
     if (undefined !== hideWindowTimer) {
@@ -208,13 +214,23 @@ export default class Games extends AbstractModule {
     }
   }
 
-  public async runById(id: string | number, operation: KernelOperation = KernelOperation.RUN): Promise<boolean> {
+  /**
+   * Запуск игры. `fps` включает `Play & FPS`: перед стартом ставится
+   * MangoHud, а `Plugins.getEnv()` добавляет его окружение согласно FPS Mode
+   * из настроек игры.
+   */
+  public async runById(
+    id: string | number,
+    operation: KernelOperation = KernelOperation.RUN,
+    fps: boolean = false,
+  ): Promise<boolean> {
     const config: Config = await this.getById(id);
 
     if (!config) {
       return false;
     }
 
+    this.fpsRun = fps;
     this.fireEvent(GamesEvent.RUN);
 
     const headless: boolean = this.app.getHost().isHeadless();
@@ -235,12 +251,19 @@ export default class Games extends AbstractModule {
     }
 
     try {
+      if (fps) {
+        // Автоустановка последней версии MangoHud идёт через Network с
+        // поддержкой прокси; без установленного оверлея игра не стартует.
+        await this.app.getMangoHud().ensureInstalled();
+      }
+
       await this.monitor.save();
       this.app.getPlugins().setConfig(config);
     } catch (error: unknown) {
       // Подготовка запуска сорвалась до появления процесса: снимаем
       // runningGame, иначе UI навсегда считает игру запущенной.
       this.runningGame = undefined;
+      this.fpsRun = false;
 
       if (undefined !== hideWindowTimer) {
         clearTimeout(hideWindowTimer);
@@ -276,6 +299,7 @@ export default class Games extends AbstractModule {
       // накручивать время. Таймер скрытия окна тоже снимаем.
       timer.stop();
       this.runningGame = undefined;
+      this.fpsRun = false;
 
       if (undefined !== hideWindowTimer) {
         clearTimeout(hideWindowTimer);
@@ -317,6 +341,7 @@ export default class Games extends AbstractModule {
       this.stopWindowWatch();
       timer.stop();
       this.runningGame = undefined;
+      this.fpsRun = false;
 
       // `EXIT` обязателен даже при сбое восстановления монитора: иначе попап
       // остаётся открытым, а окно не возвращается из minimize.
@@ -347,10 +372,16 @@ export default class Games extends AbstractModule {
     return this.runningGame?.config;
   }
 
+  /** Идёт ли текущий запуск в режиме `Play & FPS`. */
+  public isFpsRun(): boolean {
+    return this.fpsRun;
+  }
+
   public async kill(): Promise<void> {
     const runningGame: {config: Config, process: WatchProcess} | undefined = this.runningGame;
 
     this.runningGame = undefined;
+    this.fpsRun = false;
     this.stopWindowWatch();
 
     if (!runningGame) {

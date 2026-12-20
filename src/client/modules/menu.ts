@@ -25,6 +25,8 @@ export enum MenuItemId {
   UPDATES = 'updates',
   PLUGINS = 'plugins',
   SETTINGS = 'settings',
+  FPS_SETTINGS = 'fps-settings',
+  FPS_TEST = 'fps-test',
   CONFIG = 'config',
   REGISTRY = 'registry',
   GAMEPAD = 'gamepad',
@@ -314,6 +316,10 @@ export default class Menu extends EventListener {
     return client.getApi().getPlugins().getSettings();
   };
 
+  private readonly fetchFpsSettings: () => Promise<MenuItemType[]> = async (): Promise<MenuItemType[]> => {
+    return client.getApi().getFps().getSettings();
+  };
+
   private readonly fetchUpdates: () => Promise<MenuItemType[]> = async (): Promise<MenuItemType[]> => {
     return client.getApi().getUpdate().getList();
   };
@@ -379,6 +385,7 @@ export default class Menu extends EventListener {
         {id: MenuItemId.WINETRICKS, icon: 'wine', title: 'Winetricks', popup: PopupNames.WINETRICKS},
         {id: MenuItemId.PLUGINS, icon: 'settings', title: 'Plugins', items: this.fetchPlugins},
         {id: MenuItemId.SETTINGS, icon: 'settings', title: 'Settings', items: this.fetchSettings},
+        {id: MenuItemId.FPS_SETTINGS, icon: 'video', title: 'FPS Settings', items: this.fetchFpsSettings},
         {id: MenuItemId.CONFIG, icon: 'config', title: 'Config', popup: PopupNames.EXECUTING},
         {id: MenuItemId.REGISTRY, icon: 'registry', title: 'Registry', popup: PopupNames.REGISTRY},
         {id: MenuItemId.GAMEPAD, icon: 'gamepad', title: 'Gamepad', popup: PopupNames.EXECUTING},
@@ -485,6 +492,21 @@ export default class Menu extends EventListener {
 
   public clearPrefixPlugins(): void {
     this.clearChildren(this.getColumn(MenuItemId.PREFIX), [MenuItemId.PLUGINS, MenuItemId.SETTINGS]);
+  }
+
+  /** Сброс кэша раздела `Prefix → FPS Settings` после смены его значения. */
+  public clearFpsSettings(): void {
+    this.clearChildren(this.getColumn(MenuItemId.PREFIX), [MenuItemId.FPS_SETTINGS]);
+  }
+
+  /** Идентификаторы настроек MangoHud из колонки `FPS Settings`. */
+  public getFpsKeys(): string[] {
+    const prefix: MenuItem | undefined = this.getColumn(MenuItemId.PREFIX);
+    const group: MenuItem | undefined = prefix
+      ?.getItems()
+      .find((item: MenuItem): boolean => MenuItemId.FPS_SETTINGS === item.id);
+
+    return (group?.getItems?.() || []).map((item: MenuItem): string => item.id);
   }
 
   public clearLayers(): void {

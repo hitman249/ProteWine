@@ -1054,15 +1054,46 @@ pub enum WaveShader {
     Visu737 = 20,
     /// «waves01»: двадцать синусоидальных линий в повёрнутых координатах.
     Waves01 = 21,
+    /// Сцена окна FPS Test: прозрачные светящиеся кубы над неоновой сеткой.
+    /// Не входит в случайный выбор фона настроек — только для `--fps-test`.
+    FpsTest = 22,
 }
 
 impl WaveShader {
     /// Количество вариантов. Порядок `ALL` совпадает с порядком
     /// shader-модулей в `gpui_wgpu`.
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 23;
 
     /// Все варианты в порядке `index()`.
     pub const ALL: [WaveShader; WaveShader::COUNT] = [
+        WaveShader::Breathe,
+        WaveShader::FiveHundred,
+        WaveShader::ChillyWaves2,
+        WaveShader::MenuEffect,
+        WaveShader::NoiseSculptorShape,
+        WaveShader::PlasmaWaves,
+        WaveShader::SinMove,
+        WaveShader::Sinebabe,
+        WaveShader::WavingLights,
+        WaveShader::GlowSineWaves,
+        WaveShader::CoolWaveForm,
+        WaveShader::CoolWaveShader2,
+        WaveShader::CosmicStrands,
+        WaveShader::LaserLandscape,
+        WaveShader::NeonWavesGreen,
+        WaveShader::SignalFirstWave,
+        WaveShader::WaveDance,
+        WaveShader::LavaSineAndCosineWaves,
+        WaveShader::Maxwell145,
+        WaveShader::SomeSinusWaves,
+        WaveShader::Visu737,
+        WaveShader::Waves01,
+        WaveShader::FpsTest,
+    ];
+
+    /// Варианты, которые может выбрать пользователь в настройке Background
+    /// (случайный выбор и `PROTEWINE_BACKGROUND`): без служебного FpsTest.
+    pub const BACKGROUNDS: [WaveShader; 22] = [
         WaveShader::Breathe,
         WaveShader::FiveHundred,
         WaveShader::ChillyWaves2,
@@ -1117,6 +1148,7 @@ impl WaveShader {
             WaveShader::SomeSinusWaves => "some_sinus_waves",
             WaveShader::Visu737 => "visu_737",
             WaveShader::Waves01 => "waves01",
+            WaveShader::FpsTest => "fps_test",
         }
     }
 
