@@ -461,6 +461,7 @@ impl CustomElementRegistry {
     }
 
     /// Store a decoded image on an `<img>` host node, creating the adapter if needed.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn set_live_image(
         &mut self,
         id: u64,
@@ -502,19 +503,6 @@ impl CustomElementRegistry {
                 window.drop_image(image).ok();
             }
             entry.element.destroy();
-        }
-    }
-
-    /// Destroy every live instance. Only for app teardown.
-    ///
-    /// An instance can hold a `gpui::Entity` handle: `<input>` keeps an
-    /// `Entity<TextEditorState>`. gpui's leak detector panics if any handle is
-    /// still alive when the `App` drops, so the registry has to be emptied
-    /// while the `App` is still there.
-    pub fn destroy_all(&mut self) {
-        let ids: Vec<u64> = self.instances.keys().copied().collect();
-        for id in ids {
-            self.destroy(id);
         }
     }
 }
@@ -658,7 +646,7 @@ mod tests {
 
         let mut registry = CustomElementRegistry::with_defaults();
         assert!(registry.get_or_create(1, "test-registered").is_some());
-        assert!(registry.get_or_create(2, "code").is_some());
+        assert!(registry.get_or_create(2, "input").is_some());
         assert!(registry.get_or_create(3, "test-never-registered").is_none());
     }
 

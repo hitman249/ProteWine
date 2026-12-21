@@ -168,15 +168,6 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(bindings);
 }
 
-/// A terminal app quits on ctrl-c. Unbinding the text field's ctrl-c copy lets
-/// the keystroke reach the terminal platform while a field has focus.
-pub fn init_terminal(cx: &mut App) {
-    cx.bind_keys(
-        [INPUT_KEY_CONTEXT, TEXTAREA_KEY_CONTEXT, TEXTAREA_SUBMIT_KEY_CONTEXT]
-            .map(|context| KeyBinding::new("ctrl-c", gpui::NoAction, Some(context))),
-    );
-}
-
 fn text_editor_bindings(
     context: &'static str,
     multiline: bool,
@@ -258,6 +249,7 @@ fn text_editor_bindings(
     bindings
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 fn browser_platform_is_macos(platform: &str, user_agent: &str) -> bool {
     platform.starts_with("Mac")
         || user_agent.contains("Macintosh")

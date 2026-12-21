@@ -330,6 +330,7 @@ impl CustomElement for ImgElement {
 }
 
 /// Byte order of a packed `setImagePixels` buffer. Alpha is straight in both.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
     Rgba,
@@ -337,6 +338,7 @@ pub enum PixelFormat {
     Bgra,
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 impl PixelFormat {
     pub fn parse(format: Option<&str>) -> std::result::Result<Self, String> {
         match format {
@@ -356,6 +358,7 @@ impl PixelFormat {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn render_image_from_pixels(
     width: u32,
     height: u32,
@@ -384,6 +387,7 @@ pub fn render_image_from_pixels(
         .ok_or_else(|| format!("{name} pixel buffer is not a valid image"))
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn render_image_from_encoded(
     bytes: Vec<u8>,
     svg_renderer: gpui::SvgRenderer,
@@ -395,6 +399,7 @@ pub fn render_image_from_encoded(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn sniff_image_format(bytes: &[u8]) -> Option<gpui::ImageFormat> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
         Some(gpui::ImageFormat::Png)
@@ -427,6 +432,7 @@ fn sniff_image_format(bytes: &[u8]) -> Option<gpui::ImageFormat> {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn looks_like_svg(bytes: &[u8]) -> bool {
     let start = std::str::from_utf8(bytes)
         .ok()

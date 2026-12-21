@@ -132,11 +132,13 @@ fn start_region_at(position: gpui::Point<gpui::Pixels>) -> Option<bool> {
 }
 
 /// Every string painted in the last frame, in paint order. Test-facing.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn painted_text() -> Vec<String> {
     PAINTED.with(|p| p.borrow().iter().map(|s| s.to_string()).collect())
 }
 
 /// Every highlight wash painted in the last frame, in paint order. Test-facing.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn painted_highlights() -> Vec<PaintedHighlight> {
     HIGHLIGHTS.with(|h| h.borrow().clone())
 }

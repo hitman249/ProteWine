@@ -83,6 +83,7 @@ pub type EventCallback = Arc<dyn Fn(EventPayload) + Send + Sync>;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub type EventCallback = Rc<dyn Fn(EventPayload)>;
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn raw_dimension_u32(value: f64, label: &str) -> std::result::Result<u32, String> {
     if !value.is_finite() || value <= 0.0 || value.fract() != 0.0 || value > u32::MAX as f64 {
         return Err(format!(
@@ -90,11 +91,6 @@ fn raw_dimension_u32(value: f64, label: &str) -> std::result::Result<u32, String
         ));
     }
     Ok(value as u32)
-}
-
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) fn dimension_u32(value: f64, label: &str) -> Result<u32> {
-    raw_dimension_u32(value, label).map_err(Error::from_reason)
 }
 
 fn raw_element_id(id: f64) -> std::result::Result<u64, String> {
@@ -142,7 +138,7 @@ impl EmbeddedPlatform {
     }
 }
 
-/// `WindowOptions.terminal`, else `GPUIX_TERMINAL=1`.
+// `WindowOptions.terminal`, else `GPUIX_TERMINAL=1`.
 #[cfg(any(
     target_os = "macos",
     target_os = "windows",
@@ -389,7 +385,6 @@ enum UiCommand {
         response: SyncSender<bool>,
     },
     SetWindowTitle(String),
-    UpdateApp(Box<dyn FnOnce(&mut gpui::App) + Send>),
     RegisterFont {
         bytes: Vec<u8>,
         response: SyncSender<std::result::Result<(), String>>,
@@ -474,10 +469,6 @@ async fn run_ui_commands(
                 cx.notify();
                 window.refresh();
             }),
-            UiCommand::UpdateApp(update) => {
-                cx.update(update);
-                anyhow::Ok(())
-            }
             UiCommand::RegisterFont { bytes, response } => {
                 window.update(cx, move |view, window, cx| {
                     response.send(view.register_font(bytes, window, cx)).ok();
@@ -600,25 +591,6 @@ impl GpuixRenderer {
             .ok_or_else(|| Error::from_reason("GPUI application is not initialized"))?
             .unbounded_send(command)
             .map_err(|_| Error::from_reason("The GPUI UI thread is not running"))
-    }
-
-    /// Run `update` against the GPUI app, on the thread that owns it.
-    fn update_app(&self, update: impl FnOnce(&mut gpui::App) + Send + 'static) -> Result<()> {
-        #[cfg(target_os = "macos")]
-        return with_app(update);
-
-        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
-        return self.send_ui_command(UiCommand::UpdateApp(Box::new(update)));
-
-        #[cfg(not(any(
-            target_os = "macos",
-            target_os = "windows",
-            target_os = "linux",
-            target_os = "freebsd"
-        )))]
-        Err(Error::from_reason(
-            "The production GPUIX renderer does not support this operating system",
-        ))
     }
 
     /// Draw a frame now, for reads called with `forceRender`.
@@ -2621,6 +2593,7 @@ impl GpuixView {
         }
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn set_live_image(
         &mut self,
         id: u64,
@@ -2650,6 +2623,7 @@ impl GpuixView {
         Ok(())
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn set_image_pixels(
         &mut self,
         id: u64,
@@ -2665,6 +2639,7 @@ impl GpuixView {
         self.set_live_image(id, image, window, cx)
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn set_encoded_image(
         &mut self,
         id: u64,
@@ -2697,6 +2672,7 @@ impl GpuixView {
         Ok(())
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn scroll_element_into_view(&self, id: u64) -> bool {
         let Some((scroller_id, child_index)) = self.scroll_target(id) else {
             return false;
@@ -2711,6 +2687,7 @@ impl GpuixView {
         false
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     fn scroll_target(&self, id: u64) -> Option<(u64, usize)> {
         let tree = self.tree.lock().unwrap();
         let mut current = id;
@@ -2892,44 +2869,6 @@ impl GpuixView {
             payload.end_index = Some((index + 1) as f64);
         });
         true
-    }
-
-    /// The list's logical scroll anchor as
-    /// `[item_ix, offset_in_item_px, viewport_height_px]`.
-    ///
-    /// `item_ix == item count` is gpui's at-end sentinel (a bottom-aligned
-    /// list resting at its very end); the viewport height is what lets a
-    /// caller convert that into a position relative to the trailing rows.
-    pub(crate) fn virtual_list_scroll_top(&self, id: u64) -> Option<[f64; 3]> {
-        let state = &self.virtual_lists.get(&id)?.state;
-        let top = state.logical_scroll_top();
-        Some([
-            top.item_ix as f64,
-            f64::from(f32::from(top.offset_in_item)),
-            f64::from(f32::from(state.viewport_bounds().size.height)),
-        ])
-    }
-
-    pub(crate) fn set_virtual_list_offset(&self, id: u64, x: f32, y: f32) -> bool {
-        let Some(entry) = self.virtual_lists.get(&id) else {
-            return false;
-        };
-        entry
-            .state
-            .set_offset_from_scrollbar(gpui::point(gpui::px(x), gpui::px(y)));
-        true
-    }
-
-    pub(crate) fn virtual_list_offset(&self, id: u64) -> Option<[f64; 2]> {
-        let offset = self
-            .virtual_lists
-            .get(&id)?
-            .state
-            .scroll_px_offset_for_scrollbar();
-        Some([
-            f64::from(f32::from(offset.x)),
-            f64::from(f32::from(offset.y)),
-        ])
     }
 
     pub(crate) fn reveal_virtual_list_ancestor(&self, id: u64) -> bool {
@@ -5979,6 +5918,7 @@ pub struct WindowInsets {
     pub effective: EdgeInsets,
 }
 
+#[cfg(target_os = "macos")]
 impl WindowInsets {
     fn from_gpui(insets: gpui::WindowInsets) -> Self {
         let effective = insets.effective();
@@ -5990,6 +5930,7 @@ impl WindowInsets {
     }
 }
 
+#[cfg(target_os = "macos")]
 impl EdgeInsets {
     fn from_gpui(insets: gpui::Edges<gpui::Pixels>) -> Self {
         Self {
@@ -6582,65 +6523,6 @@ mod batch_tests {
 }
 
 #[cfg(test)]
-mod path_prompt_options_tests {
-    use super::*;
-
-    #[test]
-    fn defaults_to_one_file_and_maps_directory_prompts() {
-        let defaults = PathPromptOptions::to_gpui(None).expect("default prompt");
-        assert!(defaults.files);
-        assert!(!defaults.directories);
-        assert!(!defaults.multiple);
-        assert!(defaults.prompt.is_none());
-
-        let directories = PathPromptOptions::to_gpui(Some(PathPromptOptions {
-            directories: Some(true),
-            multiple: Some(true),
-            prompt: Some("Choose folder".to_string()),
-            ..PathPromptOptions::default()
-        }))
-        .expect("directory prompt");
-        assert!(!directories.files);
-        assert!(directories.directories);
-        assert!(directories.multiple);
-        assert_eq!(directories.prompt.as_deref(), Some("Choose folder"));
-    }
-
-    #[test]
-    fn rejects_a_prompt_that_selects_nothing() {
-        let error = PathPromptOptions::to_gpui(Some(PathPromptOptions {
-            files: Some(false),
-            directories: Some(false),
-            ..PathPromptOptions::default()
-        }))
-        .expect_err("an empty path prompt must fail");
-        assert!(error.reason.contains("requires files or directories"));
-    }
-
-    #[test]
-    fn mixed_selection_matches_platform_support() {
-        let result = PathPromptOptions::to_gpui(Some(PathPromptOptions {
-            files: Some(true),
-            directories: Some(true),
-            ..PathPromptOptions::default()
-        }));
-        if cfg!(target_os = "macos") {
-            assert!(result.is_ok());
-        } else {
-            assert!(result
-                .expect_err("mixed selection must fail")
-                .reason
-                .contains("only supported on macOS"));
-        }
-    }
-
-    #[test]
-    fn an_empty_platform_selection_is_cancellation() {
-        assert_eq!(path_prompt_result(Ok(Some(Vec::new()))).unwrap(), None);
-    }
-}
-
-#[cfg(test)]
 mod window_options_tests {
     use super::*;
 
@@ -6695,7 +6577,6 @@ mod window_options_tests {
         let gpui_options = mapped(WindowOptions {
             title: Some("Background".to_string()),
             resizable: Some(false),
-            window_background: Some("blurred".to_string()),
             min_width: Some(320.0),
             min_height: Some(240.0),
             focus: Some(false),
@@ -6704,10 +6585,6 @@ mod window_options_tests {
         let titlebar = gpui_options.titlebar.expect("titlebar options");
         assert_eq!(titlebar.title.as_deref(), Some("Background"));
         assert!(!gpui_options.is_resizable);
-        assert_eq!(
-            gpui_options.window_background,
-            gpui::WindowBackgroundAppearance::Blurred
-        );
         assert_eq!(
             gpui_options.window_min_size,
             Some(gpui::size(gpui::px(320.0), gpui::px(240.0)))
@@ -6724,68 +6601,10 @@ mod window_options_tests {
     }
 
     #[test]
-    fn without_layer_shell_the_window_is_normal_with_a_titlebar() {
+    fn the_window_is_normal_with_a_titlebar() {
         let gpui_options = mapped(WindowOptions::default());
         assert_eq!(gpui_options.kind, gpui::WindowKind::Normal);
         assert!(gpui_options.titlebar.is_some());
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn layer_shell_options_map_to_a_layer_shell_window_kind() {
-        use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
-
-        let gpui_options = mapped(WindowOptions {
-            app_id: Some("kite-panel".to_string()),
-            layer_shell: Some(LayerShellOptions {
-                namespace: Some("kite-panel".to_string()),
-                layer: Some("top".to_string()),
-                anchor: Some(vec![
-                    "top".to_string(),
-                    "left".to_string(),
-                    "right".to_string(),
-                ]),
-                exclusive_zone: Some(34.0),
-                exclusive_edge: Some("top".to_string()),
-                margin: Some(vec![0.0, 0.0, 0.0, 0.0]),
-                keyboard_interactivity: Some("none".to_string()),
-            }),
-            ..WindowOptions::default()
-        });
-
-        assert!(gpui_options.titlebar.is_none());
-        match gpui_options.kind {
-            gpui::WindowKind::LayerShell(opts) => {
-                assert_eq!(opts.namespace, "kite-panel");
-                assert_eq!(opts.layer, Layer::Top);
-                assert_eq!(opts.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-                assert_eq!(opts.exclusive_zone, Some(gpui::px(34.0)));
-                assert_eq!(opts.exclusive_edge, Some(Anchor::TOP));
-                assert_eq!(
-                    opts.margin,
-                    Some((gpui::px(0.0), gpui::px(0.0), gpui::px(0.0), gpui::px(0.0)))
-                );
-                assert_eq!(opts.keyboard_interactivity, KeyboardInteractivity::None);
-            }
-            other => panic!("expected a layer-shell window kind, got {other:?}"),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn layer_shell_anchor_defaults_to_a_top_bar() {
-        use gpui::layer_shell::Anchor;
-
-        let gpui_options = mapped(WindowOptions {
-            layer_shell: Some(LayerShellOptions::default()),
-            ..WindowOptions::default()
-        });
-        match gpui_options.kind {
-            gpui::WindowKind::LayerShell(opts) => {
-                assert_eq!(opts.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
-            }
-            other => panic!("expected a layer-shell window kind, got {other:?}"),
-        }
     }
 }
 

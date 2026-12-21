@@ -12,11 +12,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 use std::time::Duration;
 
+use gpui::{canvas, px, App, Bounds, IntoElement, Pixels, Styled};
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 use gpui::{
-    canvas, point, px, App, Bounds, InputEvent, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Styled, Window,
+    point, InputEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
 use web_time::Instant;
 
@@ -119,6 +121,7 @@ pub fn record_bounds(id: u64, bounds: Bounds<Pixels>) {
     });
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn get_bounds(id: u64) -> Option<ElementBounds> {
     BOUNDS.with(|cell| cell.borrow().get(&id).copied())
 }
@@ -153,14 +156,6 @@ impl SharedPaintedFrame {
             f64::from(f32::from(viewport.width)),
             f64::from(f32::from(viewport.height)),
         ));
-    }
-
-    pub fn bounds(&self, id: u64) -> Option<ElementBounds> {
-        self.0.lock().unwrap().bounds.get(&id).copied()
-    }
-
-    pub fn all_bounds(&self) -> HashMap<u64, ElementBounds> {
-        self.0.lock().unwrap().bounds.clone()
     }
 
     /// `None` until the first frame has painted.
@@ -207,10 +202,14 @@ pub fn bounds_tracker(id: u64, selection_start: Option<bool>) -> impl IntoElemen
 
 enum ClockMode {
     Live,
-    Frozen { now: Instant },
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+    Frozen {
+        now: Instant,
+    },
 }
 
 struct ClockInner {
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
     origin: Instant,
     mode: ClockMode,
 }
@@ -230,6 +229,7 @@ impl HostClock {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Mutex::new(ClockInner {
+                #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
                 origin: Instant::now(),
                 mode: ClockMode::Live,
             })),
@@ -240,11 +240,12 @@ impl HostClock {
         let inner = self.inner.lock().unwrap();
         match inner.mode {
             ClockMode::Live => Instant::now(),
+            #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
             ClockMode::Frozen { now } => now,
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn now_ms(&self) -> f64 {
         let inner = self.inner.lock().unwrap();
         current_instant(&inner)
@@ -253,6 +254,7 @@ impl HostClock {
             * 1000.0
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn pause(&self) -> f64 {
         let mut inner = self.inner.lock().unwrap();
         let now = current_instant(&inner);
@@ -260,6 +262,7 @@ impl HostClock {
         now.saturating_duration_since(inner.origin).as_secs_f64() * 1000.0
     }
 
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn set_ms(&self, now_ms: f64) -> f64 {
         let mut inner = self.inner.lock().unwrap();
         let now = inner.origin + duration_ms(now_ms);
@@ -267,6 +270,7 @@ impl HostClock {
         now_ms
     }
 
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn fast_forward_ms(&self, delta_ms: f64) -> f64 {
         let mut inner = self.inner.lock().unwrap();
         let now = current_instant(&inner) + duration_ms(delta_ms);
@@ -274,6 +278,7 @@ impl HostClock {
         now.saturating_duration_since(inner.origin).as_secs_f64() * 1000.0
     }
 
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn resume(&self) -> f64 {
         let mut inner = self.inner.lock().unwrap();
         let elapsed = current_instant(&inner).saturating_duration_since(inner.origin);
@@ -283,17 +288,21 @@ impl HostClock {
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 fn current_instant(inner: &ClockInner) -> Instant {
     match inner.mode {
         ClockMode::Live => Instant::now(),
+        #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
         ClockMode::Frozen { now } => now,
     }
 }
 
+#[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
 fn duration_ms(ms: f64) -> Duration {
     Duration::from_secs_f64((ms / 1000.0).max(0.0))
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn mouse_button(button: u32) -> MouseButton {
     match button {
         1 => MouseButton::Middle,
@@ -309,6 +318,7 @@ pub fn mouse_button(button: u32) -> MouseButton {
 ///
 /// A string, not an object, because the same value has to cross the napi, the
 /// wasm and the stdio boundary, and only wasm makes objects awkward.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn parse_modifiers(modifiers: Option<&str>) -> Modifiers {
     let mut parsed = Modifiers::default();
     let Some(text) = modifiers else {
@@ -327,52 +337,9 @@ pub fn parse_modifiers(modifiers: Option<&str>) -> Modifiers {
     parsed
 }
 
-pub fn dispatch_keystrokes(
-    window: &mut Window,
-    cx: &mut App,
-    keystrokes: &str,
-) -> Result<(), String> {
-    for keystroke in keystrokes.split(' ') {
-        window.dispatch_keystroke(parse_keystroke(keystroke)?, cx);
-    }
-    Ok(())
-}
-
-pub fn dispatch_key_down(
-    window: &mut Window,
-    cx: &mut App,
-    keystroke: &str,
-    is_held: bool,
-) -> Result<(), String> {
-    window.dispatch_event(
-        KeyDownEvent {
-            keystroke: parse_keystroke(keystroke)?,
-            is_held,
-            prefer_character_input: false,
-        }
-        .to_platform_input(),
-        cx,
-    );
-    Ok(())
-}
-
-pub fn dispatch_key_up(window: &mut Window, cx: &mut App, keystroke: &str) -> Result<(), String> {
-    window.dispatch_event(
-        KeyUpEvent {
-            keystroke: parse_keystroke(keystroke)?,
-        }
-        .to_platform_input(),
-        cx,
-    );
-    Ok(())
-}
-
-fn parse_keystroke(keystroke: &str) -> Result<Keystroke, String> {
-    Keystroke::parse(keystroke).map_err(|error| format!("Invalid keystroke '{keystroke}': {error}"))
-}
-
 /// Every automation mouse dispatcher takes modifiers, so a test can drive
 /// cmd-wheel zoom, shift-click range selection, or alt-drag duplication.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn dispatch_click(
     window: &mut Window,
     cx: &mut App,
@@ -406,6 +373,7 @@ pub fn dispatch_click(
     );
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn dispatch_mouse_down(
     window: &mut Window,
     cx: &mut App,
@@ -427,6 +395,7 @@ pub fn dispatch_mouse_down(
     );
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn dispatch_mouse_up(
     window: &mut Window,
     cx: &mut App,
@@ -447,6 +416,7 @@ pub fn dispatch_mouse_up(
     );
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn dispatch_mouse_move(
     window: &mut Window,
     cx: &mut App,
@@ -466,6 +436,7 @@ pub fn dispatch_mouse_move(
     );
 }
 
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn dispatch_scroll_wheel(
     window: &mut Window,
     cx: &mut App,

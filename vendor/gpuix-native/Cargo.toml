@@ -4,7 +4,6 @@ version = "0.11.0"
 edition = "2021"
 description = "GPUI-движок ProteWine: retained tree и мост событий без N-API"
 license = "Apache-2.0"
-license-file = "LICENSE"
 
 [lib]
 crate-type = ["rlib"]

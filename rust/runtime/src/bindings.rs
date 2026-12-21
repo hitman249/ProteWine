@@ -15,8 +15,6 @@ use crate::Shared;
 
 /// Процесс, запущенный `core.process.spawn`.
 pub struct ProcessEntry {
-    pub pid: u32,
-    pub pgid: i64,
     stdout_buf: String,
     stderr_buf: String,
     stdout_cb: Option<Persistent<Function<'static>>>,
@@ -29,10 +27,8 @@ pub struct ProcessEntry {
 }
 
 impl ProcessEntry {
-    fn new(pid: u32, pgid: i64) -> Self {
+    fn new() -> Self {
         Self {
-            pid,
-            pgid,
             stdout_buf: String::new(),
             stderr_buf: String::new(),
             stdout_cb: None,
@@ -1084,7 +1080,7 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                     shared
                         .processes
                         .borrow_mut()
-                        .insert(handle, ProcessEntry::new(pid, pgid));
+                        .insert(handle, ProcessEntry::new());
                     let payload = serde_json::json!({ "id": handle, "pid": pid, "gid": pgid }).to_string();
                     let resolve_ctx = resolve.ctx().clone();
                     let value = resolve_ctx

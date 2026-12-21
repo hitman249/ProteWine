@@ -30,6 +30,7 @@ pub fn plain_runs(text: &str, font: &Font, color: Hsla) -> Vec<TextRun> {
 ///
 /// `spans` must be sorted and non-overlapping, with byte ranges relative to
 /// `line`. Gaps become `plain_color`. The returned runs sum to `line.len()`.
+#[cfg(test)]
 pub fn runs_for_spans(
     line: &str,
     spans: &[(std::ops::Range<usize>, Hsla)],

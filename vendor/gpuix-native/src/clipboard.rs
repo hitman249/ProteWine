@@ -1,22 +1,9 @@
-//! Clipboard text for the JS binding and the text editor's paste.
+//! Clipboard text for the text editor's paste.
 //!
 //! Only string entries are modelled. Images, files and metadata stay inside
 //! GPUI: an app that copied a file should not receive a path to paste.
 
 use gpui::{ClipboardEntry, ClipboardItem};
-
-/// Write `text` as the only clipboard entry.
-///
-/// An empty string is a real entry, so it clears the clipboard instead of
-/// leaving the previous contents behind.
-pub fn write_text(cx: &gpui::App, text: String) {
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-}
-
-/// The clipboard's text, or `None` when it holds no text at all.
-pub fn read(cx: &gpui::App) -> Option<String> {
-    text(cx.read_from_clipboard())
-}
 
 /// Text to paste into a text field. A file-only clipboard has no text: pasting
 /// its paths would insert something the user never copied.
