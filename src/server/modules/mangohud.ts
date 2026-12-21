@@ -91,6 +91,12 @@ export default class MangoHud extends AbstractModule {
   private syncing: Promise<void> | undefined;
   private openingTest: Promise<void> | undefined;
   private testProcess: CoreProcessHandle | undefined;
+  /**
+   * Конфиг и режим окна Test, с которыми запущен текущий процесс. Повторный
+   * Test с другими настройками перезапускает окно, чтобы MangoHud перечитал
+   * новый конфиг; тот же конфиг не пересоздаёт окно на автоповторе Enter.
+   */
+  private testSignature: string | undefined;
 
   constructor(appFolders: AppFolders, fs: FileSystem, network: Network, settings: Settings) {
     super();
@@ -436,7 +442,15 @@ export default class MangoHud extends AbstractModule {
       return;
     }
 
-    await this.settings.set(`fps.${def.key}`, coerceFpsSetting(def, value));
+    await this.settings.setFpsSetting(def.key, coerceFpsSetting(def, value));
+  }
+
+  private getFpsOverrides(): string[] {
+    const overrides: unknown = this.settings.toConfig()?.fpsOverrides;
+
+    return Array.isArray(overrides)
+      ? overrides.filter((key: unknown): key is string => 'string' === typeof key)
+      : [];
   }
 
   /** Пункты раздела `Prefix → FPS Settings`: Test первым, затем настройки. */
@@ -472,13 +486,16 @@ export default class MangoHud extends AbstractModule {
   }
 
   /**
-   * Текст `MangoHud.conf`. Правила `truthy`/`falsy` не пишут значения по
-   * умолчанию, чтобы не перебивать пресет; `always` пишут выбранное значение
-   * (позиция, прозрачность, размер шрифта). Для окна Test дополнительно
-   * закрепляются `position=top-right` и `no_display=0`.
+   * Текст `MangoHud.conf`. Правила `truthy`/`falsy` для незатронутых опций не
+   * пишут значения по умолчанию, чтобы не перебивать пресет; `always` пишут
+   * выбранное значение (позиция, прозрачность, размер шрифта). Явно выбранные
+   * пользователем настройки (`fpsOverrides`) пишутся даже при значении по
+   * умолчанию и перебивают Preset. Окно Test использует тот же конфиг, что и
+   * игры: отдельные overrides позиции/видимости не подменяют настройки.
    */
-  public renderConfig(test: boolean = false): string {
+  public renderConfig(): string {
     const lines: string[] = ['### ProteWine MangoHud configuration'];
+    const overrides: string[] = this.getFpsOverrides();
 
     for (const def of FPS_SETTINGS) {
       const value: FpsSettingValue = this.getSetting(def);
@@ -486,7 +503,11 @@ export default class MangoHud extends AbstractModule {
       if ('boolean' === typeof def.defaultValue) {
         const enabled: boolean = Boolean(value);
 
-        if ('truthy' === def.emit && enabled) {
+        if (overrides.includes(def.key)) {
+          // Явный выбор пользователя перебивает Preset даже для значения по
+          // умолчанию: MangoHud применяет preset только к незаданным опциям.
+          lines.push(`${def.option}=${enabled ? '1' : '0'}`);
+        } else if ('truthy' === def.emit && enabled) {
           lines.push(`${def.option}=1`);
         } else if ('falsy' === def.emit && !enabled) {
           lines.push(`${def.option}=0`);
@@ -502,12 +523,6 @@ export default class MangoHud extends AbstractModule {
       lines.push(`${def.option}=${String(value)}`);
     }
 
-    if (test) {
-      lines.push('### FPS test window overrides');
-      lines.push('position=top-right');
-      lines.push('no_display=0');
-    }
-
     return `${lines.join('\n')}\n`;
   }
 
@@ -518,7 +533,7 @@ export default class MangoHud extends AbstractModule {
       : await this.appFolders.getMangohudConfFile();
 
     await core.fs.mkdir(core.path.dirname(path));
-    await this.fs.filePutContents(path, this.renderConfig(test));
+    await this.fs.filePutContents(path, this.renderConfig());
 
     return path;
   }
@@ -580,32 +595,45 @@ export default class MangoHud extends AbstractModule {
     throw new Error('FPS test window is unavailable in a development run');
   }
 
+  /** Сигнатура запуска Test: режим окна и полный текст генерируемого конфига. */
+  private getTestSignature(fullscreen: boolean): string {
+    return `${fullscreen ? '1' : '0'}\n${this.renderConfig()}`;
+  }
+
   /**
    * Открыть отдельное окно Test. Ребёнок запускается тем же бинарём с
    * `--fps-test`: он не инициализирует сервер, рисует 3D-сцену Vulkan-окном,
    * а MangoHud подключается к его Vulkan-инстансу implicit-слоем.
    * `fullscreen` переносит полноэкранный режим основного окна на Test-окно.
+   * Повторный Test с изменившимися настройками перезапускает окно: MangoHud
+   * читает конфиг только на старте процесса.
    */
   public async openTest(fullscreen: boolean = false): Promise<void> {
-    if (this.testProcess && !this.testProcess.isFinish()) {
-      return;
-    }
-
     // Быстрые повторные Enter не должны запустить два окна: общий promise
     // закрывает гонку на время ensureInstalled()/подготовки окружения.
     if (this.openingTest) {
       return this.openingTest;
     }
 
-    this.openingTest = this.openTestProcess(fullscreen).finally((): void => {
+    const signature: string = this.getTestSignature(fullscreen);
+
+    if (this.testProcess && !this.testProcess.isFinish() && this.testSignature === signature) {
+      return;
+    }
+
+    this.openingTest = this.openTestProcess(fullscreen, signature).finally((): void => {
       this.openingTest = undefined;
     });
 
     return this.openingTest;
   }
 
-  private async openTestProcess(fullscreen: boolean): Promise<void> {
+  private async openTestProcess(fullscreen: boolean, signature: string): Promise<void> {
     await this.ensureInstalled();
+
+    // Прежнее окно Test закрываем до запуска нового: иначе старый процесс
+    // останется с прежним конфигом, а два окна висели бы одновременно.
+    await this.closeTest();
 
     const env: EnvType = await this.getTestEnv();
     const self: string = await this.getSelfFile();
@@ -626,6 +654,7 @@ export default class MangoHud extends AbstractModule {
     });
 
     this.testProcess = process;
+    this.testSignature = signature;
 
     // Потоки Test-окна не пробрасываем: дочерний процесс пишет собственный
     // лог, а его построчный разбор в родителе только засоряет консоль.
@@ -634,6 +663,7 @@ export default class MangoHud extends AbstractModule {
 
       if (this.testProcess === process) {
         this.testProcess = undefined;
+        this.testSignature = undefined;
       }
     });
   }
@@ -642,6 +672,7 @@ export default class MangoHud extends AbstractModule {
   public async closeTest(): Promise<void> {
     const process: CoreProcessHandle | undefined = this.testProcess;
     this.testProcess = undefined;
+    this.testSignature = undefined;
 
     if (!process || process.isFinish()) {
       return;

@@ -38,6 +38,12 @@ export type SettingsType = {
    */
   fps: {[key: string]: FpsSettingValue},
   /**
+   * Ключи настроек MangoHud, явно выбранные пользователем. Для таких ключей
+   * конфиг пишет даже значение по умолчанию, чтобы настройка перебивала
+   * выбранный Preset (он задаёт значения только для не затронутых опций).
+   */
+  fpsOverrides: string[],
+  /**
    * Автопоиск прокси при провайдерских блокировках. Локальный SOCKS5
    * поднимается на `proxy.port`. Выключение оставляет только прямой путь.
    */
@@ -170,6 +176,18 @@ export default class Settings extends AbstractModule {
     }
 
     this.config.fps = next;
+
+    const known_keys: Set<string> = new Set(
+      FPS_SETTINGS.map((definition): string => definition.key),
+    );
+    const overrides_source: unknown = (this.config as {fpsOverrides?: unknown}).fpsOverrides;
+    const overrides: string[] = Array.isArray(overrides_source)
+      ? Array.from(new Set(overrides_source.filter(
+        (key: unknown): key is string => 'string' === typeof key && known_keys.has(key),
+      )))
+      : [];
+
+    this.config.fpsOverrides = overrides;
   }
 
   /**
@@ -332,6 +350,7 @@ export default class Settings extends AbstractModule {
       menuSounds: true,        // Звуковые эффекты при навигации по меню
       soundVolume: DEFAULT_SOUND_VOLUME, // Громкость эффектов приложения, проценты
       fps: Object.assign({}, DEFAULT_FPS_SETTINGS), // Настройки мониторинга MangoHud
+      fpsOverrides: [], // Явно выбранные пользователем настройки MangoHud (перебивают Preset)
       proxy: {
         enabled: true,         // Автопоиск прокси при блокировках и локальный SOCKS5
         port: 11088,           // ALL_PROXY=socks5h://127.0.0.1:11088
@@ -369,6 +388,25 @@ export default class Settings extends AbstractModule {
 
   public async set(path: string, value: string | boolean | number): Promise<void> {
     _.set(this.config, path, value);
+    await this.save();
+  }
+
+  /**
+   * Записать выбор настройки MangoHud и пометить ключ как явное переопределение
+   * Preset: значение попадёт в конфиг даже при равенстве defaultValue.
+   */
+  public async setFpsSetting(key: string, value: FpsSettingValue): Promise<void> {
+    _.set(this.config, `fps.${key}`, value);
+
+    const overrides: string[] = Array.isArray(this.config.fpsOverrides)
+      ? this.config.fpsOverrides.slice()
+      : [];
+
+    if (!overrides.includes(key)) {
+      overrides.push(key);
+    }
+
+    this.config.fpsOverrides = overrides;
     await this.save();
   }
 

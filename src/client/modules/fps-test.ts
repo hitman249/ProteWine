@@ -1,5 +1,10 @@
 import {normalize_key, KeyboardKey} from './keyboard';
-import type {GpuixEvent} from 'gpuix-svelte';
+import {
+  exit_fullscreen_to_windowed,
+  is_fullscreen,
+  toggle_fullscreen,
+  type GpuixEvent,
+} from 'gpuix-svelte';
 import type {
   CoreGamepadActionEvent,
   CoreGamepadConnectReport,
@@ -9,12 +14,16 @@ import type {
 /** Частота опроса evdev: тот же шаг, что у игрового геймпада в основном окне. */
 const POLL_INTERVAL_MS: number = 20;
 
+/** Чётный clickCount — завершение очередного двойного клика (2, 4, ...). */
+const DOUBLE_CLICK_DIVISOR: number = 2;
+
 /**
  * Управление отдельным окном FPS Test (процесс `--fps-test`).
  *
  * Серверный `ClientApp` в этом режиме не инициализируется, поэтому окно само
- * слушает клавиатуру (Esc/Backspace) и геймпад (кнопка Back), как только
- * получает фокус. Любое из этих действий закрывает процесс окна.
+ * слушает клавиатуру (Esc/Backspace), геймпад (кнопка Back) и двойной клик
+ * мышью, как только получает фокус. Клавиатура/геймпад закрывают процесс окна,
+ * двойной клик переключает полноэкранный режим.
  */
 export default class FpsTestWindow {
   private enabled: boolean = false;
@@ -32,6 +41,28 @@ export default class FpsTestWindow {
     if (KeyboardKey.ESC === key || KeyboardKey.BACKSPACE === key) {
       event.defaultPrevented = true;
       this.close();
+    }
+  }
+
+  /**
+   * Двойной клик в окне Test переключает fullscreen и обратно. GPUI считает
+   * подряд идущие клики в одном месте: 1 — одиночный, 2 — двойной, 3 —
+   * тройной; каждый чётный клик закрывает очередную пару, поэтому два быстрых
+   * двойных клика подряд успевают войти и выйти из fullscreen.
+   */
+  public onClick(event: GpuixEvent): void {
+    const click_count: number = event.clickCount || 0;
+
+    if (0 === click_count || 0 !== click_count % DOUBLE_CLICK_DIVISOR) {
+      return;
+    }
+
+    if (true === is_fullscreen()) {
+      // Возврат в оконный режим снимает и maximize, и подавляет повторный
+      // авто-вход по maximize, как Esc в основном меню.
+      exit_fullscreen_to_windowed();
+    } else {
+      toggle_fullscreen();
     }
   }
 
