@@ -61,12 +61,13 @@ class FileSystemApi {
   }
 
   public async ls(path: string): Promise<File[]> {
-    const safePath: string = path.replace(/\/+$/, '')
-      .replaceAll('[', '\\[').replaceAll(']', '\\]')
-      .replaceAll('(', '\\(').replaceAll(')', '\\)');
-
     const fs = app.getFileSystem();
-    const list: string[] = await fs.glob(`${safePath}/*`);
+
+    // Каталог перечисляется через readDir, а не glob: шаблонные символы
+    // (`[`, `]`, `{`, `*`, `?`) в самом пути не должны трактоваться как
+    // маска. Иначе папки вида `Game [City (Автор)]` выглядят пустыми.
+    const names: string[] = await fs.readDir(path);
+    const list: string[] = names.map((name: string): string => core.path.join(path, name));
     const result: FileInfo[] = [];
 
     for await (const pathfile of list) {
