@@ -873,6 +873,49 @@
   .footer-links a { transition: color .2s ease; }
   .footer-links a:hover { color: var(--text); }
 
+  /* ---------- Back to top ---------- */
+  .to-top {
+    position: fixed;
+    right: max(18px, env(safe-area-inset-right));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    z-index: 40;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid rgba(122, 190, 255, .32);
+    border-radius: 50%;
+    background: rgba(10, 25, 54, .72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--text);
+    box-shadow: 0 10px 28px rgba(4, 15, 38, .4);
+    cursor: pointer;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(12px) scale(.92);
+    pointer-events: none;
+    transition: opacity .25s ease, transform .25s ease, visibility .25s ease, border-color .2s ease, background .2s ease;
+  }
+
+  .to-top.visible {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .to-top:hover {
+    border-color: var(--line-hover);
+    background: rgba(24, 52, 102, .82);
+    transform: translateY(-2px);
+  }
+
+  .to-top:active { transform: translateY(0) scale(.96); }
+  .to-top:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .to-top svg { width: 20px; height: 20px; }
+
   /* ---------- Reveal and animation ---------- */
   html.js .reveal {
     opacity: 0;
@@ -1053,7 +1096,7 @@
         <article class="card reveal">
           <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg></div>
           <h3 data-i18n="f3.title">Установка игр</h3>
-          <p data-i18n="f3.desc">Установщики .exe, образы .iso/.nrg/.mdf/.img, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.</p>
+          <p data-i18n="f3.desc">Установщики .exe, образы .iso/.nrg/.mdf/.img/.bin/.cue, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.</p>
         </article>
 
         <article class="card reveal">
@@ -1260,12 +1303,16 @@ chmod +x start
   </div>
 </footer>
 
+<button type="button" class="to-top" id="to-top" data-i18n-aria="toTop.aria" aria-label="Наверх">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+</button>
+
 <script>
 (function () {
   'use strict';
 
-  /* ---------- Animated wave background ---------- */
-  var canvas = document.getElementById('bg');
+  /* ---------- Animated wave background (fallback без WebGL2) ---------- */
+  function startWaveBackground(canvas) {
   var ctx = canvas.getContext('2d', {alpha: false});
   var reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
   var width = 0;
@@ -1412,6 +1459,865 @@ chmod +x start
 
   resize();
   startBackground();
+  }
+
+  /* ---------- 3D glass cubes background (WGSL fps_test -> WebGL2) ---------- */
+  // Сцена портирована из `vendor/zed/crates/gpui_wgpu/src/background/fps_test.wgsl`
+  // (окно Prefix -> FPS Settings -> Test): стеклянные кубы с преломлением,
+  // отражениями, поглощением и неоновой сеткой под ними. GLSL встроен в файл,
+  // чтобы страница оставалась единым самодостаточным HTML.
+  var bgReduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  var GLASS_VERTEX_SHADER = [
+    '#version 300 es',
+    'void main() {',
+    '  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));',
+    '  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  var GLASS_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+const float GRID_CELL = 0.86;
+const float GRID_MAJOR = 3.44;
+const float FOCAL = 2.0;
+const int CUBE_COUNT = 5;
+const float IOR_GLASS = 1.5;
+// Поглощение стекла по RGB на единицу пути (синий пропускается лучше).
+const vec3 GLASS_ABSORB = vec3(0.36, 0.22, 0.06);
+
+struct HitInfo {
+    float t0;
+    float t1;
+    float ok;
+    vec3 n0;
+    vec3 n1;
+    vec3 p0;
+    vec3 p1;
+};
+
+struct InsideExit {
+    float t;
+    vec3 n;
+    float ok;
+};
+
+struct SceneHit {
+    float ok;
+    float t;
+    int index;
+};
+
+struct CubeSpec {
+    vec3 center;
+    float halfSize;
+    vec3 axis;
+    float speed;
+    float phase;
+};
+
+vec3 camera_origin() {
+    return vec3(0.0, 1.10, -5.6);
+}
+
+// Матрица поворота вокруг произвольной оси (формула Родрига, world-from-local).
+mat3 rot_axis(vec3 axis_in, float angle) {
+    vec3 axis = normalize(axis_in);
+    float s = sin(angle);
+    float c = cos(angle);
+    float t = 1.0 - c;
+    float x = axis.x;
+    float y = axis.y;
+    float z = axis.z;
+
+    return mat3(
+        vec3(t * x * x + c, t * x * y + s * z, t * x * z - s * y),
+        vec3(t * x * y - s * z, t * y * y + c, t * y * z + s * x),
+        vec3(t * x * z + s * y, t * y * z - s * x, t * z * z + c)
+    );
+}
+
+// Лёгкое парение: кубы медленно покачиваются, изображая невесомость.
+vec3 float_center(vec3 base, float t, float phase, float amp) {
+    vec3 bob = vec3(
+        sin(t * 0.23 + phase * 1.7),
+        sin(t * 0.37 + phase),
+        cos(t * 0.19 + phase * 2.1)
+    );
+
+    return base + bob * amp;
+}
+
+// Пять кубов сцены: те же позиции/оси, что в исходной композиции.
+CubeSpec cube_spec(int i) {
+    if (i == 0) {
+        return CubeSpec(vec3(0.55, 0.78, 6.9), 0.30, vec3(-0.5, 0.8, 0.3), -0.38, 1.7);
+    }
+    if (i == 1) {
+        return CubeSpec(vec3(-1.02, 2.48, 5.2), 0.62, vec3(0.35, 1.0, 0.25), 0.31, 0.4);
+    }
+    if (i == 2) {
+        return CubeSpec(vec3(3.02, 3.12, 1.4), 0.48, vec3(0.7, -0.2, 0.6), -0.44, 2.8);
+    }
+    if (i == 3) {
+        return CubeSpec(vec3(1.78, 1.56, 3.6), 0.82, vec3(-0.6, 0.5, 0.8), 0.27, 4.1);
+    }
+    return CubeSpec(vec3(-2.02, 1.88, 0.9), 1.00, vec3(0.25, 0.9, -0.35), 0.22, 5.4);
+}
+
+// Пересечение луча с кубом в локальных координатах (OBB через slab-метод).
+HitInfo cube_intersect(vec3 lro, vec3 lrd, float half_size) {
+    HitInfo h;
+    h.t0 = 0.0;
+    h.t1 = -1.0;
+    h.ok = 0.0;
+    h.n0 = vec3(0.0);
+    h.n1 = vec3(0.0);
+    h.p0 = vec3(0.0);
+    h.p1 = vec3(0.0);
+
+    vec3 safe = vec3(
+        abs(lrd.x) < 1e-6 ? 1e-6 : lrd.x,
+        abs(lrd.y) < 1e-6 ? 1e-6 : lrd.y,
+        abs(lrd.z) < 1e-6 ? 1e-6 : lrd.z
+    );
+    vec3 inv = 1.0 / safe;
+    vec3 ta = (vec3(-half_size) - lro) * inv;
+    vec3 tb = (vec3(half_size) - lro) * inv;
+    vec3 tmin3 = min(ta, tb);
+    vec3 tmax3 = max(ta, tb);
+    float t_enter = max(max(tmin3.x, tmin3.y), tmin3.z);
+    float t_exit = min(min(tmax3.x, tmax3.y), tmax3.z);
+
+    if (t_exit <= max(t_enter, 0.0) || t_exit < 0.0) {
+        return h;
+    }
+
+    vec3 n0 = vec3(0.0);
+    if (tmin3.x >= tmin3.y && tmin3.x >= tmin3.z) {
+        n0 = vec3(lrd.x > 0.0 ? -1.0 : 1.0, 0.0, 0.0);
+    } else if (tmin3.y >= tmin3.z) {
+        n0 = vec3(0.0, lrd.y > 0.0 ? -1.0 : 1.0, 0.0);
+    } else {
+        n0 = vec3(0.0, 0.0, lrd.z > 0.0 ? -1.0 : 1.0);
+    }
+
+    vec3 n1 = vec3(0.0);
+    if (tmax3.x <= tmax3.y && tmax3.x <= tmax3.z) {
+        n1 = vec3(lrd.x > 0.0 ? -1.0 : 1.0, 0.0, 0.0);
+    } else if (tmax3.y <= tmax3.z) {
+        n1 = vec3(0.0, lrd.y > 0.0 ? -1.0 : 1.0, 0.0);
+    } else {
+        n1 = vec3(0.0, 0.0, lrd.z > 0.0 ? -1.0 : 1.0);
+    }
+
+    h.t0 = max(t_enter, 0.0);
+    h.t1 = t_exit;
+    h.ok = 1.0;
+    h.n0 = n0;
+    h.n1 = n1;
+    h.p0 = lro + lrd * h.t0;
+    h.p1 = lro + lrd * h.t1;
+
+    return h;
+}
+
+// Выход луча изнутри куба: ближайшая дальняя грань и её внешняя нормаль.
+InsideExit cube_exit_local(vec3 lo, vec3 ld, float half_size) {
+    InsideExit e;
+    e.t = 0.0;
+    e.n = vec3(0.0);
+    e.ok = 0.0;
+
+    vec3 safe = vec3(
+        abs(ld.x) < 1e-6 ? 1e-6 : ld.x,
+        abs(ld.y) < 1e-6 ? 1e-6 : ld.y,
+        abs(ld.z) < 1e-6 ? 1e-6 : ld.z
+    );
+    vec3 inv = 1.0 / safe;
+    vec3 ta = (vec3(-half_size) - lo) * inv;
+    vec3 tb = (vec3(half_size) - lo) * inv;
+    vec3 tmax3 = max(ta, tb);
+    float t_exit = min(min(tmax3.x, tmax3.y), tmax3.z);
+
+    if (t_exit <= 0.0) {
+        return e;
+    }
+
+    vec3 n = vec3(0.0);
+    if (tmax3.x <= tmax3.y && tmax3.x <= tmax3.z) {
+        n = vec3(ld.x > 0.0 ? 1.0 : -1.0, 0.0, 0.0);
+    } else if (tmax3.y <= tmax3.z) {
+        n = vec3(0.0, ld.y > 0.0 ? 1.0 : -1.0, 0.0);
+    } else {
+        n = vec3(0.0, 0.0, ld.z > 0.0 ? 1.0 : -1.0);
+    }
+
+    e.t = t_exit;
+    e.n = n;
+    e.ok = 1.0;
+    return e;
+}
+
+// Ближайший куб на луче (entry-расстояние); используется трассировщиком.
+SceneHit nearest_cube(vec3 ro, vec3 rd, float t) {
+    SceneHit best;
+    best.ok = 0.0;
+    best.t = 1e9;
+    best.index = -1;
+
+    for (int i = 0; i < CUBE_COUNT; i += 1) {
+        CubeSpec spec = cube_spec(i);
+        vec3 center = float_center(spec.center, t, spec.phase, spec.halfSize * 0.075);
+        mat3 rot = rot_axis(spec.axis, spec.speed * t + spec.phase * 1.9);
+        mat3 inv = transpose(rot);
+        HitInfo h = cube_intersect(inv * (ro - center), inv * rd, spec.halfSize);
+
+        if (h.ok > 0.5 && h.t0 > 0.0 && h.t0 < best.t) {
+            best.ok = 1.0;
+            best.t = h.t0;
+            best.index = i;
+        }
+    }
+
+    return best;
+}
+
+// Мягкая прямоугольная световая панель в направлении dir_in.
+float soft_panel(
+    vec3 dir_in,
+    vec3 center_in,
+    float half_w,
+    float half_h,
+    float soft
+) {
+    vec3 c = normalize(center_in);
+    float dc = dot(dir_in, c);
+
+    if (dc <= 0.02) {
+        return 0.0;
+    }
+
+    vec3 axis = abs(c.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 right = normalize(cross(axis, c));
+    vec3 up = cross(c, right);
+    vec3 tangent = dir_in / dc - c;
+    float u = abs(dot(tangent, right));
+    float v = abs(dot(tangent, up));
+    float edge = clamp(soft, 0.01, 0.95);
+    float sx = 1.0 - smoothstep(half_w * (1.0 - edge), half_w, u);
+    float sy = 1.0 - smoothstep(half_h * (1.0 - edge), half_h, v);
+
+    return sx * sy * smoothstep(0.02, 0.18, dc);
+}
+
+// Студийное окружение, видимое только в отражениях.
+vec3 studio_env(vec3 dir_in) {
+    vec3 d = normalize(dir_in);
+    float sky = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 c = mix(
+        vec3(0.022, 0.035, 0.080),
+        vec3(0.060, 0.100, 0.220),
+        sky * sky
+    );
+
+    c += vec3(0.22, 0.42, 0.95) * exp(-abs(d.y) * 4.5);
+    c += vec3(0.08, 0.18, 0.50) * pow(max(-d.y, 0.0), 0.8);
+
+    float rear_halo = soft_panel(d, vec3(-0.02, 0.02, -1.0), 0.90, 0.60, 0.90);
+    c += vec3(0.45, 0.62, 1.0) * rear_halo * 1.3;
+
+    float rear_r = soft_panel(d, vec3(0.22, 0.02, -0.97), 0.22, 0.13, 0.30);
+    c += vec3(0.92, 0.97, 1.0) * rear_r * 10.0;
+    float rear_l = soft_panel(d, vec3(-0.36, 0.10, -0.92), 0.20, 0.30, 0.40);
+    c += vec3(0.65, 0.90, 1.0) * rear_l * 8.0;
+    float rear_far_r = soft_panel(d, vec3(0.62, 0.12, -0.78), 0.16, 0.34, 0.40);
+    c += vec3(0.75, 0.40, 1.0) * rear_far_r * 8.0;
+    float far_l = soft_panel(d, vec3(-0.75, 0.10, -0.62), 0.10, 0.42, 0.35);
+    c += vec3(0.32, 0.88, 1.0) * far_l * 10.0;
+
+    float key = soft_panel(d, vec3(-0.20, 0.70, -0.69), 0.42, 0.28, 0.35);
+    c += vec3(1.0, 1.0, 1.0) * key * 10.0;
+    float top_blue = soft_panel(d, vec3(0.38, 0.70, -0.60), 0.25, 0.14, 0.40);
+    c += vec3(0.55, 0.82, 1.0) * top_blue * 8.0;
+
+    float front_l = soft_panel(d, vec3(-0.45, 0.28, 0.85), 0.32, 0.28, 0.45);
+    c += vec3(0.55, 0.85, 1.0) * front_l * 5.0;
+    float front_r = soft_panel(d, vec3(0.42, 0.25, 0.87), 0.32, 0.28, 0.45);
+    c += vec3(0.82, 0.92, 1.0) * front_r * 5.0;
+    float left_upper = soft_panel(d, vec3(-0.80, 0.40, 0.45), 0.32, 0.28, 0.50);
+    c += vec3(0.55, 0.82, 1.0) * left_upper * 6.0;
+    float warm = soft_panel(d, vec3(0.45, 0.45, -0.77), 0.10, 0.07, 0.40);
+    c += vec3(1.0, 0.86, 0.68) * warm * 7.0;
+
+    return c;
+}
+
+// Линия сетки в мировых координатах.
+float grid_line(vec3 p, float cell, float min_width, float footprint) {
+    vec2 g = p.xz / cell;
+    vec2 f = fract(g);
+    vec2 d = min(f, vec2(1.0) - f) * cell;
+    float edge = max(footprint * 1.25, min_width);
+    float aa = 1.0 - smoothstep(0.0, edge, min(d.x, d.y));
+    float visibility = clamp(min_width * 1.6 / edge, 0.0, 1.0);
+    return aa * visibility;
+}
+
+float grid_glow(vec3 p, float cell, float footprint) {
+    vec2 g = p.xz / cell;
+    vec2 f = fract(g);
+    vec2 d = min(f, vec2(1.0) - f) * cell;
+    float n = min(d.x, d.y);
+    float visibility = clamp(0.06 / max(footprint, 1e-4), 0.0, 1.0);
+    return (exp(-n * 11.0) + 0.35 * exp(-n * 4.0)) * visibility * visibility;
+}
+
+vec3 floor_color(vec3 p, float tf, vec3 rd, vec2 res) {
+    float dist = length(p - camera_origin());
+    float fade = exp(-dist * 0.088) * (1.0 - smoothstep(32.0, 64.0, dist));
+    float footprint = tf * (2.0 / (FOCAL * res.y)) / max(-rd.y, 0.02);
+
+    float line_minor = grid_line(p, GRID_CELL, 0.010, footprint);
+    float line_major = grid_line(p, GRID_MAJOR, 0.015, footprint);
+    float glow_minor = grid_glow(p, GRID_CELL, footprint);
+
+    vec3 grid_col = vec3(0.20, 0.46, 1.22) * line_minor
+        + vec3(0.40, 0.68, 1.45) * line_major
+        + vec3(0.04, 0.11, 0.46) * glow_minor * 0.40;
+    vec3 floor_base = vec3(0.003, 0.005, 0.018) * (0.55 + 0.45 * fade);
+
+    return floor_base + grid_col * (0.35 + 0.65 * fade);
+}
+
+vec3 sky_color(vec3 rd) {
+    float haze = exp(-abs(rd.y) * 18.0);
+    return vec3(0.002, 0.004, 0.012) + vec3(0.012, 0.028, 0.090) * haze;
+}
+
+// Отражённый луч от стекла: видит пол с неоновой сеткой, если направлен вниз,
+// либо студийные панели/горизонт, если направлен вверх.
+vec3 reflection_env(vec3 origin, vec3 dir_in, vec2 res) {
+    vec3 d = normalize(dir_in);
+
+    if (d.y < -1e-4) {
+        float tf = -origin.y / d.y;
+
+        if (tf > 0.0) {
+            vec3 p = origin + d * tf;
+            vec3 bounced = studio_env(reflect(d, vec3(0.0, 1.0, 0.0)));
+            float cos_floor = clamp(-d.y, 0.0, 1.0);
+            float floor_fresnel = 0.08 + 0.72 * pow(1.0 - cos_floor, 4.0);
+            return floor_color(p, tf, d, res) + bounced * floor_fresnel;
+        }
+    }
+
+    return studio_env(d);
+}
+
+float fresnel_glass(float cos_theta) {
+    float c = clamp(cos_theta, 0.0, 1.0);
+    return 0.04 + 0.96 * pow(1.0 - c, 5.0);
+}
+
+// Мягкая фотографическая компрессия ярких отражений.
+vec3 compress_reflection(vec3 x) {
+    return x / (1.0 + 0.75 * x);
+}
+
+// Трассировка сцены: стеклянные кубы, пол с сеткой и его отражение, тёмное небо.
+vec3 trace_scene(vec3 ro_in, vec3 rd_in, vec2 res, float t) {
+    vec3 radiance = vec3(0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 origin = ro_in;
+    vec3 dir = rd_in;
+    bool floor_reflection_allowed = true;
+
+    for (int step = 0; step < 6; step += 1) {
+        SceneHit hit = nearest_cube(origin, dir, t);
+        float t_floor = -1.0;
+
+        if (dir.y < -1e-4) {
+            float tf = -origin.y / dir.y;
+
+            if (tf > 0.0) {
+                t_floor = tf;
+            }
+        }
+
+        bool floor_first = t_floor > 0.0 && (hit.ok < 0.5 || t_floor < hit.t);
+
+        if (floor_first) {
+            vec3 p = origin + dir * t_floor;
+            radiance += throughput * floor_color(p, t_floor, dir, res);
+
+            if (floor_reflection_allowed) {
+                floor_reflection_allowed = false;
+                vec3 n_floor = vec3(0.0, 1.0, 0.0);
+                vec3 rrd = reflect(dir, n_floor);
+                vec3 rro = p + n_floor * 0.002;
+                float depth = clamp(-dir.y, 0.0, 1.0);
+                float refl_strength = 0.10 + 0.35 * pow(1.0 - depth, 3.0);
+                throughput *= refl_strength;
+                origin = rro;
+                dir = rrd;
+                continue;
+            }
+
+            break;
+        }
+
+        if (hit.ok < 0.5) {
+            radiance += throughput * sky_color(dir);
+            break;
+        }
+
+        // Попадание в стеклянный куб.
+        CubeSpec spec = cube_spec(hit.index);
+        vec3 center = float_center(spec.center, t, spec.phase, spec.halfSize * 0.075);
+        mat3 rot = rot_axis(spec.axis, spec.speed * t + spec.phase * 1.9);
+        mat3 inv = transpose(rot);
+        vec3 lro = inv * (origin - center);
+        vec3 lrd = inv * dir;
+        HitInfo entry = cube_intersect(lro, lrd, spec.halfSize);
+
+        if (entry.ok < 0.5) {
+            radiance += throughput * sky_color(dir);
+            break;
+        }
+
+        vec3 p0 = origin + dir * entry.t0;
+        vec3 n0 = rot * entry.n0;
+        vec3 pre = throughput;
+
+        float cos_i = clamp(-dot(dir, n0), 0.0, 1.0);
+        float f0 = fresnel_glass(cos_i);
+
+        // Зеркальное отражение от передней грани.
+        vec3 rr = reflect(dir, n0);
+        radiance += pre * compress_reflection(f0 * reflection_env(p0, rr, res));
+
+        // Преломление внутрь стекла.
+        vec3 ti = refract(dir, n0, 1.0 / IOR_GLASS);
+
+        vec3 in_pos = p0;
+        vec3 in_dir = ti;
+        vec3 trans = vec3(1.0);
+        float path_len = 0.0;
+        bool exit_ok = false;
+        vec3 exit_pos = vec3(0.0);
+        vec3 exit_dir = vec3(0.0);
+        vec3 exit_norm = vec3(0.0);
+        float exit_fresnel = 0.0;
+        vec3 exit_internal_dir = vec3(0.0);
+
+        // Внутренний путь: преломление на выходе либо полное внутреннее отражение.
+        for (int bounce = 0; bounce < 4; bounce += 1) {
+            vec3 lo = inv * (in_pos - center);
+            vec3 ld = inv * in_dir;
+            InsideExit ex = cube_exit_local(lo, ld, spec.halfSize);
+
+            if (ex.ok < 0.5) {
+                break;
+            }
+
+            vec3 p_b = in_pos + in_dir * ex.t;
+            vec3 n_b = rot * ex.n;
+            path_len += ex.t;
+            trans *= exp(-GLASS_ABSORB * ex.t);
+
+            float cos_e = clamp(dot(in_dir, n_b), 0.0, 1.0);
+            float f_e = fresnel_glass(cos_e);
+            float k = 1.0 - IOR_GLASS * IOR_GLASS * (1.0 - cos_e * cos_e);
+
+            if (k > 0.0) {
+                exit_pos = p_b;
+                exit_dir = refract(in_dir, -n_b, IOR_GLASS);
+                exit_norm = n_b;
+                exit_fresnel = f_e;
+                exit_internal_dir = reflect(in_dir, n_b);
+                exit_ok = true;
+                break;
+            }
+
+            // Полное внутреннее отражение: остаёмся внутри стекла.
+            in_pos = p_b;
+            in_dir = reflect(in_dir, n_b);
+        }
+
+        vec3 visible = (1.0 - f0) * trans;
+
+        // Мягкое внутреннее свечение (объёмное ядро изнутри стекла).
+        vec3 local_entry = entry.p0;
+        vec3 local_dir = inv * ti;
+        float dir_len2 = max(dot(local_dir, local_dir), 1e-6);
+        float closest_t = clamp(-dot(local_entry, local_dir) / dir_len2, 0.0, max(path_len, 0.0));
+        vec3 closest = local_entry + local_dir * closest_t;
+        float core = exp(-dot(closest, closest) / (spec.halfSize * spec.halfSize * 0.30));
+        float inside_amount = 1.0 - exp(-path_len * 0.90);
+        float pulse = 0.94 + 0.06 * sin(t * 1.35 + spec.phase * 3.0);
+        vec3 glow = (
+            vec3(0.16, 0.30, 1.0) * (0.025 + 0.24 * core)
+            + vec3(0.24, 0.16, 0.90) * (0.015 + 0.05 * core)
+            + vec3(0.03, 0.06, 0.16)
+        ) * inside_amount * pulse;
+        radiance += pre * visible * glow;
+
+        if (exit_ok) {
+            // Приближение внутреннего отражения от выходной грани.
+            radiance += pre * visible * compress_reflection(
+                exit_fresnel * reflection_env(exit_pos, exit_internal_dir, res) * 0.30
+            );
+            throughput = pre * visible * (1.0 - exit_fresnel);
+            origin = exit_pos + exit_dir * 0.002;
+            dir = exit_dir;
+            floor_reflection_allowed = false;
+            continue;
+        }
+
+        // Замкнутый полным внутренним отражением луч: добавляем мягкий блик.
+        radiance += pre * trans * vec3(0.05, 0.10, 0.30);
+        break;
+    }
+
+    return radiance;
+}
+
+// Луч камеры через точку uv (0..1) экрана.
+vec3 camera_ray(vec3 ro, vec2 uv, float aspect) {
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec3 aim = vec3(0.0, 2.05, 1.6);
+    vec3 fwd = normalize(aim - ro);
+    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwd));
+    vec3 up = cross(fwd, right);
+    return normalize(fwd * FOCAL + right * ndc.x * aspect + up * ndc.y);
+}
+
+uniform float u_time;
+uniform vec2 u_res;
+
+out vec4 fragColor;
+
+void main() {
+    float t = u_time;
+    vec2 res = u_res;
+    float aspect = res.x / max(res.y, 1.0);
+    vec3 ro = camera_origin();
+    vec2 frag = vec2(gl_FragCoord.x, res.y - gl_FragCoord.y);
+    vec2 uv = frag / res;
+    vec2 texel = vec2(1.0 / res.x, 1.0 / res.y);
+
+    // 4x SSAA (rotated grid): четыре луча на пиксель, дизеринг — после усреднения.
+    vec2 uv0 = uv + texel * vec2(-0.375, -0.125);
+    vec2 uv1 = uv + texel * vec2(0.125, -0.375);
+    vec2 uv2 = uv + texel * vec2(0.375, 0.125);
+    vec2 uv3 = uv + texel * vec2(-0.125, 0.375);
+
+    vec3 col = (
+        trace_scene(ro, camera_ray(ro, uv0, aspect), res, t)
+        + trace_scene(ro, camera_ray(ro, uv1, aspect), res, t)
+        + trace_scene(ro, camera_ray(ro, uv2, aspect), res, t)
+        + trace_scene(ro, camera_ray(ro, uv3, aspect), res, t)
+    ) * 0.25;
+
+    float noise = fract(sin(dot(frag, vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 dithered = col + vec3(noise - 0.5) / 255.0;
+
+    fragColor = vec4(clamp(dithered, vec3(0.0), vec3(1.0)), 1.0);
+}
+`;
+
+  // Бюджет пикселей буфера и адаптивное разрешение: шейдер трассирует 4 луча
+  // на пиксель, поэтому на слабых GPU масштаб снижается до комфортного FPS.
+  var GLASS_MAX_PIXELS = 1048576;
+  var GLASS_MIN_SCALE = 0.34;
+  var GLASS_DPR_CAP = 1.5;
+  var GLASS_INITIAL_SCALE = 0.8;
+
+  function startGlassBackground(canvas, reduceQuery) {
+    var gl = null;
+
+    try {
+      gl = canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: 'high-performance'
+      });
+    } catch (error) {
+      gl = null;
+    }
+
+    if (!gl) {
+      return false;
+    }
+
+    function compileShader(type, source) {
+      var shader = gl.createShader(type);
+
+      if (!shader) {
+        return null;
+      }
+
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        console.warn('[ProteWine] glass background shader:', gl.getShaderInfoLog(shader));
+        gl.deleteShader(shader);
+        return null;
+      }
+
+      return shader;
+    }
+
+    var vertexShader = compileShader(gl.VERTEX_SHADER, GLASS_VERTEX_SHADER);
+    var fragmentShader = compileShader(gl.FRAGMENT_SHADER, GLASS_FRAGMENT_SHADER);
+
+    if (!vertexShader || !fragmentShader) {
+      return false;
+    }
+
+    var program = gl.createProgram();
+
+    if (!program) {
+      gl.deleteShader(vertexShader);
+      gl.deleteShader(fragmentShader);
+      return false;
+    }
+
+    gl.attachShader(program, vertexShader);
+    gl.attachShader(program, fragmentShader);
+    gl.linkProgram(program);
+    gl.deleteShader(vertexShader);
+    gl.deleteShader(fragmentShader);
+
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn('[ProteWine] glass background link:', gl.getProgramInfoLog(program));
+      gl.deleteProgram(program);
+      return false;
+    }
+
+    gl.useProgram(program);
+    gl.bindVertexArray(gl.createVertexArray());
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DITHER);
+
+    var uTime = gl.getUniformLocation(program, 'u_time');
+    var uRes = gl.getUniformLocation(program, 'u_res');
+    var state = {
+      cssWidth: 0,
+      cssHeight: 0,
+      scale: 0,
+      elapsed: 0,
+      lastFrame: 0,
+      rafId: 0,
+      running: false,
+      frameAvg: 16.7,
+      fastCount: 0,
+      cooldown: 0
+    };
+
+    function maxScaleFor(cssWidth, cssHeight) {
+      var dpr = Math.min(window.devicePixelRatio || 1, GLASS_DPR_CAP);
+      var budgetScale = Math.sqrt(GLASS_MAX_PIXELS / Math.max(1, cssWidth * cssHeight));
+      return Math.max(GLASS_MIN_SCALE, Math.min(dpr, budgetScale, GLASS_DPR_CAP));
+    }
+
+    function applySize(resetScale) {
+      var cssWidth = Math.max(1, canvas.clientWidth || document.documentElement.clientWidth || window.innerWidth);
+      var cssHeight = Math.max(1, canvas.clientHeight || window.innerHeight);
+      var maxScale = maxScaleFor(cssWidth, cssHeight);
+
+      state.cssWidth = cssWidth;
+      state.cssHeight = cssHeight;
+
+      if (!state.scale || resetScale) {
+        state.scale = Math.min(maxScale, GLASS_INITIAL_SCALE);
+      }
+
+      state.scale = Math.max(GLASS_MIN_SCALE, Math.min(state.scale, maxScale));
+
+      var bufferWidth = Math.max(1, Math.round(cssWidth * state.scale));
+      var bufferHeight = Math.max(1, Math.round(cssHeight * state.scale));
+
+      if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
+        canvas.width = bufferWidth;
+        canvas.height = bufferHeight;
+      }
+
+      gl.viewport(0, 0, bufferWidth, bufferHeight);
+    }
+
+    function draw(time) {
+      gl.uniform1f(uTime, time);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    function renderStatic() {
+      applySize(false);
+      draw(0);
+    }
+
+    function adaptScale(dtMs) {
+      if (dtMs <= 0) {
+        return;
+      }
+
+      state.frameAvg = state.frameAvg * 0.85 + Math.min(dtMs, 200) * 0.15;
+
+      if (state.cooldown > 0) {
+        state.cooldown -= 1;
+        return;
+      }
+
+      if (state.frameAvg > 40 && state.scale > GLASS_MIN_SCALE + 1e-4) {
+        var severe = state.frameAvg > 70;
+        state.scale = Math.max(GLASS_MIN_SCALE, state.scale * (severe ? 0.68 : 0.82));
+        state.cooldown = severe ? 4 : 12;
+        state.fastCount = 0;
+        state.frameAvg = 30;
+        applySize(false);
+        draw(state.elapsed);
+        return;
+      }
+
+      var maxScale = maxScaleFor(state.cssWidth, state.cssHeight);
+
+      if (state.frameAvg < 22 && state.scale < maxScale - 1e-3) {
+        state.fastCount += 1;
+
+        if (state.fastCount >= 45) {
+          state.scale = Math.min(maxScale, state.scale * 1.12);
+          state.cooldown = 20;
+          state.fastCount = 0;
+          state.frameAvg = 20;
+          applySize(false);
+          draw(state.elapsed);
+        }
+        return;
+      }
+
+      state.fastCount = 0;
+    }
+
+    function loop(now) {
+      if (!state.running) {
+        return;
+      }
+
+      state.rafId = requestAnimationFrame(loop);
+
+      var dtMs = now - state.lastFrame;
+      state.lastFrame = now;
+      state.elapsed += Math.min(Math.max(dtMs, 0), 120) / 1000;
+
+      draw(state.elapsed);
+      adaptScale(dtMs);
+    }
+
+    function start() {
+      if (state.running || reduceQuery.matches) {
+        return;
+      }
+
+      state.running = true;
+      state.lastFrame = performance.now();
+      state.rafId = requestAnimationFrame(loop);
+    }
+
+    function stop() {
+      state.running = false;
+      cancelAnimationFrame(state.rafId);
+      state.rafId = 0;
+    }
+
+    function onMotionChange() {
+      if (reduceQuery.matches) {
+        stop();
+        renderStatic();
+        return;
+      }
+
+      state.lastFrame = performance.now();
+      start();
+    }
+
+    function onVisibilityChange() {
+      if (document.hidden) {
+        stop();
+        return;
+      }
+
+      if (reduceQuery.matches) {
+        renderStatic();
+        return;
+      }
+
+      state.lastFrame = performance.now();
+      start();
+    }
+
+    var pendingResize = 0;
+
+    function onResize() {
+      if (pendingResize) {
+        return;
+      }
+
+      pendingResize = requestAnimationFrame(function () {
+        pendingResize = 0;
+
+        if (state.running) {
+          applySize(false);
+          draw(state.elapsed);
+          return;
+        }
+
+        renderStatic();
+      });
+    }
+
+    window.addEventListener('resize', onResize);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    if (typeof reduceQuery.addEventListener === 'function') {
+      reduceQuery.addEventListener('change', onMotionChange);
+    } else if (typeof reduceQuery.addListener === 'function') {
+      reduceQuery.addListener(onMotionChange);
+    }
+
+    applySize(true);
+    draw(0);
+
+    if (!reduceQuery.matches) {
+      start();
+    }
+
+    return true;
+  }
+
+  var bgCanvas = document.getElementById('bg');
+
+  if (!startGlassBackground(bgCanvas, bgReduceQuery)) {
+    var fallbackCanvas = document.createElement('canvas');
+    fallbackCanvas.id = 'bg';
+    fallbackCanvas.setAttribute('aria-hidden', 'true');
+
+    if (bgCanvas && bgCanvas.parentNode) {
+      bgCanvas.parentNode.replaceChild(fallbackCanvas, bgCanvas);
+    } else {
+      document.body.insertBefore(fallbackCanvas, document.body.firstChild);
+    }
+
+    startWaveBackground(fallbackCanvas);
+  }
 
   /* ---------- Scroll reveal ---------- */
   var reveals = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
@@ -1423,7 +2329,7 @@ chmod +x start
     });
   });
 
-  if ('IntersectionObserver' in window && !reduceQuery.matches) {
+  if ('IntersectionObserver' in window && !bgReduceQuery.matches) {
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) {
@@ -1440,6 +2346,30 @@ chmod +x start
     reveals.forEach(function (el) {
       el.classList.add('visible');
     });
+  }
+
+  /* ---------- Back to top ---------- */
+  var toTopBtn = document.getElementById('to-top');
+  var toTopThreshold = 480;
+
+  function updateToTop() {
+    if (!toTopBtn) {
+      return;
+    }
+    toTopBtn.classList.toggle('visible', window.scrollY > toTopThreshold);
+  }
+
+  if (toTopBtn) {
+    toTopBtn.addEventListener('click', function () {
+      if (bgReduceQuery.matches) {
+        window.scrollTo(0, 0);
+        updateToTop();
+        return;
+      }
+      window.scrollTo({top: 0, behavior: 'smooth'});
+    });
+    window.addEventListener('scroll', updateToTop, {passive: true});
+    updateToTop();
   }
 
   /* ---------- Copy quick command ---------- */
@@ -1535,7 +2465,7 @@ chmod +x start
       'f2.title': 'Графика в Vulkan',
       'f2.desc': 'DXVK и DXVK-Sarek, VKD3D Proton, D7VK, GXVK, FSR, Esync/Fsync/NTSync и исправления фокуса, мыши и звука.',
       'f3.title': 'Установка игр',
-      'f3.desc': 'Установщики .exe, образы .iso/.nrg/.mdf/.img, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.',
+      'f3.desc': 'Установщики .exe, образы .iso/.nrg/.mdf/.img/.bin/.cue, ярлыки .lnk и готовые папки. ProteWine сам находит исполняемые файлы.',
       'f4.title': 'Слои окружения',
       'f4.desc': 'Соберите компоненты один раз, сохраните слой и применяйте его к другим играм. Auto Layers делает это автоматически.',
       'f5.title': 'Реестр и инструменты',
@@ -1599,7 +2529,8 @@ chmod +x start
       'footer.github': 'GitHub',
       'footer.readmeEn': 'README (EN)',
       'footer.readmeRu': 'README (RU)',
-      'footer.architecture': 'Архитектура (RU)'
+      'footer.architecture': 'Архитектура (RU)',
+      'toTop.aria': 'Наверх'
     },
     en: {
       'doc.title': 'ProteWine — Windows games and programs on Linux',
@@ -1634,7 +2565,7 @@ chmod +x start
       'f2.title': 'Vulkan graphics',
       'f2.desc': 'DXVK and DXVK-Sarek, VKD3D Proton, D7VK, GXVK, FSR, Esync/Fsync/NTSync and fixes for focus, mouse and sound.',
       'f3.title': 'Game installation',
-      'f3.desc': '.exe installers, .iso/.nrg/.mdf/.img images, .lnk shortcuts and existing folders. ProteWine finds game executables automatically.',
+      'f3.desc': '.exe installers, .iso/.nrg/.mdf/.img/.bin/.cue images, .lnk shortcuts and existing folders. ProteWine finds game executables automatically.',
       'f4.title': 'Environment layers',
       'f4.desc': 'Install components once, save a layer and reuse it for other games. Auto Layers does this automatically.',
       'f5.title': 'Registry and tools',
@@ -1698,7 +2629,8 @@ chmod +x start
       'footer.github': 'GitHub',
       'footer.readmeEn': 'README (EN)',
       'footer.readmeRu': 'README (RU)',
-      'footer.architecture': 'Architecture (RU)'
+      'footer.architecture': 'Architecture (RU)',
+      'toTop.aria': 'Back to top'
     }
   };
 
