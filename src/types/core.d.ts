@@ -388,6 +388,11 @@ export type CoreApi = {
     basename(path: string): string,
     dirname(path: string): string,
   },
+  iso: {
+    mount(image: string, mountpoint: string): Promise<void>,
+    unmount(mountpoint: string): Promise<void>,
+    isMounted(mountpoint: string): Promise<boolean>,
+  },
   archive: {
     extract(path: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     pack(dir: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,

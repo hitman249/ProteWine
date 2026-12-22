@@ -326,6 +326,11 @@ runner → prefix. Runtime не зависит от установленного
 - `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`,
   `core.snapshot` (обход, дифф, слой) и `core.registry` (импорт стандартных
   `.reg` в файлы реестра Wine и экспорт `regedit /E` прямо из ветвей prefix).
+- `rust/core/src/disk_image.rs`, `isofs.rs`, `fuse_iso.rs` — порт fuseiso
+  20070708 и нативная FUSE-сессия в процессе приложения. `core.iso.mount`
+  читает логические 2048-байтовые сектора из ISO9660, NRG, сырых
+  BIN/IMG/MDF (2352/2336/2448) и CUE/BIN, а `fuse_iso` отдаёт через `fuser`
+  Joliet, Rock Ridge и zisofs. Внешний бинарь `bin/fuseiso` не используется.
   Встроенный редактор (`src/server/modules/registry.ts`,
   `PopupRegistry.svelte`) читает ключ через `core.registry.query`,
   собирает изменение в обычный `.reg` и применяет `core.registry.apply`.

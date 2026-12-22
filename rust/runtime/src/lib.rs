@@ -332,6 +332,10 @@ fn execute(context: &rquickjs::Context, shared: &Shared, script: Script<'_>) -> 
         }
     }
 
+    // Окно могли закрыть нативно мимо JS-quit: снимаем активные FUSE-образы,
+    // чтобы не оставить «Transport endpoint is not connected» на mountpoint.
+    protewine_core::fuse_iso::unmount_all();
+
     let code = shared.quit_code.load(Ordering::Acquire);
     log::info!(
         "[runtime] exit code {code}, uptime {} ms",

@@ -299,7 +299,7 @@ export class App {
   }
 
   public async createIso(path: string): Promise<Iso> {
-    const iso: Iso = new Iso(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.UPDATE, this.SYSTEM, this.KERNELS, this.TASKS, path);
+    const iso: Iso = new Iso(this.APP_FOLDERS, this.FILE_SYSTEM, this.SYSTEM, this.KERNELS, this.TASKS, path);
     await iso.init();
 
     return iso;

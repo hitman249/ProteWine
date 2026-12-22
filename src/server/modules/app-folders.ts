@@ -16,7 +16,6 @@ export default class AppFolders extends AbstractModule {
   private mksquashfsFile: string = '/bin/mksquashfs';
   private barFile: string = '/bin/bar';
   private dosboxFile: string = '/bin/dosbox';
-  private fuseisoFile: string = '/bin/fuseiso';
   private cabextractFile: string = '/bin/cabextract';
   private shareDir: string = '/bin/share';
   private dataDir: string = '/data';
@@ -326,10 +325,6 @@ export default class AppFolders extends AbstractModule {
 
   public async getDosboxFile(): Promise<string> {
     return await this.getRootDir() + this.dosboxFile;
-  }
-
-  public async getFuseIsoFile(): Promise<string> {
-    return await this.getRootDir() + this.fuseisoFile;
   }
 
   public async getCabExtractFile(): Promise<string> {

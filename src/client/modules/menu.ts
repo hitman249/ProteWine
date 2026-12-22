@@ -356,7 +356,7 @@ export default class Menu extends EventListener {
           items: (): Promise<MenuItemType[]> => Promise.resolve([
             {id: GameOperation.INSTALL_FILE, title: 'Install file', icon: 'executable'},
             {id: GameOperation.IMPORT_LINK, title: 'Import game link from *.lnk files', icon: 'link'},
-            {id: GameOperation.INSTALL_DISK_IMAGE, title: 'Install file from disk image', description: '.iso, .nrg, .mdf, .img', icon: 'disk-image'},
+            {id: GameOperation.INSTALL_DISK_IMAGE, title: 'Install file from disk image', description: '.iso, .nrg, .mdf, .img, .bin, .cue', icon: 'disk-image'},
             {id: GameOperation.COPY_GAME, title: 'Copy existing game folder', icon: 'copy'},
             {id: GameOperation.MOVE_GAME, title: 'Move existing game folder', icon: 'move'},
             {id: GameOperation.SYMLINK_GAME, title: 'Symlink to existing game folder', icon: 'symlink'},

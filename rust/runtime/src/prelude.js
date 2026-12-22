@@ -325,6 +325,14 @@
     dirname: (path) => core.path.dirname(path)
   };
 
+  // ── core.iso ──────────────────────────────────────────────────────
+  const rawIso = internal.iso;
+  core.iso = {
+    mount: (image, mountpoint) => call(rawIso, 'mount', [image, mountpoint]),
+    unmount: (mountpoint) => call(rawIso, 'unmount', [mountpoint]),
+    isMounted: (mountpoint) => call(rawIso, 'isMounted', [mountpoint])
+  };
+
   // ── core.archive ──────────────────────────────────────────────────
   const rawArchive = internal.archive;
   core.archive = {

@@ -132,6 +132,7 @@ pub fn register<'js>(
     let internal = Object::new(ctx.clone())?;
 
     register_fs(ctx, &internal, &shared.jobs)?;
+    register_iso(ctx, &internal, &shared.jobs)?;
     register_archive(ctx, &internal, &shared.jobs)?;
     register_net(ctx, &internal, &shared.jobs)?;
     register_image(ctx, &internal, &shared.jobs)?;
@@ -373,6 +374,39 @@ struct CopyOptions {
 #[serde(rename_all = "camelCase", default)]
 struct MvOptions {
     overwrite: bool,
+}
+
+fn register_iso<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
+    register_dispatcher(ctx, internal, "iso", jobs, |op, args| {
+        let work: Work = match op.as_str() {
+            "mount" => {
+                let image = arg_str(&args, 0, "iso.mount")?;
+                let mountpoint = arg_str(&args, 1, "iso.mount")?;
+                Box::new(move |_| {
+                    protewine_core::fuse_iso::mount_image(&image, &mountpoint)
+                        .map(|()| unit())
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "unmount" => {
+                let mountpoint = arg_str(&args, 0, "iso.unmount")?;
+                Box::new(move |_| {
+                    protewine_core::fuse_iso::unmount_image(&mountpoint)
+                        .map(|()| unit())
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "isMounted" => {
+                let mountpoint = arg_str(&args, 0, "iso.isMounted")?;
+                Box::new(move |_| {
+                    let mounted = protewine_core::fuse_iso::is_mounted(&mountpoint);
+                    Ok(JobValue::Json(json(&mounted).unwrap_or_default()))
+                })
+            }
+            other => return Err(format!("unknown iso operation {other}")),
+        };
+        Ok(work)
+    })
 }
 
 fn register_archive<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {

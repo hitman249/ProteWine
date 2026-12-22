@@ -26,7 +26,7 @@ export enum FileType {
 const ARCHIVE: string[] = ['7z', 'bz', 'bz2', 'gz', 'jar', 'pol', 'rar', 'tar', 'tar.bz2', 'tar.gz', 'tar.xz', 'tar.zst', 'tbz2', 'tgz', 'xz', 'zip', 'zst'];
 const IMAGE: string[] = ['gif', 'jpeg', 'jpg', 'png', 'svg', 'webp'];
 const MUSIC: string[] = ['flac', 'm3u8', 'mp3', 'ogg', 'wav'];
-const DISK_IMAGE: string[] = ['iso', 'nrg', 'mdf', 'img'];
+const DISK_IMAGE: string[] = ['iso', 'nrg', 'mdf', 'img', 'bin', 'cue'];
 const VIDEO: string[] = ['avi', 'flv', 'mkv', 'mp4', 'mpeg', 'mpg', 'mts', 'webm'];
 const TEXT: string[] = ['c', 'cfg', 'conf', 'cpp', 'crt', 'doc', 'docx', 'dsc', 'h', 'html', 'ino', 'js', 'json', 'jsx', 'key', 'log', 'odt', 'ts', 'tsx', 'txt', 'xls', 'xml', 'yaml', 'ini', 'info', 'desktop'];
 const EXECUTION: string[] = ['appimage', 'bat', 'cmd', 'com', 'deb', 'exe', 'msi', 'pkg', 'rpm', 'sh'];

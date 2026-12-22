@@ -5,7 +5,10 @@
 
 pub mod archive;
 pub mod diff;
+pub mod disk_image;
 pub mod fs;
+pub mod fuse_iso;
+pub mod isofs;
 pub mod gamepad;
 pub mod hash;
 pub mod image;

@@ -110,10 +110,6 @@ export default class Update extends AbstractModule {
     }
   }
 
-  public async downloadFuseIso(progress: (value: Progress) => void): Promise<void> {
-    return this.downloadRepoBinFile('fuseiso', progress);
-  }
-
   public async downloadCabExtract(progress?: (value: Progress) => void): Promise<void> {
     return this.downloadRepoBinFile('cabextract', progress);
   }
