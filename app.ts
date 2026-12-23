@@ -8,6 +8,8 @@ import type {GpuixEvent} from 'gpuix-svelte';
 
 const FPS_TEST_WIDTH: number = 1280;
 const FPS_TEST_HEIGHT: number = 720;
+/** Простой мыши в окне Test, после которого курсор скрывается. */
+const FPS_TEST_CURSOR_HIDE_MS: number = 3000;
 
 const boot = await bootstrap();
 
@@ -23,6 +25,7 @@ if (boot?.mode === 'fps-test') {
     tabNavigation: false,
     titlebar: boot.fullscreen ? false : 'auto',
     background: boot.background,
+    cursorAutoHideMs: FPS_TEST_CURSOR_HIDE_MS,
     app: {
       name: 'ProteWine FPS Test',
       identifier: 'com.protewine.fpstest',

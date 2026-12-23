@@ -81,6 +81,8 @@ export interface WindowOptions {
 	 * байты встроены в рантайм и приходят из `core.assets.icon()`.
 	 */
 	icon?: string;
+	/** Скрыть курсор, если мышь не двигается в окне, через столько мс; 0 — не скрывать. */
+	cursorAutoHideMs?: number;
 }
 
 export interface PathPromptOptions {

@@ -1,10 +1,11 @@
 /**
  * Расширения контракта `gpuix-svelte` для ProteWine.
  *
- * Типы npm-пакета не знают о фоновом шейдере: он реализован в vendored
- * `vendor/gpuix-svelte` и Rust-хосте. Модульная декларация добавляет поле
- * `WindowOptions.background` (через неё его видит `RenderOptions`) и две
- * функции окна, чтобы исходники приложения проверялись typecheck'ом.
+ * Типы npm-пакета не знают о фоновом шейдере и скрытии курсора по простою:
+ * они реализованы в vendored `vendor/gpuix-svelte` и Rust-хосте. Модульная
+ * декларация добавляет поля `WindowOptions` (через них их видит
+ * `RenderOptions`) и функции окна, чтобы исходники приложения проверялись
+ * typecheck'ом.
  */
 
 import 'gpuix-svelte';
@@ -16,6 +17,8 @@ declare module '@gpuix/native' {
     background?: string;
     /** PNG-иконка окна в base64: байты из `core.assets.icon()`, а не путь к файлу. */
     icon?: string;
+    /** Скрыть курсор, если мышь не двигается в окне, через столько мс; 0 — не скрывать. */
+    cursorAutoHideMs?: number;
   }
 
   interface EventPayload {

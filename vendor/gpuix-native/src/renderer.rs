@@ -198,6 +198,9 @@ const BACKGROUND_TICK_MS: u64 = 33;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 const BACKGROUND_IDLE_TICK_MS: u64 = 250;
 
+/// Шаг проверки простоя курсора для окна с `cursorAutoHideMs`.
+const CURSOR_IDLE_POLL_MS: u64 = 100;
+
 /// Базовое логическое разрешение интерфейса ProteWine: окно по умолчанию
 /// 1280x720 (`WINDOW_WIDTH`/`WINDOW_HEIGHT` в `src/setup.ts`). На экранах
 /// больше базового интерфейс масштабируется так, чтобы занимать тот же
@@ -714,6 +717,7 @@ impl GpuixRenderer {
         // `focus: false` must also skip `cx.activate`: the window flag only
         // decides key status inside the app, activation is what steals focus.
         let activate = options.focus.unwrap_or(true);
+        let cursor_auto_hide_ms = options.cursor_auto_hide_ms;
         let window_options = options.clone();
         let tree = self.tree.clone();
         let selection = self.selection.clone();
@@ -774,6 +778,7 @@ impl GpuixRenderer {
                                 .update(cx, |view, window, cx| {
                                     view.install_bounds_observer(window, cx);
                                     view.install_window_state_observer(window, cx);
+                                    view.install_cursor_auto_hide(window, cx, cursor_auto_hide_ms);
                                 })
                                 .ok();
 
@@ -2163,6 +2168,8 @@ pub struct GpuixView {
     /// без полного `GpuixView::render` и Svelte-обновлений.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     background_ticker: Option<gpui::Task<()>>,
+    /// Опрос простоя курсора, пока в окне включён `cursorAutoHideMs`.
+    cursor_idle_task: Option<gpui::Task<()>>,
 }
 
 #[derive(Default)]
@@ -2501,6 +2508,7 @@ impl GpuixView {
             auto_fullscreen_ready: false,
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             background_ticker: None,
+            cursor_idle_task: None,
         }
     }
 
@@ -2542,6 +2550,38 @@ impl GpuixView {
             view.report_window_state(window);
         })
         .detach();
+    }
+
+    /// Включает скрытие курсора после простоя мыши в окне и держит один
+    /// фоновый опрос, пока окно открыто.
+    pub(crate) fn install_cursor_auto_hide(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+        delay_ms: Option<u64>,
+    ) {
+        let delay = delay_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis);
+        window.set_cursor_idle_hide(delay);
+
+        if delay.is_none() || self.cursor_idle_task.is_some() {
+            return;
+        }
+
+        self.cursor_idle_task = Some(window.spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(CURSOR_IDLE_POLL_MS))
+                    .await;
+                if cx
+                    .update(|window, app| window.hide_cursor_if_idle(app))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
     }
 
     fn report_window_state(&mut self, window: &mut gpui::Window) {
@@ -6022,6 +6062,9 @@ pub struct WindowOptions {
     /// поэтому приложение отдаёт байты, встроенные в рантайм (`core.assets.icon`).
     /// X11 ставит их в `_NET_WM_ICON`, Wayland — через `xdg-toplevel-icon-v1`.
     pub icon: Option<String>,
+    /// Скрыть курсор, если мышь не двигается в окне, через столько мс.
+    /// `None` или `0` — курсор не скрывается.
+    pub cursor_auto_hide_ms: Option<u64>,
 }
 
 impl Default for WindowOptions {
@@ -6040,6 +6083,7 @@ impl Default for WindowOptions {
             app_id: Some("com.protewine".to_string()),
             background: None,
             icon: None,
+            cursor_auto_hide_ms: None,
         }
     }
 }

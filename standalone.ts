@@ -25,6 +25,8 @@ if (boot?.mode === 'fps-test') {
     tabNavigation: false,
     titlebar: boot.fullscreen ? false : 'auto',
     background: boot.background,
+    // Окно Test: курсор скрывается после 3 с без движения мыши.
+    cursorAutoHideMs: 3000,
     app: {
       name: 'ProteWine FPS Test',
       identifier: 'com.protewine.fpstest',

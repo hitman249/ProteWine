@@ -1289,6 +1289,10 @@ pub struct Window {
     hovered: Rc<Cell<bool>>,
     /// Окно свёрнуто. В отличие от `active`, это пауза отрисовки, а не фокус.
     minimized: Rc<Cell<bool>>,
+    /// Скрывать курсор после простоя мыши в окне; `None` — не скрывать.
+    cursor_idle_hide: Option<Duration>,
+    /// Момент последнего движения мыши или возврата окна в рабочее состояние.
+    cursor_last_motion: Instant,
     pub(crate) needs_present: Rc<Cell<bool>>,
     /// Запрос представить последнюю сцену повторно без полной перерисовки
     /// (анимация волнового фона двигает только GPU-uniform времени).
@@ -1872,6 +1876,7 @@ impl Window {
                 handle
                     .update(&mut cx, |_, window, _| {
                         window.hovered.set(active);
+                        window.cursor_last_motion = Instant::now();
                         window.refresh();
                     })
                     .log_err();
@@ -2014,6 +2019,8 @@ impl Window {
             active,
             hovered,
             minimized,
+            cursor_idle_hide: None,
+            cursor_last_motion: Instant::now(),
             needs_present,
             cached_present_requested,
             input_rate_tracker,
@@ -2818,6 +2825,34 @@ impl Window {
     /// Возвращает `true`, если окно свёрнуто (X11 `_NET_WM_STATE_HIDDEN`).
     pub fn is_window_minimized(&self) -> bool {
         self.minimized.get()
+    }
+
+    /// Включает скрытие курсора после `delay` без движения мыши в окне.
+    /// `None` выключает режим; вызов сбрасывает отсчёт простоя.
+    pub fn set_cursor_idle_hide(&mut self, delay: Option<Duration>) {
+        self.cursor_idle_hide = delay.filter(|delay| !delay.is_zero());
+        self.cursor_last_motion = Instant::now();
+    }
+
+    /// Скрывает курсор, если окно активно и находится под курсором, а мышь
+    /// не двигалась дольше заданной задержки. Платформа сама вернёт курсор
+    /// при следующем движении мыши.
+    pub fn hide_cursor_if_idle(&mut self, cx: &mut App) {
+        let Some(delay) = self.cursor_idle_hide else {
+            return;
+        };
+
+        if !self.is_window_active()
+            || !self.is_window_hovered()
+            || self.is_window_minimized()
+            || self.pointer_outside
+            || !cx.platform.is_cursor_visible()
+            || self.cursor_last_motion.elapsed() < delay
+        {
+            return;
+        }
+
+        cx.platform.hide_cursor_until_mouse_moves();
     }
 
     /// Returns whether this window is considered to be the window
@@ -5845,6 +5880,9 @@ impl Window {
     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_input(event.kind_name());
+        if matches!(&event, PlatformInput::MouseMove(_)) {
+            self.cursor_last_motion = Instant::now();
+        }
         let update_count_before = self.invalidator.update_count();
         // Track input modality for focus-visible styling and hover suppression.
         // Hover is suppressed during keyboard modality so that keyboard navigation
@@ -7021,6 +7059,9 @@ impl Window {
 
     fn minimized_status_changed(&mut self, is_minimized: bool, cx: &mut App) {
         self.minimized.set(is_minimized);
+        if !is_minimized {
+            self.cursor_last_motion = Instant::now();
+        }
         self.minimized_observers
             .clone()
             .retain(&(), |callback| callback(self, cx));
@@ -7035,6 +7076,7 @@ impl Window {
 
     fn active_status_changed(&mut self, active: bool, cx: &mut App) {
         self.active.set(active);
+        self.cursor_last_motion = Instant::now();
         self.modifiers = self.platform_window.modifiers();
         self.capslock = self.platform_window.capslock();
         self.activation_observers
