@@ -17,10 +17,9 @@
     itemClass = '',
     x = 0,
     y = 0,
-    dimInactive = false,
-    hideFooterInactive = false,
-    hideFooter = false,
-    hideValue = false,
+    selectFade = 0,
+    valueFade = 0,
+    innerFade = 0,
     inside = false,
     imageVersion = 0,
     fadeInactive = 0,
@@ -33,10 +32,10 @@
     itemClass?: string,
     x?: number,
     y?: number,
-    dimInactive?: boolean,
-    hideFooterInactive?: boolean,
-    hideFooter?: boolean,
-    hideValue?: boolean,
+    /** Фазы 0..1 из `List`: гашение соседей списком выбора, значения и подписей. */
+    selectFade?: number,
+    valueFade?: number,
+    innerFade?: number,
     /** Открыт дочерний список этого пункта, фокус ушёл внутрь. */
     inside?: boolean,
     imageVersion?: number,
@@ -95,6 +94,6 @@
     || type === StickerType.LINK || type === StickerType.WINETRICKS || type === StickerType.RUNTIME
     || type === StickerType.LAYER}
     <StickerRow {active} {dummy} {percent} {type} item={item}
-      {dimInactive} {hideFooterInactive} {hideFooter} {hideValue} {inside} />
+      {selectFade} {valueFade} {innerFade} {inside} />
   {/if}
 </div>

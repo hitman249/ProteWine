@@ -1,6 +1,7 @@
 <script lang="ts">
-  import {onDestroy, onMount} from 'svelte';
+  import {onDestroy, onMount, untrack} from 'svelte';
   import Animate from '../../modules/animate.ts';
+  import AnimatedPhase from '../../modules/animated-phase.svelte.ts';
   import {client} from '../../modules/runtime.ts';
   import ListMath, {type ListPosition} from './list-math.ts';
   import ListView from './ListView.svelte';
@@ -65,6 +66,27 @@
   const math: ListMath = $derived(new ListMath({itemSize, itemSpace, headersDummy, paddingIndent, itemCenter}));
 
   const tween: Animate = new Animate((value: number): void => set_scroll(value));
+  /**
+   * Плавные фазы списка вместо общих фаз меню: у попапа они свои, а скрытое
+   * под попапом меню держит свои фазы в прежнем состоянии. Флаги остаются
+   * только целью: при закрытии панели сам флаг гаснет сразу, а фаза едет
+   * обратно за 0.2 s, поэтому текст и иконки возвращаются плавно.
+   */
+  const select_phase: AnimatedPhase = new AnimatedPhase(untrack((): boolean => dimInactive || hideFooterInactive));
+  const value_phase: AnimatedPhase = new AnimatedPhase(untrack((): boolean => hideValue));
+  const inner_phase: AnimatedPhase = new AnimatedPhase(untrack((): boolean => hideFooter));
+
+  $effect((): void => {
+    select_phase.set(dimInactive || hideFooterInactive);
+  });
+
+  $effect((): void => {
+    value_phase.set(hideValue);
+  });
+
+  $effect((): void => {
+    inner_phase.set(hideFooter);
+  });
 
   function set_scroll(position: number): void {
     scrollIndent = position;
@@ -82,6 +104,9 @@
 
   onDestroy(() => {
     tween.stop();
+    select_phase.stop();
+    value_phase.stop();
+    inner_phase.stop();
   });
 
   export function scrollTo(position: number): void {
@@ -203,12 +228,11 @@
       {itemCenter}
       {horizontal}
       {extendItemClass}
-      {dimInactive}
+      selectFade={select_phase.value}
+      valueFade={value_phase.value}
+      innerFade={inner_phase.value}
       {fadeInactive}
       {hideInactive}
-      {hideFooterInactive}
-      {hideFooter}
-      {hideValue}
       {inside}
       {imageVersion}
     />

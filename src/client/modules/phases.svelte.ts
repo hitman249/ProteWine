@@ -5,9 +5,12 @@ import {css_ease} from './easing.ts';
 /**
  * Фазы раскрытия вложенных списков меню. В эталоне это CSS-transition:
  * `.horizontal-list`/`.vertical-lists` сдвигаются на 160 px за 0.3 s,
- * подписи пунктов гаснут за 0.2 s, неактивные пункты списка выбора — за 0.2 s.
+ * неактивные пункты горизонтального меню гаснут за 0.3 s, колонка и зона
+ * списка выбора ужимаются за 0.2 s. Гашение подписей, иконок и значения
+ * конкретного списка (в том числе попапа) ведёт `AnimatedPhase` самого списка:
+ * общая фаза скрытого под попапом меню иначе перебивала бы попап.
  * GPUI требует абсолютные координаты и не умеет CSS-transition, поэтому одна
- * общая анимация считает фазы, а компоненты читают их в `$derived`.
+ * общая анимация считает фазы меню, а компоненты читают их в `$derived`.
  *
  * Кадры ведёт `on_animation_frame`: шаг делается на отрисованном кадре, а не
  * по таймеру, поэтому фазы двигаются ровно так же часто, как рисует
@@ -19,16 +22,13 @@ export enum PhaseName {
   SLIDE = 'slide',
   /** Погасание неактивных пунктов горизонтального меню. */
   HIDE = 'hide',
-  /** Погасание подписей вертикальных пунктов при открытии дочернего списка. */
-  INNER_FADE = 'inner-fade',
-  /** Затемнение пунктов и сужение колонки при открытии списка выбора. */
+  /** Сужение колонки и зона списка выбора при его открытии. */
   SELECT = 'select',
 }
 
 const DURATIONS: Record<PhaseName, number> = {
   [PhaseName.SLIDE]: 300 * ANIMATION_SCALE,
   [PhaseName.HIDE]: 300 * ANIMATION_SCALE,
-  [PhaseName.INNER_FADE]: 200 * ANIMATION_SCALE,
   [PhaseName.SELECT]: 200 * ANIMATION_SCALE,
 };
 
@@ -37,7 +37,6 @@ type PhaseState = Record<PhaseName, number>;
 export const phases: PhaseState = $state({
   [PhaseName.SLIDE]: 0,
   [PhaseName.HIDE]: 0,
-  [PhaseName.INNER_FADE]: 0,
   [PhaseName.SELECT]: 0,
 });
 

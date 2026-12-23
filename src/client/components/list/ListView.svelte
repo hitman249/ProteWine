@@ -17,12 +17,11 @@
     itemCenter = false,
     horizontal = true,
     extendItemClass = '',
-    dimInactive = false,
+    selectFade = 0,
+    valueFade = 0,
+    innerFade = 0,
     fadeInactive = 0,
     hideInactive = false,
-    hideFooterInactive = false,
-    hideFooter = false,
-    hideValue = false,
     inside = false,
     imageVersion = 0,
   }: {
@@ -39,12 +38,12 @@
     itemCenter?: boolean,
     horizontal?: boolean,
     extendItemClass?: string,
-    dimInactive?: boolean,
+    /** Фазы 0..1 из `List`: гашение соседей списком выбора, значения и подписей. */
+    selectFade?: number,
+    valueFade?: number,
+    innerFade?: number,
     fadeInactive?: number,
     hideInactive?: boolean,
-    hideFooterInactive?: boolean,
-    hideFooter?: boolean,
-    hideValue?: boolean,
     inside?: boolean,
     imageVersion?: number,
   } = $props();
@@ -72,10 +71,9 @@
       itemClass={item_class(position.active)}
       x={horizontal ? position.position : marginIndent}
       y={horizontal ? marginIndent : position.position}
-      dimInactive={dimInactive}
-      hideFooterInactive={hideFooterInactive}
-      hideFooter={hideFooter}
-      hideValue={hideValue}
+      selectFade={selectFade}
+      valueFade={valueFade}
+      innerFade={innerFade}
       inside={inside}
       imageVersion={imageVersion}
       fadeInactive={inactive_fade}

@@ -129,7 +129,6 @@
    */
   $effect((): void => {
     set_phase(PhaseName.SLIDE, isInnerList ? 1 : 0);
-    set_phase(PhaseName.INNER_FADE, isInnerList ? 1 : 0);
     set_phase(PhaseName.HIDE, isInnerList || isSelectList ? 1 : 0);
     set_phase(PhaseName.SELECT, isSelectList ? 1 : 0);
   });

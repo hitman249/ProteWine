@@ -38,10 +38,9 @@
     percent = 0,
     type = StickerType.ITEM,
     item = undefined,
-    dimInactive = false,
-    hideFooterInactive = false,
-    hideFooter = false,
-    hideValue = false,
+    selectFade = 0,
+    valueFade = 0,
+    innerFade = 0,
     inside = false,
   }: {
     active?: boolean,
@@ -49,10 +48,10 @@
     percent?: number,
     type?: StickerType,
     item?: unknown,
-    dimInactive?: boolean,
-    hideFooterInactive?: boolean,
-    hideFooter?: boolean,
-    hideValue?: boolean,
+    /** Фазы 0..1 из `List`: гашение соседей списком выбора, значения и подписей. */
+    selectFade?: number,
+    valueFade?: number,
+    innerFade?: number,
     /** Открыт дочерний список: фокус ушёл на его карточку. */
     inside?: boolean,
   } = $props();
@@ -185,20 +184,11 @@
   const description_top: number = $derived(30 + 40 - 20 * percent / 100);
 
   // В эталоне все погасания — CSS-transition: `.list-move-to-left .footer` 0.2 s,
-  // `.animate-items-opacity .footer/.icon` 0.2 s. Фазы дают те же плавные переходы.
-  const footer_fade: number = $derived.by((): number => {
-    if (hideFooter) {
-      return 1 - phases[PhaseName.INNER_FADE];
-    }
-
-    if ((dimInactive || hideFooterInactive) && !active) {
-      return 1 - phases[PhaseName.SELECT];
-    }
-
-    return 1;
-  });
-  // `hideFooter` скрывает подпись у всех строк (открыт внутренний список),
-  // `hideFooterInactive` — только у неактивных (открыт список выбора).
+  // `.animate-items-opacity .footer/.icon` 0.2 s. Фазы списка дают те же плавные
+  // переходы в обе стороны: при закрытии флаг гаснет сразу, а фаза едет обратно.
+  // `innerFade` гасит подписи всех строк (открыт внутренний список),
+  // `selectFade` — только неактивных (открыт список выбора).
+  const footer_fade: number = $derived((1 - innerFade) * (active ? 1 : 1 - selectFade));
   // В эталоне `.footer { opacity: max(percent / 100, 0.3) }`: яркость подписи
   // ведёт процент прокрутки. У следующего по движению пункта она плавно
   // растёт 0.3 → 1, у предыдущего так же плавно падает 1 → 0.3. На
@@ -207,11 +197,11 @@
   const footer_base_opacity: number = $derived(Math.min(1, Math.max(percent / 100, 0.3)));
   const footer_opacity: number = $derived(footer_base_opacity * footer_fade);
   // `.hide-no-active-items ... .icon { opacity: 0.2 }` у неактивных пунктов, 0.2 s.
-  const icon_opacity: number = $derived(dimInactive && !active ? 1 - 0.8 * phases[PhaseName.SELECT] : 1);
+  const icon_opacity: number = $derived(active ? 1 : 1 - 0.8 * selectFade);
   // `.list-only-active ... .vertical-item.active .focused { animation-name: none }`:
   // при открытом списке выбора свечение активного пункта гаснет за 0.2 s.
-  const glow: number = $derived(active ? (percent / 100) * (dimInactive ? 1 - phases[PhaseName.SELECT] : 1) : 0);
-  const value_opacity: number = $derived((percent / 100) * (hideValue ? 1 - phases[PhaseName.SELECT] : 1));
+  const glow: number = $derived(active ? (percent / 100) * (1 - selectFade) : 0);
+  const value_opacity: number = $derived((percent / 100) * (1 - valueFade));
   const value_visible: boolean = $derived(active && Boolean(row.value?.isVisible()));
   const focused: boolean = $derived(active && percent > 90);
   /**
