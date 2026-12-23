@@ -23,6 +23,7 @@
   import Value, {ValueLabels, ValueTypes, DbLayersAction, type ValueType} from '../../modules/value.ts';
   import {PopupNames} from '../../modules/popup.ts';
   import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
+  import {find_prefix_match} from '../../modules/list-search.svelte.ts';
   import type {LayerDatabaseItemType} from '../../../server/modules/layers/layer.ts';
   import type {GpuixEvent, ShadowNode} from 'gpuix-svelte';
   import {focus_element} from 'gpuix-svelte';
@@ -34,6 +35,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -43,6 +46,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     /** Переводит фокус с поля поиска на панель, чтобы стрелка влево дошла до окна. */
     focus(): void,
   };
@@ -103,7 +108,7 @@
       return;
     }
 
-    const index: number = data.findIndex((item: LayerDatabaseItemType): boolean => 0 === item.title.indexOf(search));
+    const index: number = find_prefix_match(data, search, (item: LayerDatabaseItemType): string => item.title);
 
     if (-1 !== index) {
       list?.changeIndex(index, true);
@@ -148,6 +153,24 @@
       }
 
       list.keyUp();
+    }
+
+    if ((KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) && list) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+
+        return;
+      }
+
+      if (KeyboardKey.PAGE_UP === key) {
+        list.keyPageUp();
+      } else {
+        list.keyPageDown();
+      }
     }
 
     if (KeyboardKey.ENTER === key && list) {

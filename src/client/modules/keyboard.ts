@@ -7,6 +7,8 @@ export enum KeyboardKey {
   DOWN = 'ArrowDown',
   LEFT = 'ArrowLeft',
   RIGHT = 'ArrowRight',
+  PAGE_UP = 'PageUp',
+  PAGE_DOWN = 'PageDown',
   ENTER = 'Enter',
   ESC = 'Escape',
   BACKSPACE = 'Backspace',
@@ -15,6 +17,8 @@ export enum KeyboardKey {
 export enum KeyboardPressEvent {
   KEY_UP = 'up',
   KEY_DOWN = 'down',
+  /** Печатный символ (буква, цифра, знак) без управляющих клавиш. */
+  KEY_CHAR = 'char',
 }
 
 /** GPUI reports lowercase key names (`down`, `escape`), the client compared DOM `code` values. */
@@ -27,6 +31,8 @@ const KEY_MAP: {[key: string]: KeyboardKey} = {
   arrowleft: KeyboardKey.LEFT,
   right: KeyboardKey.RIGHT,
   arrowright: KeyboardKey.RIGHT,
+  pageup: KeyboardKey.PAGE_UP,
+  pagedown: KeyboardKey.PAGE_DOWN,
   enter: KeyboardKey.ENTER,
   return: KeyboardKey.ENTER,
   escape: KeyboardKey.ESC,
@@ -40,6 +46,39 @@ export function normalize_key(key?: string): KeyboardKey | undefined {
   }
 
   return KEY_MAP[String(key).toLowerCase()];
+}
+
+/**
+ * Печатный символ ввода. В GPUI `key` для букв — имя клавиши (`a`, `space`),
+ * а фактический с учётом раскладки/Shift символ приходит в `keyChar`.
+ * Ctrl/Alt/Cmd — не текст: они оставлены сочетаниям горячих клавиш.
+ */
+function typed_char(event: GpuixEvent): string | undefined {
+  const modifiers = event.modifiers;
+
+  if (modifiers?.ctrl || modifiers?.alt || modifiers?.cmd) {
+    return undefined;
+  }
+
+  if ('string' === typeof event.keyChar && event.keyChar.length > 0) {
+    const char: string = event.keyChar;
+
+    if (1 === char.length && char.charCodeAt(0) >= 32 && 127 !== char.charCodeAt(0)) {
+      return char;
+    }
+  }
+
+  const key: string = String(event.key || '');
+
+  if ('space' === key.toLowerCase()) {
+    return ' ';
+  }
+
+  if (1 === key.length && key.charCodeAt(0) >= 32 && 127 !== key.charCodeAt(0)) {
+    return key;
+  }
+
+  return undefined;
 }
 
 export default class Keyboard extends AbstractModule {
@@ -72,6 +111,13 @@ export default class Keyboard extends AbstractModule {
       }
 
       this.fireEvent(KeyboardPressEvent.KEY_DOWN, key, event);
+      return;
+    }
+
+    const char: string | undefined = typed_char(event);
+
+    if (char) {
+      this.fireEvent(KeyboardPressEvent.KEY_CHAR, char, event);
     }
   }
 

@@ -563,8 +563,18 @@
     );
   }
 
-  const keyboardWatch = async (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): Promise<void> => {
+  const keyboardWatch = async (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey, source?: GpuixEvent): Promise<void> => {
     const api = client.getApi();
+
+    // Геймпад L1/R1 приходит синтетическими PAGE_UP/PAGE_DOWN: в меню они
+    // по-прежнему переключают колонки, а физические Page Up/Down не трогают.
+    if (!source && KeyboardKey.PAGE_UP === key) {
+      key = KeyboardKey.LEFT;
+    }
+
+    if (!source && KeyboardKey.PAGE_DOWN === key) {
+      key = KeyboardKey.RIGHT;
+    }
 
     if (KeyboardKey.DOWN === key) {
       if (isSelectList) {

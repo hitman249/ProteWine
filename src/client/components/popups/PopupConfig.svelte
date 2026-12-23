@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy, onMount, tick} from 'svelte';
   import PopupFrame from './PopupFrame.svelte';
+  import PopupListSearch from './PopupListSearch.svelte';
   import List from '../list/List.svelte';
   import SelectList from '../SelectList.svelte';
   import Loader from '../Loader.svelte';
@@ -11,6 +12,7 @@
   import FormData from '../../models/form-data.ts';
   import {PopupNames} from '../../modules/popup.ts';
   import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
+  import ListSearch, {find_prefix_or_substring_match} from '../../modules/list-search.svelte.ts';
   import type {ValueType} from '../../modules/value.ts';
   import type {ListPosition} from '../list/list-math.ts';
 
@@ -20,6 +22,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -29,6 +33,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
   };
 
   const api = client.getApi();
@@ -45,10 +51,23 @@
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] | undefined = $state();
   const select_cleanup: SelectListCleanup = {timer: undefined};
+  const search: ListSearch = new ListSearch(update_position);
 
   function on_resize(width: number, height: number): void {
     viewport_width = width;
     viewport_height = height;
+  }
+
+  function update_position(query: string): void {
+    if (undefined === data || 0 === data.length) {
+      return;
+    }
+
+    const index: number = find_prefix_or_substring_match(data, query, (item: MenuItem): string => item.title || '');
+
+    if (-1 !== index) {
+      list?.changeIndex(index, true);
+    }
   }
 
   function close_select(): void {
@@ -63,8 +82,44 @@
     );
   }
 
+  const charWatch = (event: KeyboardPressEvent.KEY_CHAR, char: string): void => {
+    if (!client.getPopup().isOpen(PopupNames.CONFIG) || is_select_list) {
+      return;
+    }
+
+    search.type(char);
+  };
+
   const keyboardWatch = async (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): Promise<void> => {
     if (!client.getPopup().isOpen(PopupNames.CONFIG)) {
+      return;
+    }
+
+    if (KeyboardKey.BACKSPACE === key && search.backspace()) {
+      return;
+    }
+
+    if (KeyboardKey.ESC === key && search.dismiss()) {
+      return;
+    }
+
+    if ((KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) && list) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+
+        return;
+      }
+
+      if (KeyboardKey.PAGE_UP === key) {
+        list.keyPageUp();
+      } else {
+        list.keyPageDown();
+      }
+
       return;
     }
 
@@ -134,13 +189,17 @@
 
   export function bindEvents(): void {
     client.getKeyboard().on(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().on(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   export function unbindEvents(): void {
     client.getKeyboard().off(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().off(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   function reload(): Promise<void> {
+    search.reset();
+
     return api.getPlugins().getConfigs(game.id).then((items: MenuItemType[]): void => {
       data = (items || []).map((item: MenuItemType, index: number): MenuItem => new MenuItem(item, undefined, index));
       loading = false;
@@ -157,6 +216,7 @@
 
   onDestroy(() => {
     unbindEvents();
+    search.stop();
 
     cancel_select_list_cleanup(select_cleanup);
   });
@@ -187,6 +247,8 @@
         </div>
       </div>
     {/if}
+
+    <PopupListSearch {search} />
   {/snippet}
 
   {#snippet footer()}

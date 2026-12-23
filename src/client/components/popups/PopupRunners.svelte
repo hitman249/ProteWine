@@ -1,6 +1,7 @@
 <script lang="ts">
   import {onDestroy, onMount, tick} from 'svelte';
   import PopupFrame from './PopupFrame.svelte';
+  import PopupListSearch from './PopupListSearch.svelte';
   import List from '../list/List.svelte';
   import SelectList from '../SelectList.svelte';
   import Loader from '../Loader.svelte';
@@ -12,6 +13,7 @@
   import FormData, {GameOperation} from '../../models/form-data.ts';
   import {PopupNames} from '../../modules/popup.ts';
   import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
+  import ListSearch, {find_prefix_or_substring_match} from '../../modules/list-search.svelte.ts';
   import type {ItemType} from '../../../server/modules/repositories/index.ts';
   import type {ListPosition} from '../list/list-math.ts';
 
@@ -27,6 +29,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -40,15 +44,28 @@
   let history: HistoryItem[] = [];
 
   const value: Value = new Value({value: 'select', labels: ValueLabels.FILE_MANAGER, type: ValueTypes.SELECT});
-  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void} | undefined = $state();
+  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void, keyPageUp(): void, keyPageDown(): void} | undefined = $state();
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] | undefined = $state();
   const select_cleanup: SelectListCleanup = {timer: undefined};
   let loading: boolean = $state(true);
+  const search: ListSearch = new ListSearch(update_position);
 
   function on_resize(width: number, height: number): void {
     viewport_width = width;
     viewport_height = height;
+  }
+
+  function update_position(query: string): void {
+    if (undefined === data || 0 === data.length) {
+      return;
+    }
+
+    const index: number = find_prefix_or_substring_match(data, query, (item: ItemType): string => item.name || '');
+
+    if (-1 !== index) {
+      list?.changeIndex(index, true);
+    }
   }
 
   function close_select(): void {
@@ -68,6 +85,7 @@
       return;
     }
 
+    search.reset();
     history.push({
       index: list.getIndex(),
       item: list.getItem() as ItemType,
@@ -78,6 +96,7 @@
   function back_history(): boolean {
     if (history.length > 0) {
       const last: HistoryItem = history.pop() as HistoryItem;
+      search.reset();
       data = last.items;
       list?.changeIndex(last.index);
 
@@ -97,8 +116,44 @@
     return names.join(' / ');
   }
 
+  const charWatch = (event: KeyboardPressEvent.KEY_CHAR, char: string): void => {
+    if (!client.getPopup().isOpen(PopupNames.RUNNER) || is_select_list) {
+      return;
+    }
+
+    search.type(char);
+  };
+
   const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): void => {
     if (!client.getPopup().isOpen(PopupNames.RUNNER)) {
+      return;
+    }
+
+    if (KeyboardKey.BACKSPACE === key && search.backspace()) {
+      return;
+    }
+
+    if (KeyboardKey.ESC === key && search.dismiss()) {
+      return;
+    }
+
+    if ((KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) && list) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+
+        return;
+      }
+
+      if (KeyboardKey.PAGE_UP === key) {
+        list.keyPageUp();
+      } else {
+        list.keyPageDown();
+      }
+
       return;
     }
 
@@ -205,10 +260,12 @@
 
   export function bindEvents(): void {
     client.getKeyboard().on(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().on(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   export function unbindEvents(): void {
     client.getKeyboard().off(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().off(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   onMount(() => {
@@ -225,6 +282,7 @@
 
   onDestroy(() => {
     unbindEvents();
+    search.stop();
 
     cancel_select_list_cleanup(select_cleanup);
   });
@@ -255,6 +313,8 @@
         </div>
       </div>
     {/if}
+
+    <PopupListSearch {search} />
   {/snippet}
 
   {#snippet footer()}

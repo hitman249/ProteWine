@@ -190,6 +190,16 @@
       return;
     }
 
+    // L1/R1 геймпада пришли как PAGE_UP/PAGE_DOWN; в редакторе .env это
+    // прежние LEFT/RIGHT для перемещения по тексту и кнопкам.
+    if (!source && KeyboardKey.PAGE_UP === key) {
+      key = KeyboardKey.LEFT;
+    }
+
+    if (!source && KeyboardKey.PAGE_DOWN === key) {
+      key = KeyboardKey.RIGHT;
+    }
+
     if (KeyboardKey.ESC === key) {
       source?.preventDefault();
       close();

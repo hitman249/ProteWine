@@ -199,6 +199,30 @@
     }
   }
 
+  /** Шаг страницы: сколько элементов помещается в видимую область, без одного. */
+  function page_step(): number {
+    return Math.max(1, Math.floor(viewport / itemSize) - 1);
+  }
+
+  /** Page Up / L1: быстрая прокрутка к предыдущим элементам списка. */
+  export function keyPageUp(): void {
+    const next: number = Math.max(0, current - page_step());
+
+    if (next !== current) {
+      move_index(next, false);
+    }
+  }
+
+  /** Page Down / R1: быстрая прокрутка к следующим элементам списка. */
+  export function keyPageDown(): void {
+    const last: number = Math.max(0, items.length - 1);
+    const next: number = Math.min(last, current + page_step());
+
+    if (next !== current) {
+      move_index(next, true);
+    }
+  }
+
   export function getSize(): {width: number, height: number} {
     return {width: viewport_width, height: viewport_height};
   }

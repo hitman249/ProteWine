@@ -24,6 +24,8 @@
     keyUp(): void,
     keyLeft(): void,
     keyRight(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getIndex(): number,
     getPositionByIndex(index: number): ListPosition,
   };
@@ -38,7 +40,7 @@
   let loading: boolean = $state(true);
 
   const value: Value = new Value({value: FileManagerAction.SELECT, labels: ValueLabels.FILE_MANAGER, type: ValueTypes.SELECT});
-  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void} | undefined = $state();
+  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void, keyPageUp(): void, keyPageDown(): void} | undefined = $state();
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] = $state([]);
 
@@ -82,6 +84,22 @@
     if (KeyboardKey.UP === key && list) {
       if (is_select_list) {
         select_list?.keyUp();
+      }
+
+      return;
+    }
+
+    if (KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+      } else if (KeyboardKey.PAGE_UP === key) {
+        list?.keyPageUp();
+      } else {
+        list?.keyPageDown();
       }
 
       return;

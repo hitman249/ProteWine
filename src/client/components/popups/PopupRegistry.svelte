@@ -10,6 +10,7 @@
 <script lang="ts">
   import {onDestroy, onMount, tick} from 'svelte';
   import PopupFrame from './PopupFrame.svelte';
+  import PopupListSearch from './PopupListSearch.svelte';
   import List from '../list/List.svelte';
   import SelectList from '../SelectList.svelte';
   import Loader from '../Loader.svelte';
@@ -21,6 +22,7 @@
   import Value, {ValueLabels, ValueTypes, RegistryAction, type ValueType} from '../../modules/value.ts';
   import {PopupNames} from '../../modules/popup.ts';
   import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
+  import ListSearch, {find_prefix_or_substring_match} from '../../modules/list-search.svelte.ts';
   import type {CoreRegistryQueryReport, CoreRegistryQueryValue} from '../../../types/core';
 
   type ListHandle = {
@@ -29,12 +31,16 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
   };
 
   type SelectHandle = {
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     focus(): void,
   };
 
@@ -71,6 +77,7 @@
   let select_list_items: ValueType[] | undefined = $state();
   let pending_value_item: RegistryEditorItem | undefined;
   const select_cleanup: SelectListCleanup = {timer: undefined};
+  const search: ListSearch = new ListSearch(update_position);
 
   function on_resize(width: number, height: number): void {
     viewport_width = width;
@@ -84,6 +91,18 @@
 
   function is_root(path: string): boolean {
     return undefined === parent_path(path);
+  }
+
+  function update_position(query: string): void {
+    if (undefined === data || 0 === data.length) {
+      return;
+    }
+
+    const index: number = find_prefix_or_substring_match(data, query, (item: RegistryEditorItem): string => item.title || '');
+
+    if (-1 !== index) {
+      list?.changeIndex(index, true);
+    }
   }
 
   function close_select(): void {
@@ -191,6 +210,7 @@
   async function load(target_key: string = current_key): Promise<void> {
     const generation: number = ++load_generation;
 
+    search.reset();
     loading = true;
     error_message = undefined;
 
@@ -253,6 +273,7 @@
     current_key = path;
     args.key = path;
     last_index = 0;
+    search.reset();
     close_select();
     void load();
   }
@@ -426,8 +447,40 @@
     }
   }
 
+  const charWatch = (event: KeyboardPressEvent.KEY_CHAR, char: string): void => {
+    if (!client.getPopup().isOpen(PopupNames.REGISTRY) || is_select_list) {
+      return;
+    }
+
+    search.type(char);
+  };
+
   const keyboardWatch = async (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): Promise<void> => {
     if (!client.getPopup().isOpen(PopupNames.REGISTRY)) {
+      return;
+    }
+
+    if (KeyboardKey.BACKSPACE === key && search.backspace()) {
+      return;
+    }
+
+    if (KeyboardKey.ESC === key && search.dismiss()) {
+      return;
+    }
+
+    if (KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+      } else if (KeyboardKey.PAGE_UP === key) {
+        list?.keyPageUp();
+      } else {
+        list?.keyPageDown();
+      }
+
       return;
     }
 
@@ -503,10 +556,12 @@
 
   export function bindEvents(): void {
     client.getKeyboard().on(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().on(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   export function unbindEvents(): void {
     client.getKeyboard().off(KeyboardPressEvent.KEY_DOWN, keyboardWatch);
+    client.getKeyboard().off(KeyboardPressEvent.KEY_CHAR, charWatch);
   }
 
   onMount(() => {
@@ -553,6 +608,7 @@
     api.getNativeKeyboard().close().catch((error: unknown): void => {
       console.error('[ProteWine] on-screen keyboard close failed:', error);
     });
+    search.stop();
     cancel_select_list_cleanup(select_cleanup);
   });
 </script>
@@ -590,6 +646,8 @@
         {/if}
       </div>
     {/if}
+
+    <PopupListSearch {search} />
   {/snippet}
 
   {#snippet footer()}

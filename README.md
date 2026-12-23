@@ -123,7 +123,7 @@ The `Prefix` section is where the Windows environment is configured:
 - **Settings** — Windows version, background style, a system-information card in the top-right corner, automatic layer creation, menu navigation sounds, and common fixes.
 - **Config** — opens `winecfg` to change Windows settings.
 - **Registry** — opens the built-in registry editor: browse HKLM/HKCU/HKCR/HKCC/HKU, edit string and DWORD values, create or delete subkeys and values. Changes are applied by ProteWine's native Rust registry importer, without launching `regedit`.
-- **Gamepad** — opens `joy.cpl` to set up controllers. The main menu can also be controlled with a connected gamepad: D-pad/left stick moves, the A/Cross button (or Start) confirms, B/Circle (or Select) goes back, and L/R switches columns. Layouts come from the [libretro/retroarch-joypad-autoconfig](https://github.com/libretro/retroarch-joypad-autoconfig) project and are updated automatically. When the window loses focus or is minimized, controllers are released; they reconnect on focus/restore. A tooltip in the bottom-left corner shows `Gamepad connected: <name>` / `Gamepad disconnected: <name>`.
+- **Gamepad** — opens `joy.cpl` to set up controllers. The main menu can also be controlled with a connected gamepad: D-pad/left stick moves, the A/Cross button (or Start) confirms, B/Circle (or Select) goes back, L/R switches columns and pages through popup lists. Layouts come from the [libretro/retroarch-joypad-autoconfig](https://github.com/libretro/retroarch-joypad-autoconfig) project and are updated automatically. When the window loses focus or is minimized, controllers are released; they reconnect on focus/restore. A tooltip in the bottom-left corner shows `Gamepad connected: <name>` / `Gamepad disconnected: <name>`.
 - **Prefix reset** — deletes and recreates the Windows environment. Your games in `data/games` and your saves in `data/saves` stay in place.
 
 Each game can also have its own settings, arguments, poster, icon and title. The **Storage → Manage** section changes these and creates desktop, menu or Steam shortcuts.
@@ -148,6 +148,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Keep separate settings for every game, including its own arguments and graphics options.
 - Create desktop, application-menu and Steam shortcuts.
 - Control the menu with a gamepad (evdev), with layouts compatible with RetroArch joypad-autoconfig and automatically synced from upstream.
+- Search and page through popup lists: in lists without a search field, type letters to jump to the first item whose title starts with the query, or to the first substring match if none starts with it; matching is case-insensitive (the dark search block hides after 3 seconds or by Esc/back). Winetricks and Database keep their own case-insensitive search fields. Use Page Up / Page Down or gamepad L1/R1 for fast scrolling.
 - Play short in-app menu sounds for Enter/OK and item navigation at 50% volume by default, without changing the system volume.
 - Edit the Windows registry in a built-in editor without Wine's `regedit`.
 - Keep downloads working behind provider blocks: a local SOCKS5 + automatic proxy discovery (HTTPS → HTTP → SOCKS5 → SOCKS4) with load balancing and failover.

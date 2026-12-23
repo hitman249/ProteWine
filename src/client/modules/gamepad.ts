@@ -30,8 +30,10 @@ const ACTION_KEYS: Record<CoreGamepadAction, KeyboardKey> = {
   right: KeyboardKey.RIGHT,
   accept: KeyboardKey.ENTER,
   back: KeyboardKey.ESC,
-  leftShoulder: KeyboardKey.LEFT,
-  rightShoulder: KeyboardKey.RIGHT,
+  // Бамперы L1/R1 листают списки попапов страницами; меню и однокнопочные
+  // попапы возвращают им прежнее LEFT/RIGHT по отсутствию источника события.
+  leftShoulder: KeyboardKey.PAGE_UP,
+  rightShoulder: KeyboardKey.PAGE_DOWN,
 };
 
 type HeldAction = {

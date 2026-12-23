@@ -12,6 +12,7 @@
   import FormData, {GameOperation} from '../../models/form-data.ts';
   import {PopupNames} from '../../modules/popup.ts';
   import {cancel_select_list_cleanup, schedule_select_list_cleanup, type SelectListCleanup} from '../../modules/select-list.ts';
+  import {find_prefix_match} from '../../modules/list-search.svelte.ts';
   import type {WineTrickItemType} from '../../../server/modules/winetricks.ts';
   import type {GpuixEvent, ShadowNode} from 'gpuix-svelte';
   import {focus_element} from 'gpuix-svelte';
@@ -23,6 +24,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -37,7 +40,7 @@
   let loading: boolean = $state(true);
 
   const value: Value = new Value({value: 'select', labels: ValueLabels.FILE_MANAGER, type: ValueTypes.SELECT});
-  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void, focus(): void} | undefined = $state();
+  let select_list: {getItem(): unknown, keyDown(): void, keyUp(): void, keyPageUp(): void, keyPageDown(): void, focus(): void} | undefined = $state();
   let is_select_list: boolean = $state(false);
   let select_list_items: ValueType[] | undefined = $state();
   let input_node: ShadowNode | undefined = $state();
@@ -61,7 +64,7 @@
       return;
     }
 
-    const index: number = data.findIndex((item: WineTrickItemType): boolean => 0 === item.name.indexOf(search));
+    const index: number = find_prefix_match(data, search, (item: WineTrickItemType): string => item.name);
 
     if (-1 !== index) {
       list?.changeIndex(index, true);
@@ -124,6 +127,24 @@
       }
 
       list.keyUp();
+    }
+
+    if ((KeyboardKey.PAGE_UP === key || KeyboardKey.PAGE_DOWN === key) && list) {
+      if (is_select_list) {
+        if (KeyboardKey.PAGE_UP === key) {
+          select_list?.keyPageUp();
+        } else {
+          select_list?.keyPageDown();
+        }
+
+        return;
+      }
+
+      if (KeyboardKey.PAGE_UP === key) {
+        list.keyPageUp();
+      } else {
+        list.keyPageDown();
+      }
     }
 
     if (KeyboardKey.ENTER === key && list) {

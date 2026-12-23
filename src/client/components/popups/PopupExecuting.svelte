@@ -24,6 +24,8 @@
     getIndex(): number,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -274,6 +276,16 @@
 
     if (KeyboardKey.UP === key) {
       list?.keyUp();
+      update_follow_tail();
+    }
+
+    if (KeyboardKey.PAGE_UP === key) {
+      list?.keyPageUp();
+      update_follow_tail();
+    }
+
+    if (KeyboardKey.PAGE_DOWN === key) {
+      list?.keyPageDown();
       update_follow_tail();
     }
 

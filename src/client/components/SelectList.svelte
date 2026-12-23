@@ -14,6 +14,8 @@
     getItem(): unknown,
     keyDown(): void,
     keyUp(): void,
+    keyPageUp(): void,
+    keyPageDown(): void,
     getPositionByIndex(index: number): ListPosition,
   };
 
@@ -62,6 +64,14 @@
 
   export function keyUp(): void {
     list?.keyUp();
+  }
+
+  export function keyPageUp(): void {
+    list?.keyPageUp();
+  }
+
+  export function keyPageDown(): void {
+    list?.keyPageDown();
   }
 
   export function getItem(): unknown {

@@ -8,6 +8,7 @@
   import type FormData from '../../models/form-data.ts';
   import type {MenuItem} from '../../modules/menu.ts';
   import type Config from '../../models/config.ts';
+  import type {GpuixEvent} from 'gpuix-svelte';
 
   const formData: FormData<MenuItem> = client.getPopup().getData();
   const model: MenuItem = formData.getData();
@@ -16,9 +17,17 @@
   let loading: boolean = $state(true);
   let items: Array<{label: string, value: string}> = $state([]);
 
-  const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): void => {
+  const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey, source?: GpuixEvent): void => {
     if (!client.getPopup().isOpen(PopupNames.INFO)) {
       return;
+    }
+
+    if (!source && KeyboardKey.PAGE_UP === key) {
+      key = KeyboardKey.LEFT;
+    }
+
+    if (!source && KeyboardKey.PAGE_DOWN === key) {
+      key = KeyboardKey.RIGHT;
     }
 
     if (KeyboardKey.DOWN === key || KeyboardKey.UP === key) {

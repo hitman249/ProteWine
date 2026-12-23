@@ -6,13 +6,23 @@
   import {PopupNames} from '../../modules/popup.ts';
   import type FormData from '../../models/form-data.ts';
   import type {MenuItem} from '../../modules/menu.ts';
+  import type {GpuixEvent} from 'gpuix-svelte';
 
   const formData: FormData<MenuItem> = client.getPopup().getData();
   const data: {title: string, description: string} = client.getPopup().getArguments();
 
-  const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey): void => {
+  const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey, source?: GpuixEvent): void => {
     if (!client.getPopup().isOpen(PopupNames.YES_NO)) {
       return;
+    }
+
+    // L1/R1 геймпада (PAGE_UP/PAGE_DOWN) без списка сохраняют прежние LEFT/RIGHT.
+    if (!source && KeyboardKey.PAGE_UP === key) {
+      key = KeyboardKey.LEFT;
+    }
+
+    if (!source && KeyboardKey.PAGE_DOWN === key) {
+      key = KeyboardKey.RIGHT;
     }
 
     if (KeyboardKey.DOWN === key || KeyboardKey.UP === key) {
