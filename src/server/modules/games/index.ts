@@ -23,6 +23,12 @@ export enum GamesEvent {
   EXIT = 'exit',
 }
 
+/** Содержимое `.env` игры и путь к нему для редактора `Edit env`. */
+export type GameEnv = {
+  path: string,
+  value: string,
+};
+
 /** Через сколько повторять проверку появления окна игры. Wine открывает окно
  * за первые сотни миллисекунд; опрос не должен ждать фиксированные 30 s. */
 const GAME_WINDOW_POLL_DELAY: number = 250;
@@ -486,6 +492,26 @@ export default class Games extends AbstractModule {
 
     this.configs = undefined;
     await this.load();
+  }
+
+  public async getEnvById(id: string | number): Promise<GameEnv> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return {path: '', value: ''};
+    }
+
+    return {path: config.getEnvPath(), value: await config.getEnvText()};
+  }
+
+  public async updateEnvById(id: string | number, text: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.setEnvText(text);
   }
 
   public async updateTitleById(id: string | number, cmd: string): Promise<void> {

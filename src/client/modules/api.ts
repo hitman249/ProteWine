@@ -21,6 +21,7 @@ import type {ProxyStatus} from '../../server/modules/proxy';
 import type {GamepadProfilesSync} from '../../server/modules/gamepads';
 import type {FpsMenuItem} from '../../server/modules/mangohud';
 import type {ConfigType} from '../../server/modules/games/config';
+import type {GameEnv} from '../../server/modules/games';
 import type Tasks from '../../server/modules/tasks';
 import type Iso from '../../server/modules/iso';
 import {BusModule} from '../../server/modules/tasks/types.ts';
@@ -276,6 +277,14 @@ class GamesApi {
 
   public async updateArguments(id: string, cmd: string): Promise<void> {
     return app.getGames().updateArgumentsById(id, cmd);
+  }
+
+  public async getEnv(id: string | number): Promise<GameEnv> {
+    return app.getGames().getEnvById(id);
+  }
+
+  public async updateEnv(id: string | number, text: string): Promise<void> {
+    return app.getGames().updateEnvById(id, text);
   }
 
   public async updateTitle(id: string, title: string): Promise<void> {

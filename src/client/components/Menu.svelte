@@ -931,6 +931,13 @@
           if (ValueLabels.MANAGE === item.template) {
             if (ManageAction.SETTINGS === value.value) {
               popup.open(PopupNames.CONFIG, formData);
+            } else if (ManageAction.EDIT_ENV === value.value) {
+              formData.setCallback(async (text: string): Promise<void> => {
+                await api.getGames().updateEnv(item.id, text);
+              });
+
+              const env = await api.getGames().getEnv(item.id);
+              popup.open(PopupNames.ENV, formData, {path: env.path, value: env.value});
             } else if (ManageAction.CHANGE_POSTER === value.value) {
               formData.setCallback((image: Image): Promise<void> => apply_image(item, image, 'poster'));
 

@@ -14,6 +14,7 @@ export enum PopupNames {
   CONFIG = 'config',
   DATABASE = 'database',
   REGISTRY = 'registry',
+  ENV = 'env',
 }
 
 export enum PopupEvents {

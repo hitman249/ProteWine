@@ -570,6 +570,12 @@ export interface InputProps extends HostProps {
 export interface TextareaProps extends InputProps {
   minRows?: number
   maxRows?: number
+  /** Начать с курсора в начале текста (используется редактором `.env`). */
+  cursorStart?: boolean
+  /** Down в конце текста и прокрутки переводит фокус на следующий tab-stop. */
+  navigateOnEnd?: boolean
+  /** Команда стрелки от JS для геймпада: `<счётчик>:<down|up|left|right>`. */
+  navCommand?: string
 }
 
 export type VirtualListShared = {

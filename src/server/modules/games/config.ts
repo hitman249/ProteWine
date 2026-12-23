@@ -213,6 +213,36 @@ ${container}`;
     return this.env || {};
   }
 
+  /** Путь к `.env` игры: файл лежит рядом с `link.json` в каталоге конфига. */
+  public getEnvPath(): string {
+    return this.envPath;
+  }
+
+  public async getEnvText(): Promise<string> {
+    if (!await this.fs.exists(this.envPath)) {
+      return '';
+    }
+
+    return await this.fs.fileGetContents(this.envPath);
+  }
+
+  /**
+   * Сохраняет текст `.env` как введён пользователь и сразу обновляет
+   * окружение игры: следующий запуск берёт `getEnv()`, а `steam.sh` — свежий
+   * набор переменных.
+   */
+  public async setEnvText(text: string): Promise<void> {
+    const folder: string = this.fs.dirname(this.envPath);
+
+    if (!await this.fs.exists(folder)) {
+      await this.fs.mkdir(folder);
+    }
+
+    await this.fs.filePutContents(this.envPath, text);
+    this.env = Utils.parseEnv(text);
+    await this.updateSteam();
+  }
+
   public async getConfig(): Promise<ConfigType> {
     return {
       ...this.config,

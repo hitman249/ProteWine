@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    actions, div, fill, point, prelude::*, px, relative, size, App, Bounds, ClipboardItem, Context,
+    actions, div, fill, point, prelude::*, px, quad, relative, size, App, Bounds, ClipboardItem, Context,
     CursorStyle, DispatchPhase, ElementInputHandler, Entity, EntityInputHandler, FocusHandle,
     GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, SharedString, Style, Task, TextRun,
@@ -71,6 +71,10 @@ const TEXTAREA_KEY_CONTEXT: &str = "GpuixTextarea";
 const TEXTAREA_SUBMIT_KEY_CONTEXT: &str = "GpuixTextareaSubmit";
 const CARET_BLINK_MS: u64 = 500;
 const CARET_WIDTH: Pixels = px(2.0);
+/// Ширина полосы прокрутки многострочного редактора и место, которое она
+/// забирает у ширины переноса строк.
+const SCROLLBAR_WIDTH: f32 = 10.0;
+const SCROLLBAR_RESERVE: Pixels = px(12.0);
 const DRAG_SCROLL_FRAME_MS: u64 = 16;
 const UNDO_COALESCE: Duration = Duration::from_millis(700);
 const UNDO_LIMIT: usize = 200;
@@ -296,6 +300,14 @@ impl CustomElementFactory for TextareaFactory {
     }
 }
 
+#[derive(Clone, Copy)]
+enum NavStep {
+    Down,
+    Up,
+    Left,
+    Right,
+}
+
 struct TextEditorElement {
     multiline: bool,
     value: String,
@@ -305,6 +317,14 @@ struct TextEditorElement {
     max_rows: usize,
     last_prop_value: Option<String>,
     theme: Theme,
+    /// Ставить курсор в начало при создании редактора (иначе — в конец).
+    cursor_start: bool,
+    /// По Down в конце текста и у нижней кромки прокрутки переводить фокус
+    /// на следующий элемент (кнопки), а не двигать курсор.
+    navigate_on_end: bool,
+    /// Команда стрелки от JS (геймпад): `<счётчик>:<down|up|left|right>`.
+    nav_command: String,
+    applied_nav_command: String,
     state: Option<Entity<TextEditorState>>,
 }
 
@@ -319,6 +339,10 @@ impl TextEditorElement {
             max_rows: if multiline { 10 } else { 1 },
             last_prop_value: None,
             theme: Theme::dark(),
+            cursor_start: false,
+            navigate_on_end: false,
+            nav_command: String::new(),
+            applied_nav_command: String::new(),
             state: None,
         }
     }
@@ -328,7 +352,7 @@ impl CustomElement for TextEditorElement {
     fn render(
         &mut self,
         ctx: CustomRenderContext,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<crate::renderer::GpuixView>,
     ) -> gpui::AnyElement {
         let focus_handle = ctx
@@ -353,7 +377,8 @@ impl CustomElement for TextEditorElement {
                 let caret_color = self.theme.caret;
                 let callback = callback.clone();
                 let id = ctx.id;
-                let cursor = value.len();
+                let cursor = if self.cursor_start { 0 } else { value.len() };
+                let navigate_on_end = self.navigate_on_end;
                 let state_focus_handle = focus_handle.clone();
                 cx.new(move |cx| TextEditorState {
                     element_id: id,
@@ -369,6 +394,7 @@ impl CustomElement for TextEditorElement {
                     read_only,
                     min_rows,
                     max_rows,
+                    navigate_on_end,
                     selected_range: cursor..cursor,
                     selection_reversed: false,
                     marked_range: None,
@@ -412,6 +438,7 @@ impl CustomElement for TextEditorElement {
             state.read_only = self.read_only;
             state.min_rows = self.min_rows.max(1);
             state.max_rows = self.max_rows.max(state.min_rows);
+            state.navigate_on_end = self.navigate_on_end;
             if state.caret_color != self.theme.caret {
                 state.caret_color = self.theme.caret;
                 cx.notify();
@@ -421,6 +448,37 @@ impl CustomElement for TextEditorElement {
             }
         });
         self.last_prop_value = Some(self.value.clone());
+
+        let nav_command = self.nav_command.clone();
+        if nav_command != self.applied_nav_command {
+            self.applied_nav_command = nav_command.clone();
+            let step = nav_command
+                .split_once(':')
+                .and_then(|(_, direction)| match direction {
+                    "down" => Some(NavStep::Down),
+                    "up" => Some(NavStep::Up),
+                    "left" => Some(NavStep::Left),
+                    "right" => Some(NavStep::Right),
+                    _ => None,
+                });
+
+            if let Some(step) = step {
+                state.update(cx, |state, cx| {
+                    // Запоздавшая команда геймпада не должна двигать курсор или
+                    // забирать фокус у кнопок, если редактор уже не в фокусе.
+                    if !state.focus_handle.is_focused(window) {
+                        return;
+                    }
+
+                    match step {
+                        NavStep::Down => state.step_down(window, cx),
+                        NavStep::Up => state.step_up(cx),
+                        NavStep::Left => state.step_left(cx),
+                        NavStep::Right => state.step_right(cx),
+                    }
+                });
+            }
+        }
 
         let element_id = gpui::SharedString::from(format!("__gpuix_editor_{}", ctx.id));
         let mut editor = div()
@@ -517,6 +575,21 @@ impl CustomElement for TextEditorElement {
                     as usize
             }
             "theme" => self.theme = Theme::from_prop(Some(&value)),
+            "cursorStart" | "cursorstart" => {
+                self.cursor_start = value
+                    .as_bool()
+                    .or_else(|| value.as_str().map(|v| v == "true"))
+                    .unwrap_or(false);
+            }
+            "navigateOnEnd" | "navigateonend" => {
+                self.navigate_on_end = value
+                    .as_bool()
+                    .or_else(|| value.as_str().map(|v| v == "true"))
+                    .unwrap_or(false);
+            }
+            "navCommand" | "navcommand" => {
+                self.nav_command = value.as_str().unwrap_or_default().to_string();
+            }
             _ => {}
         }
     }
@@ -529,6 +602,9 @@ impl CustomElement for TextEditorElement {
             "minRows",
             "maxRows",
             "theme",
+            "cursorStart",
+            "navigateOnEnd",
+            "navCommand",
         ]
     }
 
@@ -637,6 +713,7 @@ struct TextEditorState {
     read_only: bool,
     min_rows: usize,
     max_rows: usize,
+    navigate_on_end: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -895,7 +972,17 @@ impl TextEditorState {
         self.replace_text_in_range(None, "", window, cx);
     }
 
-    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+    /// Текст промотан до нижней кромки: дальнейший Down переводит фокус на кнопки.
+    fn scroll_at_end(&self) -> bool {
+        let viewport = self
+            .last_bounds
+            .map(|bounds| f32::from(bounds.size.height))
+            .unwrap_or(0.0);
+        let max_scroll = (self.content_height - viewport).max(0.0);
+        self.scroll_top >= max_scroll - 0.5
+    }
+
+    fn step_left(&mut self, cx: &mut Context<Self>) {
         let offset = if self.selected_range.is_empty() {
             self.previous_boundary(self.cursor_offset())
         } else {
@@ -904,7 +991,7 @@ impl TextEditorState {
         self.move_to(offset, cx);
     }
 
-    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+    fn step_right(&mut self, cx: &mut Context<Self>) {
         let offset = if self.selected_range.is_empty() {
             self.next_boundary(self.cursor_offset())
         } else {
@@ -913,16 +1000,40 @@ impl TextEditorState {
         self.move_to(offset, cx);
     }
 
-    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+    fn step_up(&mut self, cx: &mut Context<Self>) {
         if let Some(offset) = self.vertical_target(-1.0) {
             self.move_to(offset, cx);
         }
     }
 
-    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+    fn step_down(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.navigate_on_end
+            && self.cursor_offset() >= self.content.len()
+            && self.scroll_at_end()
+        {
+            window.focus_next(cx);
+            return;
+        }
+
         if let Some(offset) = self.vertical_target(1.0) {
             self.move_to(offset, cx);
         }
+    }
+
+    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_left(cx);
+    }
+
+    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_right(cx);
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.step_up(cx);
+    }
+
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        self.step_down(window, cx);
     }
 
     fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -1715,6 +1826,7 @@ impl gpui::Render for TextEditorState {
                 input: cx.entity(),
                 min_rows: self.min_rows,
                 max_rows: self.max_rows,
+                multiline: self.multiline,
             })
     }
 }
@@ -1723,6 +1835,7 @@ struct EditorTextElement {
     input: Entity<TextEditorState>,
     min_rows: usize,
     max_rows: usize,
+    multiline: bool,
 }
 
 struct EditorPrepaint {
@@ -1755,13 +1868,19 @@ impl gpui::Element for EditorTextElement {
         let text_style = window.text_style();
         let min_rows = self.min_rows;
         let max_rows = self.max_rows.max(min_rows);
+        let multiline = self.multiline;
         let layout = window.request_measured_layout(style, move |known, available, window, cx| {
             let width = known.width.unwrap_or(match available.width {
                 gpui::AvailableSpace::Definite(width) => width,
                 _ => px(320.0),
             });
+            let text_width = if multiline {
+                (width - SCROLLBAR_RESERVE).max(px(1.0))
+            } else {
+                width
+            };
             let (content_height, line_height) = input.update(cx, |input, _| {
-                let content_height = input.layout_text(width, &text_style, window);
+                let content_height = input.layout_text(text_width, &text_style, window);
                 (content_height, f32::from(input.line_height))
             });
             let height =
@@ -1909,8 +2028,90 @@ impl gpui::Element for EditorTextElement {
                     window.paint_quad(caret);
                 }
             }
+            if self.multiline {
+                let (scroll_top, content_height, color) = {
+                    let input = self.input.read(cx);
+                    (input.scroll_top, input.content_height, input.caret_color)
+                };
+                paint_editor_scrollbar(window, bounds, scroll_top, content_height, color);
+            }
         });
     }
+}
+
+/// Полоса прокрутки многострочного редактора: стрелки у кромок и бегунок,
+/// который показывает положение в тексте. Рисуется внутри полосы, зарезервированной
+/// `SCROLLBAR_RESERVE`, поэтому строки текста её не перекрывают.
+fn paint_editor_scrollbar(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    scroll_top: f32,
+    content_height: f32,
+    color: gpui::Hsla,
+) {
+    let viewport_height = f32::from(bounds.size.height);
+    if viewport_height < 24.0 {
+        return;
+    }
+
+    let track_x = f32::from(bounds.right()) - SCROLLBAR_WIDTH;
+    let track_top = f32::from(bounds.top());
+    let track_bottom = f32::from(bounds.bottom());
+    let arrow_color = color.opacity(0.8);
+    let arrow_size = 4.0;
+    let arrow_height = 5.0;
+    let cx = track_x + SCROLLBAR_WIDTH / 2.0;
+
+    let mut up = gpui::PathBuilder::fill();
+    up.add_polygon(
+        &[
+            point(px(cx), px(track_top + 5.0)),
+            point(px(cx - arrow_size), px(track_top + 5.0 + arrow_height)),
+            point(px(cx + arrow_size), px(track_top + 5.0 + arrow_height)),
+        ],
+        true,
+    );
+    if let Ok(path) = up.build() {
+        window.paint_path(path, arrow_color);
+    }
+
+    let mut down = gpui::PathBuilder::fill();
+    down.add_polygon(
+        &[
+            point(px(cx - arrow_size), px(track_bottom - 5.0 - arrow_height)),
+            point(px(cx + arrow_size), px(track_bottom - 5.0 - arrow_height)),
+            point(px(cx), px(track_bottom - 5.0)),
+        ],
+        true,
+    );
+    if let Ok(path) = down.build() {
+        window.paint_path(path, arrow_color);
+    }
+
+    let max_scroll = content_height - viewport_height;
+    if max_scroll <= 1.0 {
+        return;
+    }
+
+    let arrow_pad = 14.0;
+    let usable_height = (viewport_height - arrow_pad * 2.0).max(1.0);
+    let ratio = (viewport_height / content_height.max(viewport_height)).clamp(0.0, 1.0);
+    let thumb_height = (usable_height * ratio)
+        .clamp((SCROLLBAR_WIDTH * 2.0).min(usable_height), usable_height);
+    let progress = (scroll_top / max_scroll).clamp(0.0, 1.0);
+    let thumb_top = track_top + arrow_pad + progress * (usable_height - thumb_height);
+
+    window.paint_quad(quad(
+        Bounds::new(
+            point(px(track_x + 1.0), px(thumb_top)),
+            size(px(SCROLLBAR_WIDTH - 2.0), px(thumb_height)),
+        ),
+        px((SCROLLBAR_WIDTH - 2.0) / 2.0),
+        color.opacity(0.55),
+        px(0.0),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
 }
 
 impl gpui::IntoElement for EditorTextElement {

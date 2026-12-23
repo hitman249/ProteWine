@@ -99,6 +99,12 @@ interface TextareaAttributes extends InputAttributes {
 	maxrows?: Count;
 	minRows?: Count;
 	maxRows?: Count;
+	cursorstart?: Flag;
+	cursorStart?: Flag;
+	navigateonend?: Flag;
+	navigateOnEnd?: Flag;
+	navcommand?: Text;
+	navCommand?: Text;
 }
 
 interface ImgAttributes extends GpuixAttributes {

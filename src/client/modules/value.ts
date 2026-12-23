@@ -59,6 +59,7 @@ export enum GameAction {
 
 export enum ManageAction {
   SETTINGS = 'settings',
+  EDIT_ENV = 'edit-env',
   CHANGE_POSTER = 'change-poster',
   CHANGE_ICON = 'change-icon',
   CHANGE_EXE = 'change-exe',
@@ -203,6 +204,7 @@ export default class Value {
     ],
     [ValueLabels.MANAGE]: [
       {value: ManageAction.SETTINGS, title: 'Settings'},
+      {value: ManageAction.EDIT_ENV, title: 'Edit env'},
       {value: ManageAction.CHANGE_POSTER, title: 'Change poster'},
       {value: ManageAction.CHANGE_ICON, title: 'Change icon'},
       {value: ManageAction.CHANGE_EXE, title: 'Change exe'},

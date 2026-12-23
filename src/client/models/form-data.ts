@@ -43,7 +43,7 @@ export default class FormData<T> {
   public setAdditionalData(data: any): any { this.additionalData = data; return data; }
   public setCallback(func: (result?: any) => void): any { this.callback = func; return func; }
   public setRejectCallback(func: (result?: any) => void): any { this.rejectCallback = func; return func; }
-  public runCallback(result?: any): void { this.callback?.(result); }
+  public runCallback(result?: any): any { return this.callback?.(result); }
   public runRejectCallback(result?: any): void { this.rejectCallback?.(result); }
 
   public setOperation(operation: GameOperation): this {

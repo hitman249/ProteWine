@@ -14,6 +14,7 @@
   import PopupConfig from './components/popups/PopupConfig.svelte';
   import PopupDatabase from './components/popups/PopupDatabase.svelte';
   import PopupRegistry from './components/popups/PopupRegistry.svelte';
+  import PopupEnv from './components/popups/PopupEnv.svelte';
   import SystemInfo from './components/SystemInfo.svelte';
   import GamepadTooltip from './components/GamepadTooltip.svelte';
   import {client} from './modules/runtime.ts';
@@ -153,6 +154,8 @@
       <PopupDatabase />
     {:else if PopupNames.REGISTRY === name_popup}
       <PopupRegistry />
+    {:else if PopupNames.ENV === name_popup}
+      <PopupEnv />
     {/if}
   {/if}
 

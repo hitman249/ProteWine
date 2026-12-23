@@ -51,3 +51,63 @@ declare module 'gpuix-svelte' {
   /** Текущее состояние fullscreen; `null`, когда окно уже закрыто. */
   export function is_fullscreen(): boolean | null;
 }
+
+/**
+ * `<button>` есть в vendored `vendor/gpuix-svelte/src/html.d.ts`, но не в типах
+ * npm-пакета 0.5.0: дополняем его контракт для typecheck'а приложения.
+ */
+declare global {
+  namespace gpuixHTML {
+    interface IntrinsicElements {
+      button: {
+        style?: string | null | undefined;
+        class?: string | null | undefined;
+        hover?: string | null | undefined;
+        active?: string | null | undefined;
+        'focus-visible'?: string | null | undefined;
+        onclick?: ((event: import('gpuix-svelte').GpuixEvent) => void) | null | undefined;
+        onkeydown?: ((event: import('gpuix-svelte').GpuixEvent) => void) | null | undefined;
+        onfocus?: ((event: import('gpuix-svelte').GpuixEvent) => void) | null | undefined;
+        onblur?: ((event: import('gpuix-svelte').GpuixEvent) => void) | null | undefined;
+        disabled?: boolean | 'true' | 'false' | '' | null | undefined;
+        type?: string | null | undefined;
+        role?: string | null | undefined;
+        tabindex?: number | `${number}` | true | '' | null | undefined;
+        testid?: string | null | undefined;
+        children?: import('svelte').Snippet;
+        [key: symbol]:
+          | ((node: import('gpuix-svelte').ShadowNode) => unknown)
+          | false
+          | null
+          | undefined;
+      };
+    }
+
+    interface TextareaAttributes {
+      style?: string | null | undefined;
+      value?: string | null | undefined;
+      theme?: import('gpuix-svelte').GpuixTheme;
+      autofocus?: boolean | 'true' | 'false' | '' | null | undefined;
+      minrows?: number | `${number}` | null | undefined;
+      maxrows?: number | `${number}` | null | undefined;
+      minRows?: number | `${number}` | null | undefined;
+      maxRows?: number | `${number}` | null | undefined;
+      cursorstart?: boolean | 'true' | 'false' | '' | null | undefined;
+      cursorStart?: boolean | 'true' | 'false' | '' | null | undefined;
+      navigateonend?: boolean | 'true' | 'false' | '' | null | undefined;
+      navigateOnEnd?: boolean | 'true' | 'false' | '' | null | undefined;
+      navcommand?: string | null | undefined;
+      navCommand?: string | null | undefined;
+      onfocus?: ((event: import('gpuix-svelte').GpuixEvent) => void) | null | undefined;
+      onchange?:
+        | ((event: import('gpuix-svelte').GpuixEvent & {value?: string}) => void)
+        | null
+        | undefined;
+      [key: symbol]:
+        | ((node: import('gpuix-svelte').ShadowNode) => unknown)
+        | false
+        | null
+        | undefined;
+    }
+  }
+}
