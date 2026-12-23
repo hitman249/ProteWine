@@ -37,6 +37,8 @@ export type ConfigType = {
     d3d10: boolean,
     d3d9: boolean,
     d3d8: boolean,
+    d7vk: boolean,
+    gxvk: boolean,
     nvapi: boolean,
     ntsync: boolean,
     esync: boolean,
@@ -389,6 +391,8 @@ ${container}`;
         d3d10: true,
         d3d9: true,
         d3d8: true,
+        d7vk: true,
+        gxvk: true,
         nvapi: true,
         ntsync: true,
         esync: true,
@@ -440,6 +444,20 @@ ${container}`;
 
   public isD3d8(): boolean {
     return _.get(this.config, 'kernel.d3d8', true);
+  }
+
+  /**
+   * Режим D7VK для игры: включённый использует установленный плагин, а
+   * выключенный возвращает встроенный ddraw Wine. Старым конфигам без ключа
+   * соответствует прежнее поведение — плагин применяется, если установлен.
+   */
+  public isD7vk(): boolean {
+    return _.get(this.config, 'kernel.d7vk', true);
+  }
+
+  /** Режим GXVK для игры: включённый использует плагин, выключенный — нет. */
+  public isGxvk(): boolean {
+    return _.get(this.config, 'kernel.gxvk', true);
   }
 
   public isWindow(): boolean {
