@@ -159,6 +159,9 @@ pub fn start(options: StartOptions) -> anyhow::Result<Status> {
     // GPUI-картинки (`<img src="https://…">`) идут через тот же локальный
     // SOCKS5: иначе заблокированный CDN галереи обходит прокси-политику.
     http_profile::set_asset_proxy(Some(format!("socks5://{address}")));
+    // Ошибка/таймаут загрузки картинки обязан пометить домен проблемным и
+    // запустить автопоиск — иначе CDN с зависшим телом остаётся в direct.
+    http_profile::set_asset_hooks(Some(confirm_direct), Some(report_url_failure));
 
     log::info!(
         "proxy: local SOCKS5 at socks5h://{address}, external upstream: {}",
@@ -177,6 +180,7 @@ pub fn stop() {
     }
     runtime.service.stop();
     http_profile::set_asset_proxy(None);
+    http_profile::set_asset_hooks(None, None);
     log::info!("proxy: stopped");
 }
 

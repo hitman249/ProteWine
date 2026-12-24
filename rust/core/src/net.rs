@@ -47,8 +47,47 @@ const FETCH_BUDGET: Duration = Duration::from_secs(60);
 /// Как только байты снова пошли, счётчик сбрасывается: обрыв на середине
 /// возобновляется с текущего смещения, а не с нуля.
 const DOWNLOAD_ATTEMPTS: u32 = 4;
+/// Прирост байтов между обрывами, который считаем нормальной докачкой, а не
+/// зависшим фильтром. Провайдерский фильтр рвёт соединение почти сразу
+/// (журнал целевого ПК: ~6 КБ за 30 s), поэтому два таких обрыва подряд —
+/// достаточный сигнал перевести домен в чёрный список и повторить через прокси.
+const MIN_RESUME_PROGRESS: u64 = 64 * 1024;
+/// Сколько подряд малопрогрессивных обрывов допускаем на один проход.
+const MAX_STALLED_RESUMES: u32 = 2;
+/// Маркер ошибки, которую `download_stream` возвращает после исчерпания
+/// ResumeBudget; `download()` обязан считать её сигналом блокировки даже
+/// когда первичная ошибка — короткое тело (`body ended at`).
+const DOWNLOAD_STALL_MARKER: &str = "download stalled (connection closed)";
 const REPORT_INTERVAL: Duration = Duration::from_millis(120);
 const BUFFER_SIZE: usize = 256 * 1024;
+
+/// Счётчик обрывов докачки, которые дали слишком мало новых байтов.
+/// Обычный нестабильный канал с крупными кусками между обрывами сбрасывает
+/// счётчик, а провайдерский фильтр с обрывом раз в 30 s на ~6 КБ — нет.
+struct ResumeBudget {
+    stalled: u32,
+    last_offset: u64,
+}
+
+impl ResumeBudget {
+    fn new() -> Self {
+        Self {
+            stalled: 0,
+            last_offset: 0,
+        }
+    }
+
+    /// `true` — лимит исчерпан, докачку пора прекратить и отдать ошибку наружу.
+    fn note_interruption(&mut self, offset: u64, max_stalled: u32) -> bool {
+        let progressed = offset.saturating_sub(self.last_offset);
+        self.last_offset = offset;
+        if progressed >= MIN_RESUME_PROGRESS {
+            self.stalled = 0;
+        }
+        self.stalled = self.stalled.saturating_add(1);
+        self.stalled >= max_stalled
+    }
+}
 
 /// Проверка сети без DNS-сервиса: TCP-коннект к нескольким публичным
 /// адресам. Провайдер может резать один из них (например, DNS на 53), но
@@ -297,18 +336,11 @@ pub fn download(
                     return Err(error);
                 }
 
-                // Обрыв уже после первых байтов — это не фильтр домена, а
-                // качество канала/прокси. Прокси-путь повторяем, но новый
-                // поиск по такому сообщению не запускаем.
-                // 403/451 на скачивании — тоже повод уйти через прокси:
-                // провайдер может резать не только TLS, но и отдавать код.
-                let blocked = (classify_transport_error(&message)
-                    && !message.contains("interrupted at")
-                    && !message.contains("body ended at")
-                    && !message.contains("md5 mismatch"))
-                    || BLOCKED_HTTP_MARKERS
-                        .iter()
-                        .any(|marker: &&str| message.contains(*marker));
+                // Серия малопрогрессивных обрывов (см. ResumeBudget) — тоже
+                // сигнал фильтра: зависший direct обязан уйти через прокси.
+                // 403/451 на скачивании — тот же повод: провайдер может
+                // резать не только TLS, но и отдавать код.
+                let blocked = is_download_block_signal(&message);
 
                 if route == Route::Direct && blocked && proxy::report_url_failure(url, &message) {
                     log::warn!("net: download {url} blocked directly, retrying through proxy");
@@ -360,6 +392,14 @@ fn download_stream(
     let mut total: u64 = 0;
     let mut failures: u32 = 0;
     let mut attempts: u32 = 0;
+    let mut resume_budget = ResumeBudget::new();
+    // Через прокси канал может быть нестабильнее; даём ему чуть больше
+    // попыток докачки, чем прямому пути, который проверяем на фильтр.
+    let max_stalled = if route == Route::Proxy {
+        MAX_STALLED_RESUMES + 2
+    } else {
+        MAX_STALLED_RESUMES
+    };
 
     let started = Instant::now();
     let mut last_report = Instant::now();
@@ -476,9 +516,18 @@ fn download_stream(
             None => break,
             Some(error) => {
                 failures += 1;
+                let stalled = resume_budget.note_interruption(transferred, max_stalled);
 
-                if failures >= DOWNLOAD_ATTEMPTS {
+                // Оборванное тело с крошечным приростом не должно крутить
+                // бесконечный цикл Range-докачки: возвращаем ошибку наружу,
+                // чтобы `download()` пометил домен blocked и ушёл через прокси.
+                if failures >= DOWNLOAD_ATTEMPTS || stalled {
                     crate::fs::rm(dest)?;
+                    if stalled {
+                        return Err(anyhow::anyhow!(
+                            "{DOWNLOAD_STALL_MARKER} after {transferred} bytes for {url}: {error}"
+                        ));
+                    }
                     return Err(anyhow::anyhow!("download: {error} for {url}"));
                 }
 
@@ -542,6 +591,17 @@ fn throttle(transferred: u64, elapsed: Duration) {
     }
 }
 
+fn is_download_block_signal(message: &str) -> bool {
+    message.contains(DOWNLOAD_STALL_MARKER)
+        || (classify_transport_error(message)
+            && !message.contains("interrupted at")
+            && !message.contains("body ended at")
+            && !message.contains("md5 mismatch"))
+        || BLOCKED_HTTP_MARKERS
+            .iter()
+            .any(|marker: &&str| message.contains(*marker))
+}
+
 pub fn upload(
     url: &str,
     field: &str,
@@ -579,5 +639,44 @@ pub fn upload(
         Ok(response) => Ok(response.status() < 400),
         Err(ureq::Error::Status(code, _)) => Ok(code < 400),
         Err(_) => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Симптом целевого ПК: соединение отдаёт ~6 КБ за 30 s и обрывается.
+    /// Второй такой обрыв обязан прекратить бесконечную докачку.
+    #[test]
+    fn stalled_partial_resumes_are_bounded() {
+        let mut budget = ResumeBudget::new();
+        assert!(!budget.note_interruption(6_091, MAX_STALLED_RESUMES));
+        assert!(budget.note_interruption(12_936, MAX_STALLED_RESUMES));
+    }
+
+    #[test]
+    fn large_progress_resets_stall_budget() {
+        let mut budget = ResumeBudget::new();
+        assert!(!budget.note_interruption(8 * 1024 * 1024, MAX_STALLED_RESUMES));
+        assert!(!budget.note_interruption(17 * 1024 * 1024, MAX_STALLED_RESUMES));
+        assert!(!budget.note_interruption(26 * 1024 * 1024, MAX_STALLED_RESUMES));
+    }
+
+    #[test]
+    fn download_timeout_is_a_block_signal() {
+        assert!(is_download_block_signal(
+            "download: timed out reading response for https://cdn2.steamgriddb.com/a.jpg"
+        ));
+        assert!(is_download_block_signal(
+            "download: HTTP 451 for https://cdn2.steamgriddb.com/a.jpg"
+        ));
+        assert!(classify_transport_error(DOWNLOAD_STALL_MARKER));
+        assert!(is_download_block_signal(
+            "download stalled (connection closed) after 12936 bytes for https://cdn2.steamgriddb.com/a.jpg: body ended at 12936 of 100000 bytes"
+        ));
+        assert!(!is_download_block_signal(
+            "download: md5 mismatch for https://cdn2.steamgriddb.com/a.jpg"
+        ));
     }
 }

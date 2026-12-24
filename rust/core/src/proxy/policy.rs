@@ -18,6 +18,11 @@ use super::pool::normalize_domain;
 /// Сколько доменов помним. Больше — уже не «белый список», а мусорный кеш.
 const MAX_DOMAINS: usize = 1024;
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Версия формата и смысла списков. Старые версии писали в `direct` домены
+/// после проверки, которая принимала зависший корень сайта (TLS есть, HTTP
+/// молчит) за рабочий прямой путь; такие записи надо выбросить, чёрный
+/// список при этом сохраняется.
+const POLICY_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -195,7 +200,7 @@ impl Policy {
         let direct = self.direct.lock().unwrap().to_list();
         let blocked = self.blocked.lock().unwrap().to_list();
         let stored = StoredPolicy {
-            version: 1,
+            version: POLICY_VERSION,
             direct,
             blocked,
         };
@@ -222,13 +227,23 @@ impl Policy {
             log::warn!("proxy: domain policy cache is unreadable");
             return;
         };
-        *self.direct.lock().unwrap() = DomainSet::from_list(stored.direct);
+        let migrated = stored.version < POLICY_VERSION;
+        let direct = if migrated {
+            log::info!("proxy: dropping legacy direct domains from policy cache");
+            Vec::new()
+        } else {
+            stored.direct
+        };
+        *self.direct.lock().unwrap() = DomainSet::from_list(direct);
         *self.blocked.lock().unwrap() = DomainSet::from_list(stored.blocked);
         log::info!(
             "proxy: cached domains: {} direct, {} blocked",
             self.direct.lock().unwrap().set.len(),
             self.blocked.lock().unwrap().set.len()
         );
+        if migrated {
+            self.save();
+        }
     }
 }
 
@@ -352,6 +367,25 @@ mod tests {
         assert!(policy.is_blocked("blocked1.example.com"));
         assert!(policy.is_direct("direct1.example.com"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_direct_is_dropped_but_blocked_is_kept() {
+        let path = std::env::temp_dir().join(format!(
+            "protewine-proxy-legacy-policy-{}.json",
+            std::process::id()
+        ));
+        let legacy = StoredPolicy {
+            version: 1,
+            direct: vec!["cdn2.steamgriddb.com".to_string()],
+            blocked: vec!["cdn.steamgriddb.com".to_string()],
+        };
+        fs::write(&path, serde_json::to_string(&legacy).unwrap()).unwrap();
+
+        let reloaded = Policy::new(Some(path.clone()));
+        assert_eq!(reloaded.route("cdn2.steamgriddb.com"), None);
+        assert_eq!(reloaded.route("cdn.steamgriddb.com"), Some(Route::Proxy));
+        let _ = fs::remove_file(path);
     }
 
     #[test]

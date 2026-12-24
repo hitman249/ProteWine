@@ -10,7 +10,6 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
 
 use mp3dec::{Decoder, FrameInfo, MAX_SAMPLES_PER_FRAME};
 
@@ -179,7 +178,6 @@ type AlsaOpenFn = unsafe extern "C" fn(*mut *mut c_void, *const c_char, c_int, c
 type AlsaSetParamsFn = unsafe extern "C" fn(*mut c_void, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
 type AlsaWriteiFn = unsafe extern "C" fn(*mut c_void, *const c_void, c_ulong) -> c_long;
 type AlsaIntFn = unsafe extern "C" fn(*mut c_void) -> c_int;
-type AlsaDelayFn = unsafe extern "C" fn(*mut c_void, *mut c_long) -> c_int;
 type AlsaWaitFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type AlsaIntArgFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type AlsaRecoverFn = unsafe extern "C" fn(*mut c_void, c_int, c_int) -> c_int;
@@ -194,7 +192,7 @@ struct AlsaApi {
     drop: AlsaIntFn,
     prepare: AlsaIntFn,
     close: AlsaIntFn,
-    delay: AlsaDelayFn,
+    drain: AlsaIntFn,
     wait: AlsaWaitFn,
     nonblock: AlsaIntArgFn,
     strerror: AlsaStrErrorFn,
@@ -213,7 +211,7 @@ fn alsa_api() -> Option<&'static AlsaApi> {
             drop: unsafe { load_symbol::<AlsaIntFn>(handle, "snd_pcm_drop")? },
             prepare: unsafe { load_symbol::<AlsaIntFn>(handle, "snd_pcm_prepare")? },
             close: unsafe { load_symbol::<AlsaIntFn>(handle, "snd_pcm_close")? },
-            delay: unsafe { load_symbol::<AlsaDelayFn>(handle, "snd_pcm_delay")? },
+            drain: unsafe { load_symbol::<AlsaIntFn>(handle, "snd_pcm_drain")? },
             wait: unsafe { load_symbol::<AlsaWaitFn>(handle, "snd_pcm_wait")? },
             nonblock: unsafe { load_symbol::<AlsaIntArgFn>(handle, "snd_pcm_nonblock")? },
             strerror: unsafe { load_symbol::<AlsaStrErrorFn>(handle, "snd_strerror")? },
@@ -452,12 +450,18 @@ enum Step {
 }
 
 fn open_backend(channels: usize, rate: u32) -> Option<Backend> {
-    if let Some(sink) = AlsaSink::open(channels, rate) {
-        return Some(Backend::Alsa(sink));
+    // Сначала PulseAudio/PipeWire: на Linux-десктопе (KDE + PipeWire)
+    // libpulse-simple попадает в текущий default sink и виден в микшере как
+    // поток приложения. Сырой ALSA `default` может уйти в другое устройство
+    // или держать протухший поток после смены/перезапуска PipeWire.
+    if let Some(sink) = PulseSink::open(channels, rate) {
+        log::debug!("[sound] backend: PulseAudio/PipeWire");
+        return Some(Backend::Pulse(sink));
     }
 
-    if let Some(sink) = PulseSink::open(channels, rate) {
-        return Some(Backend::Pulse(sink));
+    if let Some(sink) = AlsaSink::open(channels, rate) {
+        log::debug!("[sound] backend: ALSA");
+        return Some(Backend::Alsa(sink));
     }
 
     None
@@ -507,27 +511,32 @@ fn step_alsa(sink: &mut AlsaSink, active: &mut ActivePlayback) -> Step {
         return Step::Playing;
     }
 
-    let mut delay: c_long = 0;
-    let code = unsafe { (sink.api.delay)(sink.pcm, &mut delay) };
+    // Все кадры уже отданы в PCM. `snd_pcm_delay` у pipewire-alsa не
+    // опускается до нуля (возвращает постоянный остаток даже после
+    // подёрнки), поэтому завершение определяет только drain.
+    let code = unsafe { (sink.api.drain)(sink.pcm) };
 
-    if code < 0 {
-        let recovered = unsafe { (sink.api.recover)(sink.pcm, code, 1) };
-        if recovered < 0 {
-            log::debug!("[sound] ALSA delay failed: {}", alsa_error(sink.api, code));
-            return Step::Failed;
+    if code == 0 {
+        return Step::Finished;
+    }
+
+    if code == -(libc::EAGAIN as c_int) {
+        // Неблокирующий PCM: ждём готовность и повторим drain на следующем
+        // шаге, продолжая забирать новые команды из канала.
+        let ready = unsafe { (sink.api.wait)(sink.pcm, 10) };
+        if ready < 0 {
+            let recovered = unsafe { (sink.api.recover)(sink.pcm, ready, 1) };
+            if recovered < 0 {
+                log::debug!("[sound] ALSA wait failed: {}", alsa_error(sink.api, ready));
+                return Step::Failed;
+            }
         }
 
         return Step::Playing;
     }
 
-    if delay <= 0 {
-        return Step::Finished;
-    }
-
-    // Устройство уже приняло весь клип: ждём, пока очередь доиграет, и
-    // проверяем новый звук на каждом коротком шаге.
-    std::thread::sleep(Duration::from_millis(5));
-    Step::Playing
+    log::debug!("[sound] ALSA drain failed: {}", alsa_error(sink.api, code));
+    Step::Failed
 }
 
 fn step_pulse(sink: &mut PulseSink, active: &mut ActivePlayback) -> Step {
@@ -598,9 +607,21 @@ impl SoundWorker {
         self.active = None;
     }
 
+    /// Закрыть backend после клипа: следующий звук заново откроет текущее
+    /// устройство по умолчанию, а не будет писать в протухший/сменившийся
+    /// sink (симптом «звук был, потом пропал»).
+    fn release_backend(&mut self) {
+        if let Some(mut backend) = self.backend.take() {
+            backend.stop();
+        }
+
+        self.backend_format = None;
+    }
+
     fn play(&mut self, command: PlayCommand) {
         let Some(clip) = clip(command.kind) else {
             self.stop_active();
+            self.release_backend();
             return;
         };
 
@@ -611,6 +632,7 @@ impl SoundWorker {
 
         if samples.is_empty() {
             self.stop_active();
+            self.release_backend();
             return;
         }
 
@@ -627,7 +649,7 @@ impl SoundWorker {
                 }
                 None => {
                     if !self.warned_unavailable {
-                        log::warn!("[sound] no audio output available (ALSA/PulseAudio); menu sounds disabled");
+                        log::warn!("[sound] no audio output available (PulseAudio/ALSA); menu sounds disabled");
                         self.warned_unavailable = true;
                     }
                     return;
@@ -668,16 +690,23 @@ impl SoundWorker {
                 continue;
             }
 
-            let (Some(backend), Some(active)) = (self.backend.as_mut(), self.active.as_mut()) else {
+            if self.backend.is_none() || self.active.is_none() {
                 self.active = None;
+                self.release_backend();
                 continue;
+            }
+
+            let step = {
+                let backend = self.backend.as_mut().unwrap();
+                let active = self.active.as_mut().unwrap();
+                backend.step(active)
             };
 
-            match backend.step(active) {
+            match step {
                 Step::Playing => {}
                 Step::Finished => {
-                    backend.stop();
                     self.active = None;
+                    self.release_backend();
                 }
                 Step::Failed => {
                     self.active = None;

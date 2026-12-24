@@ -326,7 +326,7 @@ fn run_probe(
 /// Проверить прямую доступность цели. Используется политикой домена:
 /// TCP-коннект ничего не говорит о TLS-фильтре провайдера, поэтому решаем
 /// по рукопожатию с проверкой сертификата и запросу.
-pub fn check_direct(target: &Target, timeout: Duration) -> bool {
+pub fn check_direct(target: &Target, timeout: Duration) -> tunnel::DirectCheck {
     tunnel::check_direct(target, timeout, http_profile::tls_config())
 }
 

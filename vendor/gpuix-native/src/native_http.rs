@@ -99,6 +99,39 @@ fn fetch(
     user_agent: http::HeaderValue,
     req: http::Request<AsyncBody>,
 ) -> anyhow::Result<Response<AsyncBody>> {
+    let url = req.uri().to_string();
+    let result = fetch_inner(agent, user_agent, req);
+
+    match &result {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            if status == 403 || status == 451 {
+                let message = format!("HTTP {status}");
+                if http_profile::report_asset_failure(&url, &message) {
+                    log::warn!("proxy: asset {url} blocked directly with {status}, switching domain to proxy");
+                }
+            } else {
+                http_profile::report_asset_success(&url);
+            }
+        }
+        Err(error) => {
+            let message = format!("{error:#}");
+            if http_profile::report_asset_failure(&url, &message) {
+                log::warn!(
+                    "proxy: asset {url} failed directly, switching domain to proxy: {message}"
+                );
+            }
+        }
+    }
+
+    result
+}
+
+fn fetch_inner(
+    agent: &Agent,
+    user_agent: http::HeaderValue,
+    req: http::Request<AsyncBody>,
+) -> anyhow::Result<Response<AsyncBody>> {
     let (parts, body) = req.into_parts();
     let body_bytes = futures::executor::block_on(read_body(body))?;
     let url = parts.uri.to_string();

@@ -20,7 +20,7 @@ use super::pool::ProxyPool;
 use super::probe::{self, ProbePool};
 use super::socks::{self, RouteDecision, SocksRouter};
 use super::sources::{self, CacheState, ListCache, SOURCE_GAP};
-use super::tunnel;
+use super::tunnel::{self, DirectCheck};
 
 /// Пресеты из ТЗ и разумные границы.
 pub const MIN_WORKING: usize = 10;
@@ -51,6 +51,9 @@ const MAX_DIRECT_CHECKS: usize = 8;
 /// очищается: дубликаты отсеет пул, зато память не растёт с размером списков.
 const MAX_SEEN: usize = 200_000;
 const DIRECT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Как долго не повторяем фоновую проверку, если корень цели промолчал
+/// (TLS есть, HTTP-ответа нет): реальный запрос приложения сам решит.
+const INCONCLUSIVE_RECHECK: Duration = Duration::from_secs(10 * 60);
 /// Таймаут проверки пользовательского ALL_PROXY при старте.
 const EXTERNAL_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const DEFAULT_TARGET_HOST: &str = "www.steamgriddb.com";
@@ -154,6 +157,7 @@ pub struct Service {
     stop: AtomicBool,
     weak: Weak<Service>,
     direct_inflight: Mutex<HashSet<String>>,
+    direct_inconclusive: Mutex<HashMap<String, Instant>>,
     direct_active: AtomicUsize,
 }
 
@@ -190,6 +194,7 @@ impl Service {
                 stop: AtomicBool::new(false),
                 weak: weak.clone(),
                 direct_inflight: Mutex::new(HashSet::new()),
+                direct_inconclusive: Mutex::new(HashMap::new()),
                 direct_active: AtomicUsize::new(0),
             }
         })
@@ -803,6 +808,15 @@ impl Service {
             return;
         }
 
+        let now = Instant::now();
+        {
+            let mut inconclusive = self.direct_inconclusive.lock().unwrap();
+            inconclusive.retain(|_, at: &mut Instant| now.duration_since(*at) < INCONCLUSIVE_RECHECK);
+            if inconclusive.contains_key(host) {
+                return;
+            }
+        }
+
         let key = target.key();
         {
             let mut inflight = self.direct_inflight.lock().unwrap();
@@ -826,21 +840,36 @@ impl Service {
             .spawn(move || {
                 // Паника в TLS-проверке не должна оставить `direct_active`
                 // и `direct_inflight` занятыми навсегда.
-                let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     probe::check_direct(&target, DIRECT_CHECK_TIMEOUT)
                 }))
-                .unwrap_or(false);
+                .unwrap_or(DirectCheck::Inconclusive);
                 if let Some(service) = weak.upgrade() {
-                    if ok {
-                        service.policy.mark_direct(&target.host);
-                    } else {
-                        log::info!(
-                            "proxy: direct access to {}:{} is blocked, switching domain to proxies",
-                            target.host,
-                            target.port
-                        );
-                        service.policy.mark_blocked(&target.host);
-                        service.request_scan(&target, false);
+                    match outcome {
+                        DirectCheck::Direct => {
+                            service.policy.mark_direct(&target.host);
+                        }
+                        DirectCheck::Blocked => {
+                            log::info!(
+                                "proxy: direct access to {}:{} is blocked, switching domain to proxies",
+                                target.host,
+                                target.port
+                            );
+                            service.policy.mark_blocked(&target.host);
+                            service.request_scan(&target, false);
+                        }
+                        DirectCheck::Inconclusive => {
+                            log::info!(
+                                "proxy: direct check for {}:{} is inconclusive (no HTTP root response); waiting for real traffic",
+                                target.host,
+                                target.port
+                            );
+                            service
+                                .direct_inconclusive
+                                .lock()
+                                .unwrap()
+                                .insert(target.host.clone(), Instant::now());
+                        }
                     }
                     service.direct_active.fetch_sub(1, Ordering::AcqRel);
                     service.direct_inflight.lock().unwrap().remove(&cleanup_key);

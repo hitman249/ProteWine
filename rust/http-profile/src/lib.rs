@@ -209,6 +209,32 @@ fn asset_proxy() -> Option<String> {
     ASSET_PROXY.lock().unwrap().clone()
 }
 
+/// Хуки прокси-политики для GPUI-ассетов. `gpuix-native` не зависит от
+/// `protewine-core`, поэтому связь идёт через функции, которые регистрирует
+/// `core.proxy`: успех подтверждает прямой путь, ошибка/таймаут помечает домен
+/// проблемным и запускает автопоиск.
+pub type AssetSuccessHook = fn(&str);
+pub type AssetFailureHook = fn(&str, &str) -> bool;
+
+static ASSET_HOOKS: Mutex<(Option<AssetSuccessHook>, Option<AssetFailureHook>)> =
+    Mutex::new((None, None));
+
+pub fn set_asset_hooks(success: Option<AssetSuccessHook>, failure: Option<AssetFailureHook>) {
+    *ASSET_HOOKS.lock().unwrap() = (success, failure);
+}
+
+pub fn report_asset_success(url: &str) {
+    let hook = ASSET_HOOKS.lock().unwrap().0;
+    if let Some(hook) = hook {
+        hook(url);
+    }
+}
+
+pub fn report_asset_failure(url: &str, message: &str) -> bool {
+    let hook = ASSET_HOOKS.lock().unwrap().1;
+    hook.map(|hook| hook(url, message)).unwrap_or(false)
+}
+
 /// Строитель агента с Chrome-профилем. Вызывающий добавляет свои таймауты и
 /// лимит редиректов: у core.net и GPUI-транспорта они разные.
 pub fn agent_builder() -> AgentBuilder {

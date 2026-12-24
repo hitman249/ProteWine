@@ -710,12 +710,40 @@ const BLOCKED_PROBE_STATUSES: [u16; 4] = [403, 407, 429, 451];
 /// а быстрый 403/429 от забаненного прокси успевает прийти раньше и отсеяться.
 const TLS_HTTP_HEAD_WAIT: Duration = Duration::from_millis(800);
 
-pub fn verify_target(
+/// Результат проверки цели без учёта того, как его использует вызывающий.
+enum ProbeOutcome {
+    /// Получен валидный HTTP-статус (не из забаненных).
+    Http,
+    /// Соединение (и TLS для 443) установлено, но HTTP-строка не пришла за
+    /// короткое окно. Для прокси это доказывает достижимость цели, для
+    /// политики домена — не доказывает ничего: реальный путь может как
+    /// работать (API), так и висеть (CDN-картинки).
+    NoHttpHead,
+}
+
+/// Прочитать HTTP-ответ и проверить, что статус не является баном прокси/цели.
+fn validate_probe_head(head: &str, target: &Target) -> Result<ProbeOutcome, String> {
+    if head.is_empty() && target.port == 443 {
+        return Err("target tls closed before response".to_string());
+    }
+    let status = parse_status(head)
+        .ok_or_else(|| format!("bad target response: {}", truncate(head, 120)))?;
+    if !(100..600).contains(&status) {
+        return Err(format!("target responded with {status}"));
+    }
+    if BLOCKED_PROBE_STATUSES.contains(&status) {
+        return Err(format!("target blocked proxy with {status}"));
+    }
+    Ok(ProbeOutcome::Http)
+}
+
+fn probe_target(
     transport: Transport,
     target: &Target,
     deadline: Instant,
     tls_config: Arc<ClientConfig>,
-) -> Result<(), String> {
+    head_wait: Option<Duration>,
+) -> Result<ProbeOutcome, String> {
     ensure_deadline(deadline)?;
 
     let request = format!(
@@ -723,7 +751,7 @@ pub fn verify_target(
         target.authority()
     );
 
-    let head = if target.port == 443 {
+    if target.port == 443 {
         let server_name = ServerName::try_from(target.host.clone())
             .map_err(|error| format!("target server name: {error}"))?;
         let mut conn = ClientConnection::new(tls_config, server_name)
@@ -742,9 +770,6 @@ pub fn verify_target(
             .flush()
             .map_err(|error| format!("target tls flush: {error}"))?;
 
-        // TLS уже подтверждён валидным сертификатом цели. Быстрый HTTP-ответ
-        // проверяем на бан прокси, но молчание дольше короткого окна не
-        // считаем отказом: корень сайта может висеть, а /api/v2 — работать.
         // Таймаут ставим на сокет, а не на poll: rustls сам вычитывает
         // post-handshake TLS-записи (NewSessionTicket) и уже расшифрованные
         // байты, поэтому poll по сырому fd мог бы пропустить быстрый 403.
@@ -752,58 +777,96 @@ pub fn verify_target(
         if remaining.is_zero() {
             return Err("deadline exceeded".to_string());
         }
-        stream
-            .sock
-            .set_read_timeout(remaining.min(TLS_HTTP_HEAD_WAIT));
-        match read_head(&mut stream, 16 * 1024) {
-            Ok(head) => head,
+        let wait = match head_wait {
+            Some(limit) => remaining.min(limit),
+            None => remaining,
+        };
+        stream.sock.set_read_timeout(wait);
+        return match read_head(&mut stream, 16 * 1024) {
+            Ok(head) => validate_probe_head(&head, target),
             Err(error)
                 if matches!(
                     error.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
-                return Ok(());
+                Ok(ProbeOutcome::NoHttpHead)
             }
-            Err(error) => return Err(format!("target tls response: {error}")),
-        }
-    } else {
-        let mut stream = transport;
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|error| format!("target request: {error}"))?;
-        stream
-            .flush()
-            .map_err(|error| format!("target flush: {error}"))?;
-        read_head(&mut stream, 16 * 1024).map_err(|error| format!("target response: {error}"))?
+            Err(error) => Err(format!("target tls response: {error}")),
+        };
+    }
+
+    let mut stream = transport;
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("target request: {error}"))?;
+    stream
+        .flush()
+        .map_err(|error| format!("target flush: {error}"))?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("deadline exceeded".to_string());
+    }
+    let wait = match head_wait {
+        Some(limit) => remaining.min(limit),
+        None => remaining,
     };
+    stream.set_read_timeout(wait);
+    match read_head(&mut stream, 16 * 1024) {
+        Ok(head) => validate_probe_head(&head, target),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            ) =>
+        {
+            Ok(ProbeOutcome::NoHttpHead)
+        }
+        Err(error) => Err(format!("target response: {error}")),
+    }
+}
 
-    if head.is_empty() && target.port == 443 {
-        return Err("target tls closed before response".to_string());
+pub fn verify_target(
+    transport: Transport,
+    target: &Target,
+    deadline: Instant,
+    tls_config: Arc<ClientConfig>,
+) -> Result<(), String> {
+    let head_wait = (target.port == 443).then_some(TLS_HTTP_HEAD_WAIT);
+    match probe_target(transport, target, deadline, tls_config, head_wait)? {
+        ProbeOutcome::Http => Ok(()),
+        // Для 443 валидное TLS-рукопожатие уже доказало достижимость цели
+        // через прокси; молчащий корень сайта не повод выбрасывать точку.
+        ProbeOutcome::NoHttpHead if target.port == 443 => Ok(()),
+        ProbeOutcome::NoHttpHead => Err("target sent no HTTP response".to_string()),
     }
-    let status = parse_status(&head)
-        .ok_or_else(|| format!("bad target response: {}", truncate(&head, 120)))?;
-    if !(100..600).contains(&status) {
-        return Err(format!("target responded with {status}"));
-    }
-    if BLOCKED_PROBE_STATUSES.contains(&status) {
-        return Err(format!("target blocked proxy with {status}"));
-    }
+}
 
-    Ok(())
+/// Итог проверки прямого доступа к домену.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectCheck {
+    /// Прямой запрос реально получил HTTP-ответ — домен можно вносить в direct.
+    Direct,
+    /// Соединение/TLS прошли, но HTTP-ответ не пришёл. Политику не трогаем:
+    /// корень может висеть при работающем API, а CDN-путь — наоборот.
+    /// Классификацию решает реальный запрос приложения (успех или ошибка).
+    Inconclusive,
+    /// DNS/TCP/TLS/статус доказали, что напрямую цель недоступна.
+    Blocked,
 }
 
 /// Проверка прямого доступа к цели без прокси: тот же TLS-контроль и запрос.
 /// Нужна для решения «ПК может сам» на уровне домена.
-pub fn check_direct(target: &Target, timeout: Duration, tls_config: Arc<ClientConfig>) -> bool {
+pub fn check_direct(target: &Target, timeout: Duration, tls_config: Arc<ClientConfig>) -> DirectCheck {
     let deadline = Instant::now() + timeout;
     let Ok(addresses) = resolve_host(&target.host, target.port, deadline) else {
-        return false;
+        return DirectCheck::Blocked;
     };
+    let mut inconclusive = false;
     for address in &addresses {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return false;
+            break;
         }
         let Ok(sock) = TcpStream::connect_timeout(address, remaining) else {
             continue;
@@ -814,11 +877,23 @@ pub fn check_direct(target: &Target, timeout: Duration, tls_config: Arc<ClientCo
         let _ = sock.set_read_timeout(Some(remaining));
         let _ = sock.set_write_timeout(Some(remaining));
         let transport = Transport::plain(sock);
-        if verify_target(transport, target, deadline, tls_config.clone()).is_ok() {
-            return true;
+        match probe_target(
+            transport,
+            target,
+            deadline,
+            tls_config.clone(),
+            Some(TLS_HTTP_HEAD_WAIT),
+        ) {
+            Ok(ProbeOutcome::Http) => return DirectCheck::Direct,
+            Ok(ProbeOutcome::NoHttpHead) => inconclusive = true,
+            Err(_) => {}
         }
     }
-    false
+    if inconclusive {
+        DirectCheck::Inconclusive
+    } else {
+        DirectCheck::Blocked
+    }
 }
 
 #[cfg(test)]
@@ -884,5 +959,40 @@ mod tests {
         );
         server.join().expect("server");
         assert!(result.is_ok());
+    }
+
+    /// Соединение есть, но HTTP-ответ не пришёл: прямой доступ не доказан
+    /// и не должен вносить домен в direct (симптом зависшего cdn2).
+    #[test]
+    fn check_direct_silent_http_is_inconclusive() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            thread::sleep(Duration::from_millis(400));
+        });
+        let target = Target::new("127.0.0.1".to_string(), port);
+
+        let result = check_direct(
+            &target,
+            Duration::from_millis(150),
+            http_profile::tls_config(),
+        );
+        assert_eq!(result, DirectCheck::Inconclusive);
+        server.join().expect("server");
+    }
+
+    #[test]
+    fn check_direct_answered_http_is_direct() {
+        let (target, server) = one_shot_http(200);
+        let result = check_direct(
+            &target,
+            Duration::from_secs(1),
+            http_profile::tls_config(),
+        );
+        server.join().expect("server");
+        assert_eq!(result, DirectCheck::Direct);
     }
 }
