@@ -1144,8 +1144,17 @@ impl X11WindowStatePtr {
 
         // Свёрнутость меняется через `_NET_WM_STATE_HIDDEN` и приходит сюда же.
         // Пауза отрисовки должна следовать за этим флагом, а не за фокусом.
-        if state.hidden != was_minimized {
-            let minimized = state.hidden;
+        // Колбэк нельзя звать под живым `RefCell`-заимствованием state:
+        // разворот вызывает `bounds_changed()` и читает `scale_factor()`/
+        // `content_size()` из этого же state.
+        let minimized_change: Option<bool> = if state.hidden != was_minimized {
+            Some(state.hidden)
+        } else {
+            None
+        };
+        drop(state);
+
+        if let Some(minimized) = minimized_change {
             let callback = self.callbacks.borrow_mut().minimized_status_change.take();
             if let Some(mut fun) = callback {
                 fun(minimized);

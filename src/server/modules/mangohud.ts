@@ -566,15 +566,24 @@ export default class MangoHud extends AbstractModule {
   public async getTestEnv(): Promise<EnvType> {
     const configFile: string = await this.writeConfigFile(true);
     const layerDir: string = await this.appFolders.getMangohudImplicitLayerDir();
-
-    return {
+    const env: EnvType = {
       GPUI_WGPU_BACKENDS: 'vulkan',
       MANGOHUD: '1',
       MANGOHUD_CONFIGFILE: configFile,
-      VK_ADD_IMPLICIT_LAYER_PATH: layerDir,
-      VK_LAYER_PATH: layerDir,
       PROTEWINE_GAMEPAD_PROFILES: `${await this.appFolders.getConfigsDir()}/gamepads/repo`,
     };
+    const hostImplicit: string | undefined = core.env.get('VK_IMPLICIT_LAYER_PATH');
+
+    if (hostImplicit) {
+      // `VK_ADD_IMPLICIT_LAYER_PATH` загрузчик игнорирует при заданном
+      // `VK_IMPLICIT_LAYER_PATH`: дополняем существующий путь.
+      env.VK_IMPLICIT_LAYER_PATH = `${hostImplicit}:${layerDir}`;
+    } else {
+      env.VK_ADD_IMPLICIT_LAYER_PATH = layerDir;
+      env.VK_LAYER_PATH = layerDir;
+    }
+
+    return env;
   }
 
   private async getSelfFile(): Promise<string> {

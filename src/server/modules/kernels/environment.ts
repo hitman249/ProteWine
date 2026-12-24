@@ -45,14 +45,20 @@ export default class Environment {
     // задана) pressure-vessel считает текущим каталогом и грузит package.json и
     // tsconfig.json как Vulkan-слои. Собираем значение без пустого сегмента.
     const implicitLayers: string = await this.appFolders.getCacheImplicitLayerDir();
-    // Манифесты MangoHud лежат в переносимой установке: путь попадает и в
-    // VK_LAYER_PATH (явный поиск слоёв), и в VK_ADD_IMPLICIT_LAYER_PATH для
-    // implicit-слоя. Пока MangoHud не установлен, каталога просто нет.
+    // Манифесты MangoHud лежат в переносимой установке. Это implicit-слой,
+    // поэтому в явный `VK_LAYER_PATH` его не добавляем: иначе загрузчик видит
+    // дубликат манифеста и не включает слой как implicit по `enable_environment`.
+    // Пока MangoHud не установлен, каталога просто нет.
     const mangohudLayers: string = await this.appFolders.getMangohudImplicitLayerDir();
     const hostLayers: string | undefined = core.env.get('VK_LAYER_PATH');
-    this.set('VK_LAYER_PATH', hostLayers ? `${hostLayers}:${implicitLayers}:${mangohudLayers}` : `${implicitLayers}:${mangohudLayers}`);
-    const hostImplicit: string | undefined = core.env.get('VK_ADD_IMPLICIT_LAYER_PATH');
-    this.set('VK_ADD_IMPLICIT_LAYER_PATH', hostImplicit ? `${hostImplicit}:${mangohudLayers}` : mangohudLayers);
+    this.set('VK_LAYER_PATH', hostLayers ? `${hostLayers}:${implicitLayers}` : implicitLayers);
+    // pressure-vessel выставляет в контейнере свой VK_IMPLICIT_LAYER_PATH, а
+    // загрузчик игнорирует VK_ADD_IMPLICIT_LAYER_PATH. Путь к MangoHud
+    // добавляется к существующему значению внутри контейнера: `${VAR:+...}`
+    // не оставляет пустой сегмент, если переменная не задана.
+    this.set('VK_IMPLICIT_LAYER_PATH', `\${VK_IMPLICIT_LAYER_PATH:+$VK_IMPLICIT_LAYER_PATH:}${mangohudLayers}`);
+    const hostAddImplicit: string | undefined = core.env.get('VK_ADD_IMPLICIT_LAYER_PATH');
+    this.set('VK_ADD_IMPLICIT_LAYER_PATH', hostAddImplicit ? `${hostAddImplicit}:${mangohudLayers}` : mangohudLayers);
     // this.set('LD_LIBRARY_PATH', `$LD_LIBRARY_PATH:${await this.appFolders.getLib64Dir()}`);
   }
 

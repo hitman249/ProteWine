@@ -147,15 +147,12 @@ export default abstract class AbstractKernel extends EventListener {
     }
 
     switch (type) {
-      // Wine `start.exe` без `/wait` запускает ShellExecuteEx и сразу
-      // завершается: родительский `sh` (и трекаемый WatchProcess) умирает,
-      // хотя игра продолжает работать. Из-за этого ProteWine терял
-      // runningGame, не считал время и не возвращал окно после выхода игры.
-      // `/wait` ставит SEE_MASK_NOCLOSEPROCESS, и `start.exe` ждёт игровой
-      // процесс; `/wait` обязан идти до `/unix`, потому что `/unix`
-      // прекращает разбор опций и всё дальнейшее считает командой.
+      // EXE запускается напрямую: `proton run game.exe` и `wine game.exe`
+      // сами ждут окончания процесса, а `start.exe` — консольное приложение,
+      // и в Proton создаёт видимое чёрное консольное окно (`conhost.exe` при
+      // отсутствии терминала у ProteWine).
       case FileType.EXE:
-        return 'start /wait /unix';
+        return '';
       case FileType.BAT:
       case FileType.CMD:
         return 'cmd /c';
