@@ -122,7 +122,7 @@ export default class System extends AbstractModule {
   /**
    * Полный путь к команде: PATH рабочего стола, затем собственный `<root>/bin`.
    *
-   * Утилиты (wrestool, icotool, unzip, lnkinfo) приложение носит рядом с собой
+   * Утилиты (wrestool, icotool, unzip) приложение носит рядом с собой
    * и кладёт в `<root>/bin`, но этот каталог не попадает в PATH хоста. Без
    * второго шага `existsCommand('wrestool')` возвращал false, извлечение иконки
    * из exe молча пропускалось, и ярлык игры не создавался.

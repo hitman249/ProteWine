@@ -118,10 +118,6 @@ export default class Update extends AbstractModule {
     return this.downloadRepoBinFile('bar', progress);
   }
 
-  public async downloadLinkInfo(progress?: (value: Progress) => void): Promise<void> {
-    return this.downloadRepoBinFile('lnkinfo', progress);
-  }
-
   public async downloadRepoBinFile(file: string, progress?: (value: Progress) => void): Promise<void> {
     const url: string = this.network.getRepo(`/bin/${file}`);
     const path: string = `${await this.appFolders.getBinDir()}/${file}`;

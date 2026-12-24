@@ -1,11 +1,11 @@
-//! Разбор Windows `.lnk` (MS-SHLLINK) без `lnkinfo`: пути и аргументы
-//! возвращаются как UTF-8-строки.
+//! Разбор Windows `.lnk` (MS-SHLLINK): пути и аргументы возвращаются как
+//! UTF-8-строки.
 //!
-//! `lnkinfo` (liblnk 20181227) декодирует ANSI-строки как windows-1252 и
-//! ломает surrogate pairs UTF-16LE (`🎮` превращается в другой code point).
-//! Поэтому читаем структуру сами: Unicode-строки декодируются как UTF-16LE в
-//! UTF-8 (включая любые не-BMP символы), ANSI — выбранной однобайтовой
-//! кодировкой.
+//! Парсер воспроизводит поведение liblnk для используемых полей: ANSI-строки
+//! декодируются выбранной однобайтовой кодировкой, Unicode-строки — как
+//! UTF-16LE в UTF-8 (включая любые не-BMP символы). Нестандартные структуры
+//! (пустой/повреждённый LinkInfo, 32-байтный заголовок LinkInfo, строки без
+//! NUL-терминатора) разбираются без отказа от всего ярлыка.
 
 use std::fs;
 use std::path::Path;
@@ -25,7 +25,6 @@ const FLAG_HAS_ICON_LOCATION: u32 = 0x40;
 const FLAG_IS_UNICODE: u32 = 0x80;
 
 const LINK_INFO_VOLUME_ID_AND_LOCAL_BASE_PATH: u32 = 0x01;
-const LINK_INFO_HEADER_SIZE_UNICODE: u32 = 0x24;
 
 /// Разобранные поля ярлыка. `path` — локальный путь из LinkInfo (с
 /// CommonPathSuffix), `arguments` — Command line arguments из StringData.
@@ -77,20 +76,19 @@ pub fn parse_bytes(data: &[u8], ansi_encoding: Option<&str>) -> Result<ShortcutI
     let mut info = ShortcutInfo::default();
 
     if flags & FLAG_HAS_LINK_INFO != 0 {
-        let (path, ansi) = parse_link_info(data, pos, &decoder)?;
-        info.path = path;
-        info.ansi = ansi;
-
         let size = u32_at(data, pos)
             .ok_or_else(|| anyhow::anyhow!("shortcut: truncated LinkInfoSize"))? as usize;
-        if size == 0 {
-            bail!("shortcut: empty LinkInfo");
+        // liblnk считает LinkInfo размером <= 4 пустым: пропускает только
+        // четырёхбайтовый размер и продолжает читать StringData.
+        if size <= 4 {
+            pos = checked_end(pos, 4, data.len(), "LinkInfo")?;
+        } else {
+            let end = checked_end(pos, size, data.len(), "LinkInfo")?;
+            let (path, ansi) = parse_link_info(&data[pos..end], &decoder)?;
+            info.path = path;
+            info.ansi = ansi;
+            pos = end;
         }
-        let end = pos.checked_add(size).ok_or_else(|| anyhow::anyhow!("shortcut: LinkInfo overflow"))?;
-        if end > data.len() {
-            bail!("shortcut: LinkInfo exceeds file");
-        }
-        pos = end;
     }
 
     if flags & (FLAG_HAS_NAME | FLAG_HAS_RELATIVE_PATH | FLAG_HAS_WORKING_DIR | FLAG_HAS_ARGUMENTS | FLAG_HAS_ICON_LOCATION) != 0 {
@@ -124,33 +122,34 @@ pub fn parse_bytes(data: &[u8], ansi_encoding: Option<&str>) -> Result<ShortcutI
     Ok(info)
 }
 
-fn parse_link_info(data: &[u8], base: usize, decoder: &AnsiDecoder) -> Result<(Option<String>, bool)> {
-    let size = u32_at(data, base)
-        .ok_or_else(|| anyhow::anyhow!("shortcut: truncated LinkInfo"))? as usize;
-    let header_size = u32_at(data, base + 4)
-        .ok_or_else(|| anyhow::anyhow!("shortcut: truncated LinkInfo header"))?;
-    let flags = u32_at(data, base + 8)
+/// Разбирает структуру LinkInfo (включая четырёхбайтовый размер в начале).
+fn parse_link_info(li: &[u8], decoder: &AnsiDecoder) -> Result<(Option<String>, bool)> {
+    if li.len() < 0x1C {
+        bail!("shortcut: bad LinkInfo size");
+    }
+    let header_size = u32_at(li, 4)
+        .ok_or_else(|| anyhow::anyhow!("shortcut: truncated LinkInfo header"))? as usize;
+    let flags = u32_at(li, 8)
         .ok_or_else(|| anyhow::anyhow!("shortcut: truncated LinkInfo flags"))?;
 
-    if size < 0x1C || header_size < 0x1C {
-        bail!("shortcut: bad LinkInfo size/header");
+    if header_size < 0x1C || header_size > li.len() {
+        bail!("shortcut: bad LinkInfo header");
     }
-    if base + size > data.len() || header_size as usize > size {
-        bail!("shortcut: LinkInfo exceeds file");
-    }
-
-    let li = &data[base..base + size];
 
     // Смещения считаются от начала структуры LinkInfo.
     let local_off = u32_at(li, 16).unwrap_or(0) as usize;
     let suffix_off = u32_at(li, 24).unwrap_or(0) as usize;
-    let (local_unicode, suffix_unicode) = if header_size >= LINK_INFO_HEADER_SIZE_UNICODE {
-        (
-            u32_at(li, 28).unwrap_or(0) as usize,
-            u32_at(li, 32).unwrap_or(0) as usize,
-        )
+    // liblnk читает Unicode-смещение local path уже при 32-байтном заголовке,
+    // а Unicode-смещение common suffix — при заголовке больше 32 байт.
+    let local_unicode = if header_size > 28 {
+        u32_at(li, 28).unwrap_or(0) as usize
     } else {
-        (0, 0)
+        0
+    };
+    let suffix_unicode = if header_size > 32 {
+        u32_at(li, 32).unwrap_or(0) as usize
+    } else {
+        0
     };
 
     if flags & LINK_INFO_VOLUME_ID_AND_LOCAL_BASE_PATH == 0 {
@@ -159,13 +158,15 @@ fn parse_link_info(data: &[u8], base: usize, decoder: &AnsiDecoder) -> Result<(O
 
     let mut ansi = false;
 
+    // liblnk допускает смещение, равное длине структуры (пустая строка), и не
+    // требует NUL-терминатора: сканирование идёт до конца LinkInfo.
     let local = if local_unicode > 0 {
-        if local_unicode >= li.len() {
+        if local_unicode > li.len() {
             bail!("shortcut: LocalBasePathUnicode out of bounds");
         }
-        Some(read_utf16_cstr(li, local_unicode)?)
+        Some(read_utf16_cstr(li, local_unicode))
     } else if local_off > 0 {
-        if local_off >= li.len() {
+        if local_off > li.len() {
             bail!("shortcut: LocalBasePath out of bounds");
         }
         ansi = true;
@@ -175,12 +176,12 @@ fn parse_link_info(data: &[u8], base: usize, decoder: &AnsiDecoder) -> Result<(O
     };
 
     let suffix = if suffix_unicode > 0 {
-        if suffix_unicode >= li.len() {
+        if suffix_unicode > li.len() {
             bail!("shortcut: CommonPathSuffixUnicode out of bounds");
         }
-        read_utf16_cstr(li, suffix_unicode)?
+        read_utf16_cstr(li, suffix_unicode)
     } else if suffix_off > 0 {
-        if suffix_off >= li.len() {
+        if suffix_off > li.len() {
             bail!("shortcut: CommonPathSuffix out of bounds");
         }
         ansi = true;
@@ -229,35 +230,27 @@ fn parse_string_data(
     }
 
     let raw = &data[start..end];
+    // liblnk трактует StringData как C-строку: символы после первого NUL
+    // (в Unicode — после первого U+0000) в аргументы не попадают.
     let value = if unicode {
         decode_utf16_units(raw)
     } else {
-        decoder.decode_bytes(raw)
+        let bytes = &raw[..raw.iter().position(|byte| *byte == 0).unwrap_or(raw.len())];
+        decoder.decode_bytes(bytes)
     };
-
-    let value = value.trim_end_matches('\0').to_string();
 
     Ok((value, end))
 }
 
-fn read_utf16_cstr(data: &[u8], start: usize) -> Result<String> {
-    let mut end = start;
-    while end + 1 < data.len() {
-        if data[end] == 0 && data[end + 1] == 0 {
-            break;
-        }
-        end += 2;
-    }
-    if end + 2 > data.len() {
-        bail!("shortcut: unterminated UTF-16 string");
-    }
-    Ok(decode_utf16_units(&data[start..end]))
+fn read_utf16_cstr(data: &[u8], start: usize) -> String {
+    decode_utf16_units(data.get(start..).unwrap_or(&[]))
 }
 
 fn decode_utf16_units(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
         .chunks_exact(2)
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+        .take_while(|unit| *unit != 0)
         .collect();
     String::from_utf16_lossy(&units)
 }
@@ -569,5 +562,76 @@ mod tests {
         let info = parse_bytes(&data, None).unwrap();
         assert_eq!(info.path.as_deref(), Some(path));
         assert_eq!(info.arguments.as_deref(), Some("  -windowed"));
+    }
+
+    fn utf16_bytes(text: &str, terminated: bool) -> Vec<u8> {
+        let mut out = Vec::new();
+        for unit in text.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        if terminated {
+            out.extend_from_slice(&[0, 0]);
+        }
+        out
+    }
+
+    /// 32-байтный LinkInfo: Unicode local path читается уже в этом формате
+    /// (как в liblnk), а Unicode common suffix — ещё нет.
+    #[test]
+    fn parses_unicode_local_path_in_32_byte_link_info() {
+        let path = "C:\\Games\\Игра\\game.exe";
+        let path_bytes = utf16_bytes(path, true);
+        let header: u32 = 0x20;
+        let total = header + path_bytes.len() as u32;
+        let mut li = Vec::new();
+        for value in [total, header, 1, 0, 0, 0, 0, header] {
+            li.extend_from_slice(&value.to_le_bytes());
+        }
+        li.extend_from_slice(&path_bytes);
+
+        let data = wrap_lnk(FLAG_HAS_LINK_INFO, &li);
+        let info = parse_bytes(&data, None).unwrap();
+        assert_eq!(info.path.as_deref(), Some(path));
+        assert!(!info.ansi);
+    }
+
+    #[test]
+    fn parses_unterminated_unicode_local_path() {
+        let path = "C:\\Games\\Игра\\game.exe";
+        let path_bytes = utf16_bytes(path, false);
+        let header: u32 = 0x24;
+        let total = header + path_bytes.len() as u32;
+        let mut li = Vec::new();
+        for value in [total, header, 1, 0, 0, 0, 0, header, 0] {
+            li.extend_from_slice(&value.to_le_bytes());
+        }
+        li.extend_from_slice(&path_bytes);
+
+        let data = wrap_lnk(FLAG_HAS_LINK_INFO, &li);
+        let info = parse_bytes(&data, None).unwrap();
+        assert_eq!(info.path.as_deref(), Some(path));
+        assert!(!info.ansi);
+    }
+
+    #[test]
+    fn parses_string_data_after_empty_link_info() {
+        let mut body = 0u32.to_le_bytes().to_vec();
+        body.extend_from_slice(&string_data(" -console", true));
+
+        let data = wrap_lnk(
+            FLAG_HAS_LINK_INFO | FLAG_HAS_ARGUMENTS | FLAG_IS_UNICODE,
+            &body,
+        );
+        let info = parse_bytes(&data, None).unwrap();
+        assert_eq!(info.path, None);
+        assert_eq!(info.arguments.as_deref(), Some(" -console"));
+    }
+
+    #[test]
+    fn truncates_string_data_at_first_nul() {
+        let body = string_data("line-1\0tail", true);
+        let data = wrap_lnk(FLAG_HAS_ARGUMENTS | FLAG_IS_UNICODE, &body);
+        let info = parse_bytes(&data, None).unwrap();
+        assert_eq!(info.arguments.as_deref(), Some("line-1"));
     }
 }

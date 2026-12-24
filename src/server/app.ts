@@ -113,7 +113,7 @@ export class App {
     this.GAMEPADS = new Gamepads(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK);
     this.MANGO_HUD = new MangoHud(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS);
     this.WINE_ADDONS = new WineAddons(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS, this.KERNELS);
-    this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.COMMAND, this.FILE_SYSTEM, this.KERNELS);
+    this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS);
     this.TASKS = new Tasks(this.COMMAND, this.KERNELS, this.FILE_SYSTEM, this);
     this.GAMES = new Games(this.APP_FOLDERS, this.FILE_SYSTEM, this.SETTINGS, this.NETWORK, this.TASKS, this.MONITOR, this);
     this.REGISTRY_EDITOR = new RegistryEditor(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS, this);
@@ -189,7 +189,6 @@ export class App {
 
     await this.UPDATE.init();
     await this.UPDATE.downloadBar();
-    await this.UPDATE.downloadLinkInfo();
   }
 
   /** `--game` ждёт старт, иначе запуск игры отбирал бы задание у prefix. */

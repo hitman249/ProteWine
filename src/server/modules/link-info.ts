@@ -1,4 +1,3 @@
-import type Command from './command';
 import type AppFolders from './app-folders';
 import type FileSystem from './file-system';
 import _ from 'lodash';
@@ -127,15 +126,13 @@ type ExeCounters = {
 }
 
 export default class LinkInfo extends AbstractModule {
-  private readonly command: Command;
   private readonly appFolders: AppFolders;
   private readonly fs: FileSystem;
   private readonly kernels: Kernels;
 
-  constructor(appFolders: AppFolders, command: Command, fs: FileSystem, kernels: Kernels) {
+  constructor(appFolders: AppFolders, fs: FileSystem, kernels: Kernels) {
     super();
 
-    this.command = command;
     this.appFolders = appFolders;
     this.fs = fs;
     this.kernels = kernels;
@@ -178,69 +175,11 @@ export default class LinkInfo extends AbstractModule {
   }
 
   /**
-   * Запасной разбор через lnkinfo: если Rust-парсер не увидел Local path
-   * (нестандартная структура .lnk), оставляем прежнее поведение.
-   */
-  private async parseFileWithLnkinfo(path: string): Promise<LinkInfoData> {
-    const result: LinkInfoData = {
-      title: '',
-      filename: '',
-      arguments: '',
-      path: '',
-    };
-
-    const start: string = 'Link information:';
-    const local: string = 'Local path';
-    const working: string = 'Working directory';
-    const args: string = 'Command line arguments';
-
-    const output: string[] = (await this.command.exec(`"${await this.appFolders.getLinkInfoFile()}" "${path}"`)).split(/\r?\n/);
-
-    let isStarted: boolean = false;
-
-    for (const line of output) {
-      const fixLine: string = _.trim(line, ' \t');
-
-      if (!isStarted) {
-        if (-1 !== fixLine.indexOf(start)) {
-          isStarted = true;
-        }
-
-        continue;
-      }
-
-      if (0 === fixLine.indexOf(local)) {
-        result.path = _.trim(fixLine.split(':').slice(1).join(':'), ' \t').split('\\').join('/');
-        result.filename = this.fs.basename(result.path);
-        continue;
-      }
-
-      if (0 === fixLine.indexOf(working)) {
-        continue;
-      }
-
-      if (0 === fixLine.indexOf(args)) {
-        result.arguments = _.trim(fixLine.split(':').slice(1).join(':'), ' \t');
-        continue;
-      }
-
-      if ('' === fixLine) {
-        break;
-      }
-    }
-
-    result.title = this.linkTitle(path);
-
-    return result;
-  }
-
-  /**
    * Разбор .lnk с перебором ANSI-кодировок, пока путь не совпадёт с файлом
    * на диске. Unicode-поля (UTF-16LE) от кодировки не зависят.
    */
   private async parseLink(path: string): Promise<LinkInfoData | undefined> {
     const candidates: LinkInfoData[] = [];
-    let parsedAny: boolean = false;
 
     for (const encoding of [undefined, ...LNK_ANSI_ENCODINGS]) {
       let parsed: {link: LinkInfoData, ansi: boolean};
@@ -257,7 +196,6 @@ export default class LinkInfo extends AbstractModule {
         break;
       }
 
-      parsedAny = true;
       candidates.push(link);
 
       const exact: string | undefined = await this.findGamePath(link.path, false);
@@ -285,20 +223,6 @@ export default class LinkInfo extends AbstractModule {
 
       if (any && ((await this.fs.isFile(any)) || (await this.fs.isDirectory(any)))) {
         return {...link, path: any};
-      }
-    }
-
-    if (!parsedAny) {
-      const legacy: LinkInfoData = await this.parseFileWithLnkinfo(path);
-
-      if (!legacy.path) {
-        return undefined;
-      }
-
-      legacy.path = await this.findGamePath(legacy.path);
-
-      if (legacy.path && ((await this.fs.isFile(legacy.path)) || (await this.fs.isDirectory(legacy.path)))) {
-        return legacy;
       }
     }
 

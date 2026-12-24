@@ -1,5 +1,6 @@
-//! Сквозная проверка UTF-8 в рантайме: разбор `.lnk` без `lnkinfo` (включая
-//! surrogate pairs в UTF-16LE), строгая проверка UTF-8 и кодирование UTF-16.
+//! Сквозная проверка UTF-8 в рантайме: разбор `.lnk` встроенным парсером
+//! (включая surrogate pairs в UTF-16LE), строгая проверка UTF-8 и кодирование
+//! UTF-16.
 
 use gpui_host::Engine;
 use runtime::{RuntimeOptions, Script, run};
