@@ -137,6 +137,7 @@ pub fn register<'js>(
     register_net(ctx, &internal, &shared.jobs)?;
     register_image(ctx, &internal, &shared.jobs)?;
     register_text(ctx, &internal, &shared.jobs)?;
+    register_link(ctx, &internal, &shared.jobs)?;
     register_hash(ctx, &internal, &shared.jobs)?;
     register_snapshot(ctx, &internal, &shared.jobs)?;
     register_registry(ctx, &internal, &shared.jobs)?;
@@ -692,7 +693,30 @@ fn register_text<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rq
                 let bytes = decode_base64(&arg_str(&args, 0, "text.isUtf16")?)?;
                 Box::new(move |_| Ok(JobValue::Json(json(&protewine_core::text::is_utf16(&bytes))?)))
             }
+            "isUtf8" => {
+                let bytes = decode_base64(&arg_str(&args, 0, "text.isUtf8")?)?;
+                Box::new(move |_| Ok(JobValue::Json(json(&protewine_core::text::is_utf8(&bytes))?)))
+            }
             other => return Err(format!("unknown text operation {other}")),
+        };
+        Ok(work)
+    })
+}
+
+/// `core.link.parse(path, encoding?)` — разбор Windows `.lnk` в UTF-8.
+fn register_link<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) -> rquickjs::Result<()> {
+    register_dispatcher(ctx, internal, "link", jobs, |op, args| {
+        let work: Work = match op.as_str() {
+            "parse" => {
+                let path = arg_str(&args, 0, "link.parse")?;
+                let encoding = args.get(1).and_then(Json::as_str).map(|value| value.to_string());
+                Box::new(move |_| {
+                    protewine_core::lnk::parse_file(&path, encoding.as_deref())
+                        .map(|info| JobValue::Json(json(&info).unwrap_or_default()))
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            other => return Err(format!("unknown link operation {other}")),
         };
         Ok(work)
     })
@@ -1045,6 +1069,39 @@ fn register_quit<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) -> rq
     Ok(())
 }
 
+/// Читает строки процесса побайтово: невалидные UTF-8 байты заменяются
+/// U+FFFD (`from_utf8_lossy`), но поток не обрывается (в отличие от
+/// `BufRead::lines()`, который на ошибке декодирования терял все следующие
+/// строки).
+fn spawn_process_reader<R>(reader: R, handle: u64, stdout: bool, sender: std::sync::mpsc::Sender<ProcessMessage>)
+where
+    R: std::io::Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        let mut buffer = Vec::new();
+        loop {
+            buffer.clear();
+            match reader.read_until(b'\n', &mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if buffer.last() == Some(&b'\n') {
+                        buffer.pop();
+                        if buffer.last() == Some(&b'\r') {
+                            buffer.pop();
+                        }
+                    }
+                    let line = String::from_utf8_lossy(&buffer).into_owned();
+                    if sender.send(ProcessMessage::Line { handle, stdout, line }).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+}
+
 fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) -> rquickjs::Result<()> {
     let process = Object::new(ctx.clone())?;
 
@@ -1091,20 +1148,10 @@ fn register_process<'js>(ctx: &Ctx<'js>, core: &Object<'js>, shared: &Shared) ->
                     let sender = shared.jobs.process_sender();
 
                     if let Some(stdout) = stdout {
-                        let sender = sender.clone();
-                        std::thread::spawn(move || {
-                            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                                let _ = sender.send(ProcessMessage::Line { handle, stdout: true, line });
-                            }
-                        });
+                        spawn_process_reader(stdout, handle, true, sender.clone());
                     }
                     if let Some(stderr) = stderr {
-                        let sender = sender.clone();
-                        std::thread::spawn(move || {
-                            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                                let _ = sender.send(ProcessMessage::Line { handle, stdout: false, line });
-                            }
-                        });
+                        spawn_process_reader(stderr, handle, false, sender.clone());
                     }
                     std::thread::spawn(move || {
                         let code = child.wait().ok().and_then(|status| status.code());

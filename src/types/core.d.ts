@@ -140,6 +140,18 @@ export type CoreWalkKind = 'file' | 'dir' | 'symlink';
 export type CoreWalkEntry = {path: string, kind: CoreWalkKind, size: number};
 export type CoreWalkOptions = {follow?: boolean};
 export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
+/**
+ * Разобранный Windows `.lnk` в UTF-8. `ansi` — путь или аргументы берутся из
+ * ANSI-полей (тогда можно перепробовать другую системную кодировку).
+ */
+export type CoreShortcutInfo = {
+  path: string | null,
+  arguments: string | null,
+  workingDirectory: string | null,
+  relativePath: string | null,
+  name: string | null,
+  ansi: boolean,
+};
 export type CoreFetchResponse = {status: number, headers: {[name: string]: string}, body: string};
 /**
  * Прокси-подсистема: локальный SOCKS5 + автопоиск upstream'ов.
@@ -424,12 +436,17 @@ export type CoreApi = {
     toJpeg(src: string, dest: string, quality?: number): Promise<void>,
     encodePng(width: number, height: number, rgba: Uint8Array): Promise<Uint8Array>,
   },
+  link: {
+    /** Разбор `.lnk`; `encoding` — ANSI-кодировка (windows-1251, ...). */
+    parse(path: string, encoding?: string | null): Promise<CoreShortcutInfo>,
+  },
   text: {
     decode(bytes: Uint8Array, encoding?: string): Promise<string>,
     encode(text: string, encoding?: string): Promise<Uint8Array>,
     base64Encode(bytes: Uint8Array): Promise<string>,
     base64Decode(text: string): Promise<Uint8Array>,
     isUtf16(bytes: Uint8Array): Promise<boolean>,
+    isUtf8(bytes: Uint8Array): Promise<boolean>,
   },
   hash: {
     md5(data: string | Uint8Array): string,

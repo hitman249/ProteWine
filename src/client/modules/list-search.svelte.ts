@@ -58,7 +58,7 @@ export default class ListSearch {
       return false;
     }
 
-    this.buffer = this.buffer.slice(0, -1);
+    this.buffer = Array.from(this.buffer).slice(0, -1).join('');
 
     if (0 === this.buffer.length) {
       this.visible = false;

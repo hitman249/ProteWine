@@ -7,7 +7,7 @@ type CounterType = {count: number, codepage: string, str: string};
 // @ts-ignore
 const regexp: RegExp = /[\0\1\2\3\4\5\6\7\8\9abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZабвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ]/gm;
 
-const CODEPAGES: string[] = ['utf-8', 'cp1251', 'cp866', 'koi8-r'];
+const CODEPAGES: string[] = ['cp1251', 'cp866', 'koi8-r'];
 
 export default class Utils {
   private static readonly objectPrototype: any = Object.getPrototypeOf({});
@@ -200,6 +200,14 @@ export default class Utils {
       return _.trim(await core.text.decode(bytes, 'utf-16'), '\r\n\t ');
     }
 
+    // Валидный UTF-8 всегда побеждает эвристику однобайтовых кодировок:
+    // иначе, например, «и» (D0 B8) в cp1251 считается «Рё» и получает
+    // больший счёт совпадений, чем сам UTF-8.
+    if (await core.text.isUtf8(bytes)) {
+      const utf8: string = await core.text.decode(bytes, 'utf-8');
+      return _.trim(utf8.split('\r').join(''), '\r\n\t ');
+    }
+
     const result: CounterType[] = [];
 
     for (const codepage of CODEPAGES) {
@@ -274,14 +282,17 @@ export default class Utils {
   }
 
   public static startTruncate(str: string, len: number): string {
-    const reverse: string = str.split('').reverse().join('');
+    // Array.from режет по code points, а не по UTF-16-единицам: иначе
+    // эмодзи/не-BMP символ разрывается пополам.
+    const chars: string[] = Array.from(str);
+    const reverse: string = chars.slice().reverse().join('');
     const trunc: string = _.truncate(reverse, {length: len});
 
     if (reverse === trunc) {
       return str;
     }
 
-    return trunc.split('').reverse().join('');
+    return Array.from(trunc).reverse().join('');
   }
 
   public static async isMsDos(path: string): Promise<boolean> {

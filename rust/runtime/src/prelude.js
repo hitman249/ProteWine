@@ -58,7 +58,9 @@
     encode(text) {
       const output = [];
       for (const char of String(text)) {
-        const code = char.codePointAt(0);
+        let code = char.codePointAt(0);
+        // Одиночный суррогат по WHATWG заменяется на U+FFFD.
+        if (code >= 0xd800 && code <= 0xdfff) code = 0xfffd;
         if (code < 0x80) output.push(code);
         else if (code < 0x800) output.push(0xc0 | (code >> 6), 0x80 | (code & 63));
         else if (code < 0x10000) output.push(
@@ -76,27 +78,46 @@
   class TextDecoderImpl {
     decode(bytes) {
       const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+      const replacement = '\ufffd';
       let output = '';
-      for (let index = 0; index < input.length;) {
+      let index = 0;
+      while (index < input.length) {
         const first = input[index];
-        let code;
-        let size;
         if (first < 0x80) {
-          code = first;
-          size = 1;
-        } else if (first < 0xe0) {
-          code = ((first & 31) << 6) | (input[index + 1] & 63);
-          size = 2;
-        } else if (first < 0xf0) {
-          code = ((first & 15) << 12) | ((input[index + 1] & 63) << 6) | (input[index + 2] & 63);
-          size = 3;
+          output += String.fromCharCode(first);
+          index += 1;
+          continue;
+        }
+        let needed = 0;
+        let code = 0;
+        let minimum = 0;
+        if ((first & 0xe0) === 0xc0) {
+          needed = 1; code = first & 0x1f; minimum = 0x80;
+        } else if ((first & 0xf0) === 0xe0) {
+          needed = 2; code = first & 0x0f; minimum = 0x800;
+        } else if ((first & 0xf8) === 0xf0) {
+          needed = 3; code = first & 0x07; minimum = 0x10000;
         } else {
-          code = ((first & 7) << 18) | ((input[index + 1] & 63) << 12)
-            | ((input[index + 2] & 63) << 6) | (input[index + 3] & 63);
-          size = 4;
+          output += replacement;
+          index += 1;
+          continue;
+        }
+        let valid = true;
+        for (let offset = 1; offset <= needed; offset += 1) {
+          const next = input[index + offset];
+          if (next === undefined || (next & 0xc0) !== 0x80) {
+            valid = false;
+            break;
+          }
+          code = (code << 6) | (next & 0x3f);
+        }
+        if (!valid || code < minimum || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+          output += replacement;
+          index += 1;
+          continue;
         }
         output += String.fromCodePoint(code);
-        index += size;
+        index += needed + 1;
       }
       return output;
     }
@@ -405,7 +426,15 @@
       call(rawText, 'encode', [text, encoding === undefined ? null : encoding]),
     base64Encode: async (bytes) => call(rawText, 'base64Encode', [bytesToBase64(bytes)]),
     base64Decode: async (text) => call(rawText, 'base64Decode', [text]),
-    isUtf16: async (bytes) => call(rawText, 'isUtf16', [bytesToBase64(bytes)])
+    isUtf16: async (bytes) => call(rawText, 'isUtf16', [bytesToBase64(bytes)]),
+    isUtf8: async (bytes) => call(rawText, 'isUtf8', [bytesToBase64(bytes)])
+  };
+
+  // ── core.link ─────────────────────────────────────────────────────
+  const rawLink = internal.link;
+  core.link = {
+    parse: (path, encoding) =>
+      call(rawLink, 'parse', [path, encoding === undefined ? null : encoding])
   };
 
   // ── core.hash ─────────────────────────────────────────────────────

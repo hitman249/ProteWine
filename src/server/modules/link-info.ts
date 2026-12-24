@@ -5,6 +5,7 @@ import _ from 'lodash';
 import Utils from '../helpers/utils';
 import {AbstractModule} from './abstract-module';
 import Kernels, {Kernel} from './kernels';
+import type {CoreShortcutInfo, CoreWalkEntry} from '../../types/core';
 
 export type LinkInfoData = {
   title: string,
@@ -84,6 +85,29 @@ const BINS: string[] = [
   'engine',
 ];
 
+/**
+ * Запасные ANSI-кодировки для старых .lnk (LinkInfo без Unicode-полей).
+ * Первую попытку делает Rust по системной локали; сюда попадают только
+ * варианты для ярлыков, созданных в другой локали Windows.
+ */
+const LNK_ANSI_ENCODINGS: string[] = [
+  'utf-8',
+  'windows-1251',
+  'windows-1252',
+  'windows-1250',
+  'windows-1253',
+  'windows-1254',
+  'windows-1255',
+  'windows-1256',
+  'windows-1257',
+  'windows-1258',
+  'windows-874',
+  'shift_jis',
+  'gbk',
+  'big5',
+  'euc-kr',
+];
+
 type ExeCounters = {
   filename: string,
   path: string,
@@ -131,7 +155,33 @@ export default class LinkInfo extends AbstractModule {
     return value.normalize('NFC').toLowerCase();
   }
 
-  private async parseFile(path: string): Promise<LinkInfoData> {
+  private linkTitle(path: string): string {
+    return this.fs.basename(path).split('.').slice(0, -1).join('.');
+  }
+
+  /** Разбор .lnk собственным UTF-8-парсером (CoreShortcutInfo). */
+  private async parseShortcut(path: string, encoding?: string): Promise<{link: LinkInfoData, ansi: boolean}> {
+    const info: CoreShortcutInfo = await core.link.parse(path, encoding);
+    const link: LinkInfoData = {
+      title: this.linkTitle(path),
+      filename: '',
+      arguments: _.trim(String(info.arguments ?? ''), ' \t'),
+      path: '',
+    };
+
+    if (info.path) {
+      link.path = String(info.path).split('\\').join('/');
+      link.filename = this.fs.basename(link.path);
+    }
+
+    return {link, ansi: info.ansi};
+  }
+
+  /**
+   * Запасной разбор через lnkinfo: если Rust-парсер не увидел Local path
+   * (нестандартная структура .lnk), оставляем прежнее поведение.
+   */
+  private async parseFileWithLnkinfo(path: string): Promise<LinkInfoData> {
     const result: LinkInfoData = {
       title: '',
       filename: '',
@@ -179,9 +229,80 @@ export default class LinkInfo extends AbstractModule {
       }
     }
 
-    result.title = this.fs.basename(path).split('.').slice(0, -1).join('.');
+    result.title = this.linkTitle(path);
 
     return result;
+  }
+
+  /**
+   * Разбор .lnk с перебором ANSI-кодировок, пока путь не совпадёт с файлом
+   * на диске. Unicode-поля (UTF-16LE) от кодировки не зависят.
+   */
+  private async parseLink(path: string): Promise<LinkInfoData | undefined> {
+    const candidates: LinkInfoData[] = [];
+    let parsedAny: boolean = false;
+
+    for (const encoding of [undefined, ...LNK_ANSI_ENCODINGS]) {
+      let parsed: {link: LinkInfoData, ansi: boolean};
+
+      try {
+        parsed = await this.parseShortcut(path, encoding);
+      } catch (error: unknown) {
+        break;
+      }
+
+      const link: LinkInfoData = parsed.link;
+
+      if (!link.path) {
+        break;
+      }
+
+      parsedAny = true;
+      candidates.push(link);
+
+      const exact: string | undefined = await this.findGamePath(link.path, false);
+
+      if (exact && ((await this.fs.isFile(exact)) || (await this.fs.isDirectory(exact)))) {
+        link.path = exact;
+        return link;
+      }
+
+      // Unicode LinkInfo/строки: дальнейший перебор кодировок бессмыслен.
+      if (!parsed.ansi) {
+        break;
+      }
+
+      // Чистый ASCII одинаков во всех кодировках: перебирать нечего.
+      if (!/[^\x00-\x7F]/.test(link.path + link.arguments)) {
+        break;
+      }
+    }
+
+    // Путь мог не совпасть по промежуточным каталогам (переименованная
+    // папка): последняя попытка — поиск по имени файла.
+    for (const link of candidates) {
+      const any: string | undefined = await this.findGamePath(link.path, true);
+
+      if (any && ((await this.fs.isFile(any)) || (await this.fs.isDirectory(any)))) {
+        return {...link, path: any};
+      }
+    }
+
+    if (!parsedAny) {
+      const legacy: LinkInfoData = await this.parseFileWithLnkinfo(path);
+
+      if (!legacy.path) {
+        return undefined;
+      }
+
+      legacy.path = await this.findGamePath(legacy.path);
+
+      if (legacy.path && ((await this.fs.isFile(legacy.path)) || (await this.fs.isDirectory(legacy.path)))) {
+        return legacy;
+      }
+    }
+
+    return undefined;
   }
 
   private async findExeFiles(path: string, allFiles: string[] = []): Promise<string[]> {
@@ -500,7 +621,7 @@ export default class LinkInfo extends AbstractModule {
     return files[0];
   }
 
-  private async findGamePath(pathExe: string): Promise<string> {
+  private async findGamePath(pathExe: string, allowBasename: boolean = true): Promise<string> {
     const kernel: Kernel = this.kernels.getKernel();
     const gamesDir: string = await kernel.getGamesDir();
     const chunks: string[] = this.splitWindowsPath(pathExe);
@@ -524,10 +645,12 @@ export default class LinkInfo extends AbstractModule {
 
     // Имена каталогов в ярлыке и на диске разошлись (переименованная папка
     // или exe): последняя попытка — поиск по имени файла в каталоге игр.
-    const renamed: string | undefined = await this.findPathByBasename(gamesDir, filename);
+    if (allowBasename) {
+      const renamed: string | undefined = await this.findPathByBasename(gamesDir, filename);
 
-    if (renamed) {
-      return renamed;
+      if (renamed) {
+        return renamed;
+      }
     }
 
     // Ярлык может указывать на каталог, а не на исполняемый файл.
@@ -568,6 +691,75 @@ export default class LinkInfo extends AbstractModule {
     return await this.appFolders.getGamesDir();
   }
 
+  private isShortcutPath(path: string): boolean {
+    return /\.lnk$/i.test(path);
+  }
+
+  /**
+   * Обход дерева без разворота вложенных симлинков.
+   *
+   * Рекурсивный `glob` следует по каталогам-симлинкам: в Wine
+   * `drive_c/users/Default/Downloads` ведёт в `~/Загрузки`, а если корень
+   * приложения лежит внутри него, получается бесконечный цикл. `walk` с
+   * `follow: false` разворачивает только корневой симлинк (например,
+   * `drive_c/Games -> ../../data/games`), но не обходит циклы внутри.
+   */
+  private async walkShortcutPaths(rootDir: string): Promise<string[]> {
+    if (!await this.fs.isDirectory(rootDir)) {
+      return [];
+    }
+
+    const entries: CoreWalkEntry[] = await this.fs.walk(rootDir);
+
+    return entries
+      .filter((entry: CoreWalkEntry): boolean => 'dir' !== entry.kind && this.isShortcutPath(entry.path))
+      .map((entry: CoreWalkEntry): string => entry.path);
+  }
+
+  private async walkShortcutDirs(pattern: string): Promise<string[]> {
+    const roots: string[] = await this.fs.glob(pattern);
+    const chunks: string[][] = [];
+
+    for (const root of roots) {
+      chunks.push(await this.walkShortcutPaths(root));
+    }
+
+    return chunks.flat();
+  }
+
+  private async globShortcutFiles(pattern: string): Promise<string[]> {
+    const paths: string[] = await this.fs.glob(pattern);
+    const files: string[] = [];
+
+    for (const path of paths) {
+      if (this.isShortcutPath(path) && await this.fs.isFile(path)) {
+        files.push(path);
+      }
+    }
+
+    return files;
+  }
+
+  /**
+   * Все `.lnk` пользователя и игр: физические каталоги обходятся без
+   * симлинков, а Desktop/Links/Downloads у пользователей проверяются
+   * точечно (это ссылки на домашние каталоги хоста). Рекурсивный `glob`
+   * по `users` здесь недопустим из-за циклов `Downloads -> ~/Загрузки -> ...`.
+   */
+  private async findShortcutPaths(usersDir: string, gamesDir: string): Promise<string[]> {
+    const savesDir: string = await this.appFolders.getSavesDir();
+    const paths: string[] = [
+      ...await this.walkShortcutPaths(usersDir),
+      ...await this.walkShortcutPaths(savesDir),
+      ...await this.walkShortcutPaths(gamesDir),
+      ...await this.walkShortcutDirs(`${usersDir}/*/Desktop`),
+      ...await this.globShortcutFiles(`${usersDir}/*/Links/*.{LNK,lnk}`),
+      ...await this.globShortcutFiles(`${usersDir}/*/Downloads/*.{LNK,lnk}`),
+    ];
+
+    return Array.from(new Set(paths)).sort();
+  }
+
   public async findLinks(): Promise<LinkInfoData[]> {
     const links: LinkInfoData[] = [];
 
@@ -577,26 +769,19 @@ export default class LinkInfo extends AbstractModule {
     const usersDir: string = `${await kernel.getDriveCDir()}/users`;
     const gamesDir: string = await this.getGamesDirForSearch(kernel);
 
-    const usersPaths: string[] = (await fs.glob(`${usersDir}/**/*.{LNK,lnk}`, {follow: true}));
-    const gamesPaths: string[] = (await fs.glob(`${gamesDir}/**/*.{LNK,lnk}`, {follow: true}));
+    const shortcutPaths: string[] = await this.findShortcutPaths(usersDir, gamesDir);
     const gamesListPaths: string[] = (await fs.glob(`${gamesDir}/*`));
 
-    for await (const paths of [usersPaths, gamesPaths]) {
-      for await (const path of paths) {
-        try {
-          const link: LinkInfoData = await this.parseFile(path);
+    for await (const path of shortcutPaths) {
+      try {
+        const link: LinkInfoData | undefined = await this.parseLink(path);
 
-          if (link) {
-            link.path = await this.findGamePath(link.path);
-
-            if (link.path && !this.isExistLink(link, links)) {
-              links.push(link);
-            }
-          }
-        } catch (error: unknown) {
-          // Один битый .lnk не должен обнулять весь результат импорта.
-          console.error('[ProteWine] link parse failed:', path, Utils.formatError(error));
+        if (link && !this.isExistLink(link, links)) {
+          links.push(link);
         }
+      } catch (error: unknown) {
+        // Один битый .lnk не должен обнулять весь результат импорта.
+        console.error('[ProteWine] link parse failed:', path, Utils.formatError(error));
       }
     }
 
