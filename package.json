@@ -1,7 +1,7 @@
 {
   "name": "protewine",
   "private": true,
-  "version": "1.0.48",
+  "version": "1.0.49",
   "description": "Portable Windows application with Wine technology.",
   "license": "MIT",
   "type": "module",
