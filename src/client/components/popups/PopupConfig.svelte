@@ -239,6 +239,7 @@
           type={StickerType.ITEM}
           dimInactive={is_select_list}
           hideFooterInactive={is_select_list}
+          hideValue={is_select_list}
           style="opacity: {data.length > 0 ? 1 : 0};"
         />
 

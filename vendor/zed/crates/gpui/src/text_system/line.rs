@@ -344,6 +344,42 @@ impl WrappedLine {
     }
 }
 
+/// Границы строки для слоя отрисовки (`paint_layer`) — по нарисованным глифам,
+/// а не по левому краю текстового блока.
+///
+/// `z-order` в GPUI назначает пространственное дерево: порядок слоя — это
+/// максимум порядков пересекающихся с ним ранее нарисованных примитивов + 1.
+/// При выравнивании по центру/правому краю глифы сдвинуты внутри `align_width`
+/// (и могут выходить за него), поэтому слой, посчитанный от `origin` с шириной
+/// `layout.width`, не пересекается с реально перекрывающими его элементами:
+/// позже нарисованная панель может получить меньший порядок и оказаться под
+/// текстом. Границы считаем по выровненному диапазону, консервативно расширяя
+/// его до полной ширины `layout.width` на случай нескольких строк/переноса.
+fn painted_line_bounds(
+    origin: Point<Pixels>,
+    layout: &LineLayout,
+    line_height: Pixels,
+    align: &TextAlign,
+    align_width: Pixels,
+    line_count: usize,
+) -> Bounds<Pixels> {
+    let (left, right): (Pixels, Pixels) = match align {
+        TextAlign::Left => (origin.x, origin.x + layout.width),
+        TextAlign::Center => (
+            origin.x + (align_width - layout.width).half(),
+            origin.x + (align_width + layout.width).half(),
+        ),
+        TextAlign::Right => (
+            origin.x + align_width - layout.width,
+            origin.x + align_width,
+        ),
+    };
+    Bounds::new(
+        point(left, origin.y),
+        size(right - left, line_height * line_count as f32),
+    )
+}
+
 fn paint_line(
     origin: Point<Pixels>,
     layout: &LineLayout,
@@ -355,6 +391,7 @@ fn paint_line(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {
+    let align_width = align_width.unwrap_or(layout.width);
     // Область клипа расширяется на запас размытия `text-shadow`, иначе
     // ореол обрезался бы по высоте строки.
     let shadows = window.text_style().text_shadows;
@@ -370,12 +407,13 @@ fn paint_line(
         })
         .fold(0.0_f32, f32::max)
         .ceil();
-    let text_bounds = Bounds::new(
+    let text_bounds = painted_line_bounds(
         origin,
-        size(
-            layout.width,
-            line_height * (wrap_boundaries.len() as f32 + 1.),
-        ),
+        layout,
+        line_height,
+        &align,
+        align_width,
+        wrap_boundaries.len() + 1,
     );
     let line_bounds = text_bounds.dilate(px(shadow_pad));
 
@@ -392,7 +430,7 @@ fn paint_line(
                 layout,
                 line_height,
                 &align,
-                align_width.unwrap_or(layout.width),
+                align_width,
                 wrap_boundaries,
                 &shadows,
                 window,
@@ -415,7 +453,7 @@ fn paint_line(
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
-                align_width.unwrap_or(layout.width),
+                align_width,
                 px(0.0),
                 &align,
                 layout,
@@ -474,7 +512,7 @@ fn paint_line(
 
                     glyph_origin.x = aligned_origin_x(
                         origin,
-                        align_width.unwrap_or(layout.width),
+                        align_width,
                         glyph.position.x,
                         &align,
                         layout,
@@ -966,12 +1004,14 @@ fn paint_line_background(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {
-    let line_bounds = Bounds::new(
+    let align_width = align_width.unwrap_or(layout.width);
+    let line_bounds = painted_line_bounds(
         origin,
-        size(
-            layout.width,
-            line_height * (wrap_boundaries.len() as f32 + 1.),
-        ),
+        layout,
+        line_height,
+        &align,
+        align_width,
+        wrap_boundaries.len() + 1,
     );
     window.paint_layer(line_bounds, |window| {
         let mut decoration_runs = decoration_runs.iter();
@@ -982,7 +1022,7 @@ fn paint_line_background(
         let mut glyph_origin = point(
             aligned_origin_x(
                 origin,
-                align_width.unwrap_or(layout.width),
+                align_width,
                 px(0.0),
                 &align,
                 layout,
@@ -1022,7 +1062,7 @@ fn paint_line_background(
 
                     glyph_origin.x = aligned_origin_x(
                         origin,
-                        align_width.unwrap_or(layout.width),
+                        align_width,
                         glyph.position.x,
                         &align,
                         layout,
@@ -1420,6 +1460,116 @@ mod tests {
             transform,
             1.0
         ));
+    }
+
+    #[test]
+    fn painted_line_bounds_follow_text_alignment() {
+        let layout = make_shaped_line("abc", &[(0, 0.0), (1, 12.0), (2, 24.0)], 36.0, &[]);
+        let origin = point(px(10.0), px(5.0));
+
+        let left = painted_line_bounds(
+            origin,
+            &layout.layout,
+            px(20.0),
+            &TextAlign::Left,
+            px(300.0),
+            1,
+        );
+        assert_eq!(left.origin, point(px(10.0), px(5.0)));
+        assert_eq!(left.size, size(px(36.0), px(20.0)));
+
+        let center = painted_line_bounds(
+            origin,
+            &layout.layout,
+            px(20.0),
+            &TextAlign::Center,
+            px(300.0),
+            1,
+        );
+        assert_eq!(center.origin, point(px(142.0), px(5.0)));
+        assert_eq!(center.size, size(px(36.0), px(20.0)));
+
+        let right = painted_line_bounds(
+            origin,
+            &layout.layout,
+            px(20.0),
+            &TextAlign::Right,
+            px(300.0),
+            1,
+        );
+        assert_eq!(right.origin, point(px(274.0), px(5.0)));
+        assert_eq!(right.size, size(px(36.0), px(20.0)));
+
+        // Правый край слоя совпадает с правым краем текстового блока:
+        // перекрывающая его позже панель обязана получить больший порядок.
+        let sidebar = Bounds::new(point(px(280.0), px(0.0)), size(px(20.0), px(30.0)));
+        assert!(right.intersects(&sidebar));
+    }
+
+    #[test]
+    fn right_aligned_text_keeps_overlapping_panel_above_it() {
+        use crate::scene::{Quad, Scene};
+        use crate::ContentMask;
+
+        let scale = |bounds: Bounds<Pixels>| Bounds {
+            origin: point(
+                ScaledPixels(bounds.origin.x.0),
+                ScaledPixels(bounds.origin.y.0),
+            ),
+            size: size(
+                ScaledPixels(bounds.size.width.0),
+                ScaledPixels(bounds.size.height.0),
+            ),
+        };
+        let insert_quad = |scene: &mut Scene, bounds: Bounds<ScaledPixels>| {
+            scene.insert_primitive(Quad {
+                bounds,
+                content_mask: ContentMask { bounds },
+                ..Default::default()
+            });
+        };
+
+        // Слой правого текста в поле шириной 300 px: глифы нарисованы у
+        // правого края (x 1064..1124), а не у левого (x 824..884).
+        let layout = make_shaped_line("abc", &[(0, 0.0), (1, 12.0), (2, 24.0)], 60.0, &[]);
+        let text = painted_line_bounds(
+            point(px(824.0), px(326.0)),
+            &layout.layout,
+            px(27.0),
+            &TextAlign::Right,
+            px(300.0),
+            1,
+        );
+        assert_eq!(text.origin.x, px(1064.0));
+        assert_eq!(text.size.width, px(60.0));
+
+        let mut scene = Scene::default();
+        let full = Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(720.0)));
+        scene.push_layer(scale(full));
+        scene.pop_layer();
+
+        // Скрытое меню под попапом: несколько вложенных слоёв в левой части
+        // поля текста поднимают порядок будущего слоя текста.
+        let hidden = Bounds::new(point(px(820.0), px(320.0)), size(px(70.0), px(30.0)));
+        for _ in 0..5 {
+            scene.push_layer(scale(hidden));
+        }
+        for _ in 0..5 {
+            scene.pop_layer();
+        }
+
+        scene.push_layer(scale(text));
+        insert_quad(&mut scene, scale(text));
+        scene.pop_layer();
+
+        // Выехавшая позже боковая панель перекрывает правый край текста.
+        let panel = Bounds::new(point(px(980.0), px(0.0)), size(px(300.0), px(720.0)));
+        scene.push_layer(scale(panel));
+        insert_quad(&mut scene, scale(panel));
+        scene.pop_layer();
+
+        scene.finish();
+        assert!(scene.quads[1].order > scene.quads[0].order);
     }
 
     #[test]
