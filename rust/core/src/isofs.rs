@@ -14,6 +14,7 @@ use encoding_rs::UTF_16BE;
 use flate2::read::ZlibDecoder;
 
 use crate::disk_image::DiskImage;
+use crate::udfs::{self, UdfData, UdfVolume};
 
 const ISO_BLOCK_SIZE: u64 = 2048;
 const ISO_STANDARD_ID: &[u8; 5] = b"CD001";
@@ -62,6 +63,8 @@ pub struct IsoNode {
     pub dir_size: u64,
     pub zisofs: Option<ZisofsMeta>,
     pub symlink: Option<Vec<u8>>,
+    /// Экстенты и логическая длина для узлов UDF-образа.
+    pub(crate) udf: Option<UdfData>,
 }
 
 #[derive(Debug, Clone)]
@@ -126,8 +129,13 @@ struct IsoFsState {
     loaded: HashSet<u64>,
 }
 
+enum VolumeBackend {
+    Iso9660(IsoVolume),
+    Udf(UdfVolume),
+}
+
 pub struct IsoFs {
-    volume: IsoVolume,
+    volume: VolumeBackend,
     state: Mutex<IsoFsState>,
 }
 
@@ -214,7 +222,7 @@ fn joliet_level_of(descriptor: &[u8]) -> i32 {
     }
 }
 
-fn civil_to_unix(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
+pub(crate) fn civil_to_unix(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64) -> i64 {
     let adjusted_year = year - i64::from(month <= 2);
     let era = if adjusted_year >= 0 {
         adjusted_year
@@ -229,7 +237,7 @@ fn civil_to_unix(year: i64, month: i64, day: i64, hour: i64, minute: i64, second
     days * 86400 + hour * 3600 + minute * 60 + second
 }
 
-fn unix_to_system_time(seconds: i64) -> SystemTime {
+pub(crate) fn unix_to_system_time(seconds: i64) -> SystemTime {
     if seconds >= 0 {
         UNIX_EPOCH + Duration::from_secs(seconds as u64)
     } else {
@@ -276,8 +284,7 @@ fn parse_iso_stamp(stamp: &[u8]) -> SystemTime {
 }
 
 impl IsoVolume {
-    fn open(path: &str) -> Result<Self> {
-        let image = DiskImage::open(path)?;
+    fn from_image(image: DiskImage) -> Result<Self> {
         let mut primary: Option<Vec<u8>> = None;
         let mut selected: Option<Vec<u8>> = None;
         let mut selected_joliet = 0i32;
@@ -729,6 +736,7 @@ impl IsoVolume {
             dir_size: self.root.size,
             zisofs: None,
             symlink: None,
+            udf: None,
         }
     }
 
@@ -791,6 +799,7 @@ impl IsoVolume {
                     dir_size,
                     zisofs,
                     symlink,
+                    udf: None,
                 },
             ));
         }
@@ -936,9 +945,30 @@ fn detect_root_susp(image: &DiskImage, root: &RawRecord) -> Result<(bool, usize)
     }
 }
 
+impl VolumeBackend {
+    fn root_node(&self) -> IsoNode {
+        match self {
+            Self::Iso9660(volume) => volume.root_node(),
+            Self::Udf(volume) => volume.root_node(),
+        }
+    }
+
+    fn read_directory(&self, node: &IsoNode) -> Result<Vec<(Vec<u8>, IsoNode)>> {
+        match self {
+            Self::Iso9660(volume) => volume.read_directory(node),
+            Self::Udf(volume) => volume.read_directory(node),
+        }
+    }
+}
+
 impl IsoFs {
     pub fn open(path: &str) -> Result<Self> {
-        let volume = IsoVolume::open(path)?;
+        let image = DiskImage::open(path)?;
+        let volume = if udfs::has_udf_vrs(&image) {
+            VolumeBackend::Udf(UdfVolume::open(image)?)
+        } else {
+            VolumeBackend::Iso9660(IsoVolume::from_image(image)?)
+        };
         let root = volume.root_node();
         let mut names = HashMap::new();
         names.insert((1u64, Vec::new()), 1u64);
@@ -1053,10 +1083,12 @@ impl IsoFs {
         if node.kind != NodeKind::File {
             bail!("isofs: inode {ino} is not a file");
         }
-        if let Some(meta) = &node.zisofs {
-            self.volume.read_zisofs_file(&node, meta, offset, size)
-        } else {
-            self.volume.read_plain_file(&node, offset, size)
+        match &self.volume {
+            VolumeBackend::Iso9660(volume) => match &node.zisofs {
+                Some(meta) => volume.read_zisofs_file(&node, meta, offset, size),
+                None => volume.read_plain_file(&node, offset, size),
+            },
+            VolumeBackend::Udf(volume) => volume.read_file(&node, offset, size),
         }
     }
 

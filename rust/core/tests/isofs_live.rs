@@ -1,6 +1,11 @@
 //! Живые проверки чтения реальных образов (путь задаётся переменными окружения).
 
 use protewine_core::isofs::IsoFs;
+use sha2::{Digest, Sha256};
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 fn env_path(name: &str) -> Option<String> {
     std::env::var(name).ok()
@@ -235,4 +240,132 @@ fn mounts_generated_iso_with_fuse_and_symlink() {
     assert_eq!(big, "abcdefghij".repeat(20_000).into_bytes());
     protewine_core::fuse_iso::unmount_image(&mount_str).expect("unmount generated iso");
     let _ = std::fs::remove_dir_all(&mountpoint);
+}
+
+#[test]
+#[ignore]
+fn reads_udf_iso_image() {
+    let Some(iso) = env_path("PROTEWINE_UDF_ISO") else {
+        return;
+    };
+    let fs = IsoFs::open(&iso).expect("open udf iso");
+    let root = list(&fs, 1, "");
+    eprintln!("UDF root: {root:?}");
+    for expected in ["Crack", "autorun.inf", "setup-1.bin", "setup-2.bin", "setup.exe"] {
+        assert!(root.iter().any(|name| name == expected), "missing {expected}: {root:?}");
+    }
+
+    let crack = fs.lookup(1, b"Crack").unwrap().expect("Crack dir");
+    assert_eq!(crack.kind, protewine_core::isofs::NodeKind::Directory);
+    let mut ino = crack.ino;
+    for name in [
+        "Engine",
+        "Binaries",
+        "ThirdParty",
+        "Steamworks",
+        "Steamv132",
+        "Win32",
+    ] {
+        let dir = fs
+            .lookup(ino, name.as_bytes())
+            .unwrap_or_else(|error| panic!("lookup {name}: {error:#}"))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(dir.kind, protewine_core::isofs::NodeKind::Directory);
+        ino = dir.ino;
+    }
+    let nested = list(&fs, ino, "");
+    eprintln!("UDF Win32: {nested:?}");
+    assert!(nested.iter().any(|name| name == "steam_api.dll"));
+    assert!(nested.iter().any(|name| name == "steam_api.ini"));
+
+    let setup = fs.lookup(1, b"setup.exe").unwrap().expect("setup.exe");
+    assert_eq!(setup.kind, protewine_core::isofs::NodeKind::File);
+    assert_eq!(setup.size, 813_443);
+    let full = fs.read_file(setup.ino, 0, 813_443).unwrap();
+    assert_eq!(full.len(), 813_443);
+    assert_eq!(&full[..2], b"MZ");
+    assert_eq!(
+        sha256_hex(&full),
+        "6d23559c77a6d96fca9190bb57e1a981977cf90124c76d62a468b58ecb423f8c"
+    );
+    assert_eq!(fs.read_file(setup.ino, setup.size, 64).unwrap(), b"");
+    let tail = fs.read_file(setup.ino, setup.size - 16, 64).unwrap();
+    assert_eq!(tail, &full[813_443 - 16..]);
+
+    let big = fs.lookup(1, b"setup-2.bin").unwrap().expect("setup-2.bin");
+    assert_eq!(big.size, 783_188_691);
+    let part = fs.read_file(big.ino, 783_188_691 - 32, 64).unwrap();
+    assert_eq!(part.len(), 32);
+    let middle = fs.read_file(big.ino, 400_000_000, 4096).unwrap();
+    assert_eq!(middle.len(), 4096);
+}
+
+#[test]
+#[ignore]
+fn mounts_udf_iso_image_with_fuse() {
+    let Some(iso) = env_path("PROTEWINE_UDF_ISO") else {
+        return;
+    };
+    let mountpoint = std::env::temp_dir().join(format!("protewine-udf-fuse-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&mountpoint);
+    std::fs::create_dir_all(&mountpoint).unwrap();
+    let mount_str = mountpoint.to_string_lossy().into_owned();
+
+    protewine_core::fuse_iso::mount_image(&iso, &mount_str).expect("mount udf iso");
+    let entries: Vec<String> = std::fs::read_dir(&mountpoint)
+        .expect("readdir mounted udf")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    eprintln!("UDF mounted entries: {entries:?}");
+    assert!(entries.iter().any(|name| name == "setup.exe"));
+    assert!(entries.iter().any(|name| name == "Crack"));
+
+    let source = IsoFs::open(&iso).expect("open udf");
+    let setup_node = source.lookup(1, b"setup.exe").expect("lookup setup.exe").expect("setup.exe");
+    let expected = source
+        .read_file(setup_node.ino, 0, 813_443)
+        .expect("read setup.exe via isofs");
+    let setup = std::fs::read(mountpoint.join("setup.exe")).expect("read setup.exe via fuse");
+    assert_eq!(setup.len(), 813_443);
+    assert_eq!(setup, expected);
+    assert_eq!(&setup[..2], b"MZ");
+
+    let dll_path = mountpoint.join(
+        "Crack/Engine/Binaries/ThirdParty/Steamworks/Steamv132/Win32/steam_api.dll",
+    );
+    let meta = std::fs::metadata(&dll_path).expect("stat nested dll");
+    assert_eq!(meta.len(), 1_337_348);
+    let dll = std::fs::read(&dll_path).expect("read nested dll via fuse");
+    assert_eq!(&dll[..2], b"MZ");
+    assert_eq!(dll.len(), 1_337_348);
+
+    protewine_core::fuse_iso::unmount_image(&mount_str).expect("unmount udf iso");
+    let _ = std::fs::remove_dir_all(&mountpoint);
+}
+
+#[test]
+#[ignore]
+fn reads_generated_udf_iso() {
+    let Some(iso) = env_path("PROTEWINE_UDF_TEST_ISO") else {
+        return;
+    };
+    let fs = IsoFs::open(&iso).expect("open generated udf");
+    let root = list(&fs, 1, "");
+    eprintln!("generated UDF root: {root:?}");
+    assert!(root.iter().any(|name| name == "a.txt"));
+    assert!(root.iter().any(|name| name == "sub"));
+    assert!(root.iter().any(|name| name == "Привет мир.txt"));
+
+    let a = fs.lookup(1, b"a.txt").unwrap().expect("a.txt");
+    assert_eq!(fs.read_file(a.ino, 0, 100).unwrap(), b"hello\n");
+    let cyrillic = fs.lookup(1, "Привет мир.txt".as_bytes()).unwrap().expect("cyrillic");
+    assert_eq!(fs.read_file(cyrillic.ino, 0, 100).unwrap(), b"russian\n");
+    let link = fs.lookup(1, b"link.txt").unwrap().expect("link.txt");
+    assert_eq!(link.kind, protewine_core::isofs::NodeKind::Symlink);
+    assert_eq!(fs.readlink(link.ino).unwrap(), b"a.txt");
+    let sub = fs.lookup(1, b"sub").unwrap().expect("sub");
+    assert_eq!(sub.kind, protewine_core::isofs::NodeKind::Directory);
+    let b = fs.lookup(sub.ino, b"b.txt").unwrap().expect("sub/b.txt");
+    assert_eq!(fs.read_file(b.ino, 0, 100).unwrap(), b"world\n");
 }

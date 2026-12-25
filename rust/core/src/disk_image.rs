@@ -99,7 +99,14 @@ impl DiskImage {
         }
 
         let details = if errors.is_empty() { String::new() } else { format!(" ({})", errors.join("; ")) };
-        bail!("CUE {}: подходящая data-дорожка с ISO9660 не найдена{details}", path.display())
+        bail!("CUE {}: подходящая data-дорожка с ISO9660/UDF не найдена{details}", path.display())
+    }
+
+    /// Количество логических секторов образа (данные без pregap/заголовков).
+    pub fn logical_sector_count(&self) -> u64 {
+        let payload = self.len.saturating_sub(self.layout.base_offset);
+        let stride = self.layout.stride;
+        if stride == 0 { 0 } else { payload / stride }
     }
 
     /// Прочитать пользовательские данные сектора `sector` как блок 2048 байт.
@@ -176,10 +183,41 @@ fn format_name(layout: &SectorLayout) -> &'static str {
     }
 }
 
+/// Первый сектор Volume Recognition Sequence (общий для CD001 и UDF).
+pub(crate) const UDF_VSD_START: u64 = 16;
+/// Максимум секторов, просматриваемых в Volume Recognition Sequence.
+pub(crate) const UDF_VSD_MAX_SECTORS: u64 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UdfVsdKind {
+    Beginning,
+    Nsr,
+    Terminating,
+    Other,
+    Unknown,
+}
+
+/// Классифицировать Volume Structure Descriptor по первым байтам сектора.
+pub(crate) fn udf_vsd_kind(block: &[u8]) -> UdfVsdKind {
+    let Some(header) = block.get(0..7) else {
+        return UdfVsdKind::Unknown;
+    };
+    if header[0] != 0 || header[6] != 1 {
+        return UdfVsdKind::Unknown;
+    }
+    match &header[1..6] {
+        b"BEA01" => UdfVsdKind::Beginning,
+        b"NSR02" | b"NSR03" => UdfVsdKind::Nsr,
+        b"TEA01" => UdfVsdKind::Terminating,
+        b"BOOT2" | b"CD001" | b"CDW02" => UdfVsdKind::Other,
+        _ => UdfVsdKind::Unknown,
+    }
+}
+
 /// Проверить не только CD001 в 16-м секторе, но и всю цепочку volume
 /// descriptors до терминатора (тип 255). Это отсекает ложные совпадения
 /// при восстановлении base_offset с неверным шагом сектора.
-fn has_valid_descriptors(file: &File, len: u64, layout: &SectorLayout) -> bool {
+fn has_iso9660_descriptors(file: &File, len: u64, layout: &SectorLayout) -> bool {
     let mut saw_end = false;
     for index in 16u64..64 {
         let Some(offset) = layout.file_offset(index) else {
@@ -204,6 +242,51 @@ fn has_valid_descriptors(file: &File, len: u64, layout: &SectorLayout) -> bool {
         }
     }
     saw_end
+}
+
+/// Volume Recognition Sequence чистого UDF-образа: BEA01, NSR02/NSR03,
+/// TEA01 (без ISO9660-бриджа CD001).
+fn has_udf_descriptors(file: &File, len: u64, layout: &SectorLayout) -> bool {
+    let mut saw_bea = false;
+    let mut saw_nsr = false;
+    for index in UDF_VSD_START..UDF_VSD_START + UDF_VSD_MAX_SECTORS {
+        let Some(offset) = layout.file_offset(index) else {
+            return false;
+        };
+        if offset + 8 > len {
+            return false;
+        }
+        let mut buffer = [0u8; 8];
+        if file.read_exact_at(&mut buffer, offset).is_err() {
+            return false;
+        }
+        match udf_vsd_kind(&buffer) {
+            UdfVsdKind::Beginning => {
+                if saw_bea {
+                    break;
+                }
+                saw_bea = true;
+            }
+            UdfVsdKind::Nsr => {
+                if !saw_bea {
+                    break;
+                }
+                saw_nsr = true;
+            }
+            UdfVsdKind::Terminating => return saw_bea && saw_nsr,
+            UdfVsdKind::Other => {
+                if !saw_bea {
+                    break;
+                }
+            }
+            UdfVsdKind::Unknown => break,
+        }
+    }
+    false
+}
+
+fn has_valid_descriptors(file: &File, len: u64, layout: &SectorLayout) -> bool {
+    has_iso9660_descriptors(file, len, layout) || has_udf_descriptors(file, len, layout)
 }
 
 fn candidate_layouts() -> Vec<SectorLayout> {
@@ -231,9 +314,9 @@ fn detect_layout(file: &File, len: u64) -> Result<SectorLayout> {
         }
     }
 
-    // Запасной путь: ищем CD001 в начале файла и восстанавливаем base_offset.
-    // Это находит NRG/CUE/нестандартный pregap, даже если таблица кандидатов
-    // не содержит точного смещения.
+    // Запасной путь: ищем стандартный ID (CD001 или BEA01) в начале файла
+    // и восстанавливаем base_offset. Это находит NRG/CUE/нестандартный
+    // pregap, даже если таблица кандидатов не содержит точного смещения.
     let window_len = len.min(32 * 1024 * 1024) as usize;
     if window_len > 64 {
         let mut window = vec![0u8; window_len];
@@ -248,12 +331,8 @@ fn detect_layout(file: &File, len: u64) -> Result<SectorLayout> {
         window.truncate(read);
 
         let mut search = 0usize;
-        while search + 7 <= window.len() {
-            let Some(found) = window[search..].windows(5).position(|part| part == b"CD001") else {
-                break;
-            };
-            let cd001 = search + found;
-            let type_offset = cd001.checked_sub(1);
+        while let Some(found) = next_volume_marker(&window, search) {
+            let type_offset = found.checked_sub(1);
             if let Some(type_offset) = type_offset {
                 for base in candidate_layouts() {
                     let header_bytes = 16u64
@@ -272,11 +351,24 @@ fn detect_layout(file: &File, len: u64) -> Result<SectorLayout> {
                     }
                 }
             }
-            search = cd001 + 5;
+            search = found + 5;
         }
     }
 
-    bail!("CD001 не найден: формат образа не поддерживается")
+    bail!("CD001/BEA01 не найден: формат образа не поддерживается")
+}
+
+/// Ближайший маркер стандартного ID (CD001 или BEA01) начиная с `start`.
+fn next_volume_marker(window: &[u8], start: usize) -> Option<usize> {
+    let slice = window.get(start..)?;
+    let cd001 = slice.windows(5).position(|part| part == b"CD001").map(|pos| start + pos);
+    let bea01 = slice.windows(5).position(|part| part == b"BEA01").map(|pos| start + pos);
+    match (cd001, bea01) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (Some(left), None) => Some(left),
+        (None, Some(right)) => Some(right),
+        (None, None) => None,
+    }
 }
 
 fn data_offsets_for_stride(stride: u64, preferred: u64) -> Vec<u64> {

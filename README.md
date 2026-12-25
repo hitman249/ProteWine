@@ -101,7 +101,7 @@ After that, the main menu appears. Later launches are much faster and do not nee
 ### Other ways to add games
 
 - **Already have the game folder?** Use **Storage → Add game → Copy / Move / Symlink to existing game folder**, then **Import game link**. `Symlink` is best when you want to keep the game in its original location.
-- **Installing from a disc image?** Use **Install file from disk image**. ProteWine supports `.iso`, `.nrg`, `.mdf`, `.img`, `.bin` and `.cue` images and mounts them with its built-in FUSE filesystem.
+- **Installing from a disc image?** Use **Install file from disk image**. ProteWine supports `.iso`, `.nrg`, `.mdf`, `.img`, `.bin` and `.cue` images and mounts them with its built-in FUSE filesystem; ISO9660 (Rock Ridge, Joliet, zisofs) and UDF images are read directly.
 - **Game creates a Windows shortcut (`.lnk`)?** Use **Import game link**: ProteWine finds shortcuts and executables automatically.
 - **Need Windows components for a game?** Use **Storage → Add game → Winetricks** to install things such as Visual C++ runtimes or other libraries into the Windows environment.
 

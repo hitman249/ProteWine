@@ -326,14 +326,19 @@ runner → prefix. Runtime не зависит от установленного
 - `rust/core` — типизированные `core.fs/path/process/net/archive/image/hash/text/os`,
   `core.snapshot` (обход, дифф, слой) и `core.registry` (импорт стандартных
   `.reg` в файлы реестра Wine и экспорт `regedit /E` прямо из ветвей prefix).
-- `rust/core/src/disk_image.rs`, `isofs.rs`, `fuse_iso.rs` — порт fuseiso
-  20070708 и нативная FUSE-сессия в процессе приложения. `core.iso.mount`
-  читает логические 2048-байтовые сектора из ISO9660, NRG, сырых
-  BIN/IMG/MDF (2352/2336/2448) и CUE/BIN, а `fuse_iso` отдаёт через `fuser`
-  Joliet, Rock Ridge и zisofs. Внешний бинарь `bin/fuseiso` не используется.
-  Встроенный редактор (`src/server/modules/registry.ts`,
-  `PopupRegistry.svelte`) читает ключ через `core.registry.query`,
-  собирает изменение в обычный `.reg` и применяет `core.registry.apply`.
+- `rust/core/src/disk_image.rs`, `isofs.rs`, `udfs.rs`, `fuse_iso.rs` — порт
+  fuseiso 20070708, чтение UDF и нативная FUSE-сессия в процессе приложения.
+  `core.iso.mount` читает логические 2048-байтовые сектора из ISO9660, NRG,
+  сырых BIN/IMG/MDF (2352/2336/2448) и CUE/BIN, а `fuse_iso` отдаёт через
+  `fuser` Joliet, Rock Ridge, zisofs и чистый UDF (OSTA UDF 1.02/ECMA-167:
+  AVDP, PD/LVD, File Set Descriptor, File Identifier с OSTA Compressed
+  Unicode, File/Extended File Entry, short/long/extended/In-ICB allocation
+  descriptors и sparse-экстенты). Выбор ветки идёт по Volume Recognition
+  Sequence (`CD001` или `BEA01/NSR02|NSR03/TEA01`). Внешний бинарь
+  `bin/fuseiso` не используется. Встроенный редактор
+  (`src/server/modules/registry.ts`, `PopupRegistry.svelte`) читает ключ через
+  `core.registry.query`, собирает изменение в обычный `.reg` и применяет
+  `core.registry.apply`.
 - `rust/http-profile` — Chrome-профиль HTTP/HTTPS для `core.net` и GPUI
   `native_http`: браузерный UA, `Sec-CH-UA`/`Sec-Fetch-*`, порядок cipher
   suite/key share групп Chrome, ALPN `http/1.1`, IPv4-first резолвер.

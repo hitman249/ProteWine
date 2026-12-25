@@ -101,7 +101,7 @@ chmod +x start
 ### Другие способы добавить игру
 
 - **Игра уже лежит на диске?** Используйте **Storage → Add game → Copy / Move / Symlink to existing game folder**, затем **Import game link**. Вариант `Symlink` лучше, если вы хотите оставить игру в её исходной папке.
-- **Установка с дискового образа?** Используйте **Install file from disk image**. ProteWine поддерживает образы `.iso`, `.nrg`, `.mdf`, `.img`, `.bin` и `.cue` и монтирует их встроенной FUSE-файловой системой.
+- **Установка с дискового образа?** Используйте **Install file from disk image**. ProteWine поддерживает образы `.iso`, `.nrg`, `.mdf`, `.img`, `.bin` и `.cue` и монтирует их встроенной FUSE-файловой системой; образы ISO9660 (Rock Ridge, Joliet, zisofs) и UDF читаются напрямую.
 - **Игра создаёт ярлык Windows (`.lnk`)?** Используйте **Import game link**: ProteWine сам находит ярлыки и исполняемые файлы.
 - **Игре нужны компоненты Windows?** Используйте **Storage → Add game → Winetricks**, чтобы установить в окружение Windows, например, библиотеки Visual C++ или другие компоненты.
 
