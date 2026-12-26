@@ -664,7 +664,7 @@
         if (PopupNames.DATABASE === item?.popup) {
           formData.setCallback((): Promise<void> => updateLayerCount());
         } else if (PopupNames.WINETRICKS === item.popup) {
-          // Prefix → Winetricks больше не идёт через `GameOperation`: попап
+          // Wine → Winetricks больше не идёт через `GameOperation`: попап
           // выбирает действие по `formData.getOperation()`, и без операции
           // список действий оставался пустым.
           formData.setOperation(GameOperation.WINETRICKS);

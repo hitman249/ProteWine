@@ -323,7 +323,7 @@ export default class Menu extends EventListener {
   };
 
   /**
-   * `Prefix → Wine`: инструменты Wine и условный запуск dgVoodooCpl.exe.
+   * `Prefix → Wine`: инструменты Wine, Winetricks и условный запуск dgVoodooCpl.exe.
    * Пункт dgVoodoo2 появляется только если exe реально есть в prefix, поэтому
    * список собирается асинхронно при каждом открытии/сбросе кэша колонки.
    */
@@ -361,6 +361,13 @@ export default class Menu extends EventListener {
         popup: PopupNames.EXECUTING,
       });
     }
+
+    items.push({
+      id: MenuItemId.WINETRICKS,
+      icon: 'wine',
+      title: 'Winetricks',
+      popup: PopupNames.WINETRICKS,
+    });
 
     return items;
   };
@@ -427,7 +434,6 @@ export default class Menu extends EventListener {
       title: 'Prefix',
       items: (): Promise<MenuItemType[]> => Promise.resolve([
         {id: MenuItemId.WINE, icon: 'wine', title: 'Runner change', description: '', popup: PopupNames.RUNNER},
-        {id: MenuItemId.WINETRICKS, icon: 'wine', title: 'Winetricks', popup: PopupNames.WINETRICKS},
         {
           id: MenuItemId.WINE_TOOLS,
           icon: 'wine',
@@ -503,7 +509,7 @@ export default class Menu extends EventListener {
   /**
    * Колонка корневого меню по `MenuItemId`, а не по позиции: порядок `items`
    * задаётся конструктором, и обращение по индексу ломается при добавлении
-   * нового пункта (например, Winetricks в Prefix).
+   * нового пункта (например, Winetricks в Wine).
    */
   public getColumn(id: MenuItemId): MenuItem | undefined {
     return this.items.find((item: MenuItem): boolean => id === item.id);
