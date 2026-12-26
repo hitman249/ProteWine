@@ -1,3 +1,4 @@
+import _ from 'lodash';
 import type System from '../system';
 import type FileSystem from '../file-system';
 import type Command from '../command';
@@ -51,6 +52,15 @@ export type PathsType = {
   iso: string,
   install: string,
   games: string,
+}
+
+/**
+ * Дополнительные параметры `getCmd()`. `pluginLaunchFileHost` нужен Steam-скрипту:
+ * у каждого ярлыка свой UTF-16 файл с командой, иначе общий файл перезаписал бы
+ * аргументы соседних игр.
+ */
+export type KernelGetCmdOptions = {
+  pluginLaunchFileHost?: string,
 }
 
 export default abstract class AbstractKernel extends EventListener {
@@ -225,6 +235,49 @@ export default abstract class AbstractKernel extends EventListener {
   public abstract run(cmd: string): Promise<WatchProcess>;
 
   public abstract getUserName(): Promise<string>;
+
+  /**
+   * Путь запуска `dgVoodooCpl.exe`, если файл лежит в prefix: в C:\,
+   * `windows/system32` или `windows/syswow64`, в `ProgramData/dgVoodoo2`
+   * (установка плагина) либо в самом каталоге prefix. Возвращает готовую
+   * Windows-команду для Wine/Proton; `undefined` — файла нет.
+   */
+  public async findDgVoodooCpl(): Promise<string | undefined> {
+    const prefixDir: string = await this.getPrefixDir();
+    const driveC: string = await this.getDriveCDir();
+    const system64: string = await this.getSystem64Dir();
+    const system32: string = await this.getSystem32Dir();
+    const candidates: Array<{host: string, command: string}> = [
+      {host: `${system64}/dgVoodooCpl.exe`, command: '"C:\\windows\\system32\\dgVoodooCpl.exe"'},
+      {host: `${system32}/dgVoodooCpl.exe`, command: '"C:\\windows\\syswow64\\dgVoodooCpl.exe"'},
+      {host: `${driveC}/dgVoodooCpl.exe`, command: '"C:\\dgVoodooCpl.exe"'},
+      {
+        host: `${driveC}/ProgramData/dgVoodoo2/dgVoodooCpl.exe`,
+        command: '"C:\\ProgramData\\dgVoodoo2\\dgVoodooCpl.exe"',
+      },
+    ];
+
+    // Если пользователь положил exe прямо в каталог prefix (не в drive_c),
+    // запускаем его через Z:, который в Wine указывает на корень контейнера.
+    if (_.startsWith(prefixDir, '/')) {
+      candidates.push({
+        host: `${prefixDir}/dgVoodooCpl.exe`,
+        command: `"Z:${prefixDir.replace(/\//g, '\\')}\\dgVoodooCpl.exe"`,
+      });
+    }
+
+    for (const candidate of candidates) {
+      if (await this.fs.isFile(candidate.host)) {
+        return candidate.command;
+      }
+    }
+
+    return undefined;
+  }
+
+  public async hasDgVoodooCpl(): Promise<boolean> {
+    return undefined !== await this.findDgVoodooCpl();
+  }
 
   public async getPrefixDir(): Promise<string> {
     const prefixDir: string = await this.appFolders.getPrefixDir();

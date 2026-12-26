@@ -20,6 +20,7 @@ export enum MenuItemId {
   EXIT = 'exit',
   PREFIX = 'prefix',
   WINE = 'wine',
+  WINE_TOOLS = 'wine-tools',
   WINETRICKS = 'winetricks',
   LAYERS = 'layers',
   UPDATES = 'updates',
@@ -30,6 +31,7 @@ export enum MenuItemId {
   CONFIG = 'config',
   REGISTRY = 'registry',
   GAMEPAD = 'gamepad',
+  DGVOODOO2 = 'dgvoodoo2',
   RESET = 'reset',
   LAYERS_LIST = 'layers-list',
   LAYERS_ADD = 'layers-add',
@@ -320,6 +322,49 @@ export default class Menu extends EventListener {
     return client.getApi().getFps().getSettings();
   };
 
+  /**
+   * `Prefix → Wine`: инструменты Wine и условный запуск dgVoodooCpl.exe.
+   * Пункт dgVoodoo2 появляется только если exe реально есть в prefix, поэтому
+   * список собирается асинхронно при каждом открытии/сбросе кэша колонки.
+   */
+  private readonly fetchWine: () => Promise<MenuItemType[]> = async (): Promise<MenuItemType[]> => {
+    const items: MenuItemType[] = [
+      {
+        id: MenuItemId.CONFIG,
+        icon: 'config',
+        title: 'Config',
+        description: 'Open the Wine configuration editor',
+        popup: PopupNames.EXECUTING,
+      },
+      {
+        id: MenuItemId.REGISTRY,
+        icon: 'registry',
+        title: 'Registry',
+        description: 'Edit the Wine registry',
+        popup: PopupNames.REGISTRY,
+      },
+      {
+        id: MenuItemId.GAMEPAD,
+        icon: 'gamepad',
+        title: 'Gamepad',
+        description: 'Open the Wine gamepad configuration',
+        popup: PopupNames.EXECUTING,
+      },
+    ];
+
+    if (await client.getApi().getKernel().hasDgVoodoo2()) {
+      items.push({
+        id: MenuItemId.DGVOODOO2,
+        icon: 'wine',
+        title: 'dgVoodoo2',
+        description: 'Open the dgVoodoo2 control panel',
+        popup: PopupNames.EXECUTING,
+      });
+    }
+
+    return items;
+  };
+
   private readonly fetchUpdates: () => Promise<MenuItemType[]> = async (): Promise<MenuItemType[]> => {
     return client.getApi().getUpdate().getList();
   };
@@ -383,12 +428,16 @@ export default class Menu extends EventListener {
       items: (): Promise<MenuItemType[]> => Promise.resolve([
         {id: MenuItemId.WINE, icon: 'wine', title: 'Runner change', description: '', popup: PopupNames.RUNNER},
         {id: MenuItemId.WINETRICKS, icon: 'wine', title: 'Winetricks', popup: PopupNames.WINETRICKS},
+        {
+          id: MenuItemId.WINE_TOOLS,
+          icon: 'wine',
+          title: 'Wine',
+          description: 'Wine configuration and tools',
+          items: this.fetchWine,
+        },
         {id: MenuItemId.PLUGINS, icon: 'settings', title: 'Plugins', items: this.fetchPlugins},
         {id: MenuItemId.SETTINGS, icon: 'settings', title: 'Settings', items: this.fetchSettings},
         {id: MenuItemId.FPS_SETTINGS, icon: 'video', title: 'FPS Settings', items: this.fetchFpsSettings},
-        {id: MenuItemId.CONFIG, icon: 'config', title: 'Config', popup: PopupNames.EXECUTING},
-        {id: MenuItemId.REGISTRY, icon: 'registry', title: 'Registry', popup: PopupNames.REGISTRY},
-        {id: MenuItemId.GAMEPAD, icon: 'gamepad', title: 'Gamepad', popup: PopupNames.EXECUTING},
         {
           id: MenuItemId.RESET,
           icon: 'reset',
@@ -492,6 +541,11 @@ export default class Menu extends EventListener {
 
   public clearPrefixPlugins(): void {
     this.clearChildren(this.getColumn(MenuItemId.PREFIX), [MenuItemId.PLUGINS, MenuItemId.SETTINGS]);
+  }
+
+  /** Сброс кэша `Prefix → Wine` после установки/выключения dgVoodoo2. */
+  public clearPrefixWine(): void {
+    this.clearChildren(this.getColumn(MenuItemId.PREFIX), [MenuItemId.WINE_TOOLS]);
   }
 
   /** Сброс кэша раздела `Prefix → FPS Settings` после смены его значения. */

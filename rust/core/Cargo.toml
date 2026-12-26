@@ -25,6 +25,8 @@ flate2 = "1"
 bzip2 = "0.6"
 zstd = "0.13"
 xz2 = "0.1"
+# Нативная распаковка 7z для OptiScaler: на портативной сборке нет внешнего 7z.
+sevenz-rust2 = { version = "0.30.0", default-features = false, features = ["util"] }
 ureq = { version = "2", default-features = false, features = ["tls", "socks-proxy"] }
 # Chrome-профиль транспорта: User-Agent, заголовки, TLS-рукопожатие, IPv4-first.
 http-profile = { path = "../http-profile" }

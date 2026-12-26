@@ -92,6 +92,16 @@ export default abstract class AbstractPlugin extends AbstractModule {
 
   public abstract getRegistry(): Promise<string[]>;
 
+  /**
+   * Привести состояние плагина к настройке после пропуска установки. Нужен
+   * плагинам, которые перекрывают системные DLL: при выключении они
+   * возвращают исходные файлы, а при повторном включении устанавливаются
+   * заново. Для обычных плагинов это no-op.
+   */
+  public async syncState(): Promise<void> {
+    return;
+  }
+
   public getType(): PluginType['type'] {
     return this.type;
   }

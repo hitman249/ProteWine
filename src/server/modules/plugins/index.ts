@@ -41,6 +41,9 @@ import Gecko from './gecko';
 import Mono from './mono';
 import Gstreamer from './gstreamer';
 import Nvapi from './nvapi';
+import NvapiMode from './nvapi-mode';
+import OptiScaler from './optiscaler';
+import DgVoodoo2 from './dgvoodoo2';
 import FsrMode from './fsr-mode';
 import FsrStrength from './fsr-strength';
 import FpsMode from './fps-mode';
@@ -82,6 +85,9 @@ export default class Plugins extends AbstractModule {
   private readonly MONO: Mono;
   private readonly GSTREAMER: Gstreamer;
   private readonly NVAPI: Nvapi;
+  private readonly NVAPI_MODE: NvapiMode;
+  private readonly OPTISCALER: OptiScaler;
+  private readonly DGVOODOO2: DgVoodoo2;
   private readonly FSR_MODE: FsrMode;
   private readonly FSR_STRENGTH: FsrStrength;
   private readonly FPS_MODE: FpsMode;
@@ -143,6 +149,9 @@ export default class Plugins extends AbstractModule {
     this.MONO = new Mono(this);
     this.GSTREAMER = new Gstreamer(this);
     this.NVAPI = new Nvapi(this);
+    this.NVAPI_MODE = new NvapiMode(this);
+    this.OPTISCALER = new OptiScaler(this);
+    this.DGVOODOO2 = new DgVoodoo2(this);
     this.FSR_MODE = new FsrMode(this);
     this.FSR_STRENGTH = new FsrStrength(this);
     this.FPS_MODE = new FpsMode(this);
@@ -161,6 +170,9 @@ export default class Plugins extends AbstractModule {
       this.ISSKIN,
       this.MEDIA_FOUNDATION,
       this.CNC_DDRAW,
+      this.NVAPI,
+      this.OPTISCALER,
+      this.DGVOODOO2,
 
       // settings
       this.BACKGROUND,
@@ -185,7 +197,7 @@ export default class Plugins extends AbstractModule {
       this.NTSYNC,
       this.ESYNC,
       this.FSYNC,
-      this.NVAPI,
+      this.NVAPI_MODE,
       this.D3D12,
       this.D3D11,
       this.D3D10,
@@ -251,6 +263,8 @@ export default class Plugins extends AbstractModule {
         await this.installModuleWithLayer(module);
 
         this.unbindEvents(module);
+      } else {
+        await module.syncState();
       }
     }
 

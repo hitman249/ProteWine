@@ -151,7 +151,11 @@ export default class Config extends AbstractModule {
     plugins.setConfig(this);
 
     const env: EnvType = Object.assign({}, await plugins.getEnv(), this.getEnv());
-    const container: string = await kernel.getCmd(this.getCmd(), SessionType.RUN, env);
+    const container: string = await kernel.getCmd(this.getCmd(), SessionType.RUN, env, {
+      // У Steam-ярлыка должен быть свой файл команды: общий prefix-файл
+      // перезаписался бы при следующем сохранении другой игры.
+      pluginLaunchFileHost: `${this.fs.dirname(this.path)}/plugin-launch.txt`,
+    });
 
     const script: string = `#!/usr/bin/env bash
 

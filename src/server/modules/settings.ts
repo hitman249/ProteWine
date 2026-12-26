@@ -66,6 +66,8 @@ export type SettingsType = {
     mf: boolean,
     cncDdraw: boolean,
     dgVoodoo2: boolean,
+    nvapi: boolean,
+    optiscaler: boolean,
     mono: boolean,
     gecko: boolean,
     gstreamer: boolean,
@@ -337,6 +339,21 @@ export default class Settings extends AbstractModule {
     return this.get('plugins.gecko', true) as boolean;
   }
 
+  /** Глобальный плагин DXVK-NVAPI (Prefix → Plugins → NVAPI). */
+  public isNvapiPlugin(): boolean {
+    return this.get('plugins.nvapi', false) as boolean;
+  }
+
+  /** Глобальный плагин OptiScaler (Prefix → Plugins → OptiScaler). */
+  public isOptiScaler(): boolean {
+    return this.get('plugins.optiscaler', false) as boolean;
+  }
+
+  /** Глобальный плагин dgVoodoo2 (Prefix → Plugins → dgVoodoo2). */
+  public isDgVoodoo2(): boolean {
+    return this.get('plugins.dgVoodoo2', false) as boolean;
+  }
+
   public getMouseWarpOverride(): SettingsType['fixes']['mouseWarpOverride'] {
     return this.get('fixes.mouseWarpOverride', 'enable') as any;
   }
@@ -366,6 +383,8 @@ export default class Settings extends AbstractModule {
         mf: false,
         cncDdraw: false,
         dgVoodoo2: false,
+        nvapi: false,
+        optiscaler: false,
         mono: true,
         gecko: true,
         gstreamer: true,

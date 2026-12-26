@@ -1,5 +1,5 @@
-//! Архивы: zip, tar.gz, tar.bz2, tar.xz, tar.zst распаковываются нативно.
-//! rar/7z/exe остаются внешними утилитами — их крейты слишком тяжёлые для бинаря.
+//! Архивы: zip, tar.gz, tar.bz2, tar.xz, tar.zst и 7z распаковываются нативно.
+//! rar/exe остаются внешними утилитами.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -15,7 +15,7 @@ pub fn is_native_archive(path: &str) -> bool {
     matches!(
         extension.as_str(),
         ".zip" | ".jar" | ".tar" | ".tar.gz" | ".tgz" | ".gz" | ".tar.bz2" | ".tbz2" | ".tbz"
-            | ".tar.bz" | ".tar.xz" | ".xz" | ".tar.zst" | ".zst" | ".pol"
+            | ".tar.bz" | ".tar.xz" | ".xz" | ".tar.zst" | ".zst" | ".pol" | ".7z"
     ) || path.to_ascii_lowercase().ends_with(".tar.gz")
 }
 
@@ -28,6 +28,9 @@ pub fn extract(
     std::fs::create_dir_all(dest)?;
     if lower.ends_with(".zip") || lower.ends_with(".jar") {
         return extract_zip(path, dest, progress);
+    }
+    if lower.ends_with(".7z") {
+        return extract_7z(path, dest, progress);
     }
     if lower.ends_with(".tar") {
         let (reader, consumed) = counting_input(BufReader::new(File::open(path)?));
@@ -59,8 +62,68 @@ pub fn extract(
         return extract_tar(decoder, path, dest, consumed, progress);
     }
     Err(anyhow::anyhow!(
-        "archive: {path} needs an external unpacker (rar/7z/exe)"
+        "archive: {path} needs an external unpacker (rar/exe)"
     ))
+}
+
+/// Нативная распаковка 7z. OptiScaler поставляется только в .7z, а в переносимой
+/// сборке ProteWine нет внешнего `7z`: solid-архивы с LZMA2/BCJ2 должен уметь
+/// распаковывать встроенный Rust-core.
+fn extract_7z(
+    path: &str,
+    dest: &str,
+    progress: &mut dyn FnMut(Progress),
+) -> anyhow::Result<()> {
+    use sevenz_rust2::{default_entry_extract_fn, safe_join, ArchiveReader, Password};
+
+    let mut reader = ArchiveReader::open(path, Password::empty())
+        .map_err(|error| anyhow::anyhow!("7z open {path}: {error}"))?;
+    let items_count: u64 = reader.archive().files.len() as u64;
+    let total_bytes: u64 = reader
+        .archive()
+        .files
+        .iter()
+        .map(|entry| entry.size())
+        .sum();
+    let dest_root: PathBuf = PathBuf::from(dest);
+    let mut items_complete = 0u64;
+    let mut bytes = 0u64;
+    let progress_fn = progress;
+
+    reader
+        .for_each_entries(|entry, input| {
+            let target = if entry.is_directory()
+                && (entry.name().is_empty() || entry.name() == "." || entry.name() == "./")
+            {
+                dest_root.clone()
+            } else {
+                safe_join(&dest_root, entry.name())?
+            };
+            let result = default_entry_extract_fn(entry, input, &target)?;
+            let entry_name = entry.name().to_string();
+            let entry_size = entry.size();
+            items_complete += 1;
+            bytes += entry_size;
+
+            let mut payload = Progress::new("extract").with_bytes(total_bytes, bytes.min(total_bytes));
+            payload.items_count = Some(items_count);
+            payload.items_complete = Some(items_complete);
+            payload.path = Some(path.to_string());
+            payload.name = Some(entry_name);
+            progress_fn(payload);
+
+            Ok(result)
+        })
+        .map_err(|error| anyhow::anyhow!("7z extract {path}: {error}"))?;
+
+    let mut payload = Progress::new("extract").with_bytes(total_bytes, total_bytes);
+    payload.success = true;
+    payload.progress = 100.0;
+    payload.path = Some(path.to_string());
+    payload.items_count = Some(items_count);
+    payload.items_complete = Some(items_complete);
+    progress_fn(payload);
+    Ok(())
 }
 
 fn extract_zip(

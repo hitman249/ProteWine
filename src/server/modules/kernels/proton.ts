@@ -1,4 +1,5 @@
-import AbstractKernel, {SessionType} from './abstract-kernel';
+import AbstractKernel, {SessionType, type KernelGetCmdOptions} from './abstract-kernel';
+import {wrapProtonPluginLaunch} from './proton-plugin-launcher';
 import type System from '../system';
 import type WatchProcess from '../../helpers/watch-process';
 import type {App} from '../../app';
@@ -60,12 +61,37 @@ export default class Proton extends AbstractKernel {
     return this.run('getcompatpath ""', SessionType.PROTON, Object.assign({WINEDEBUG: 'fixme-all'}, env));
   }
 
-  public async getCmd(cmd: string = '', session: SessionType = SessionType.RUN, env: {[field: string]: string} = {}): Promise<string> {
+  public async getCmd(
+    cmd: string = '',
+    session: SessionType = SessionType.RUN,
+    env: {[field: string]: string} = {},
+    options: KernelGetCmdOptions = {},
+  ): Promise<string> {
     const proton: string = await this.appFolders.getProtonFile();
     const config: Config = this.app.getGames().getRunningGame();
     const desktop: string = config ? await config.getDesktop() : '';
+    const targetCommand: string = [desktop, this.getLaunchMethod(cmd), cmd]
+      .filter((chunk: string): boolean => chunk.length > 0)
+      .join(' ');
+    let launchTarget: string = targetCommand;
 
-    return await this.container.getCmd(this.envToCmd(`"${proton}" ${session} ${desktop} ${this.getLaunchMethod(cmd)} ${cmd}`, Object.assign({}, this.env.toObject(), env)));
+    // Proton setup_prefix при каждом `run` перезаписывает DXVK/VKD3D/NVAPI и
+    // ddraw в prefix. Если плагины оставили restore-манифесты, запускаем игру
+    // через prefix-only VBS-обёртку, которая возвращает их DLL после setup.
+    if (SessionType.RUN === session) {
+      const wrapped: string | undefined = await wrapProtonPluginLaunch(
+        this.fs,
+        await this.getDriveCDir(),
+        targetCommand,
+        options.pluginLaunchFileHost,
+      );
+
+      if (wrapped) {
+        launchTarget = wrapped;
+      }
+    }
+
+    return await this.container.getCmd(this.envToCmd(`"${proton}" ${session} ${launchTarget}`, Object.assign({}, this.env.toObject(), env)));
   }
 
   public async run(cmd: string = '', session: SessionType = SessionType.RUN, env: {[field: string]: string} = {}): Promise<WatchProcess> {

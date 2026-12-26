@@ -13,13 +13,13 @@ const RELEASES_API: string = 'https://api.github.com/repos';
  * Пустая строка перед заголовком отделяет раздел от предыдущего в общем
  * `registry.reg`.
  */
-const DLL_OVERRIDES_SECTION: string = '\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n';
+export const DLL_OVERRIDES_SECTION: string = '\n[HKEY_CURRENT_USER\\Software\\Wine\\DllOverrides]\n';
 
 /**
  * Ассеты DXVK, Sarek, D7VK и GXVK упакованы в zip или tar. Остальные
  * расширения оставлены на случай, если проект сменит упаковку релиза.
  */
-const RELEASE_ARCHIVE_EXTENSIONS: string[] = ['.zip', '.tar.gz', '.tgz', '.tar.xz', '.tar.zst'];
+const RELEASE_ARCHIVE_EXTENSIONS: string[] = ['.zip', '.tar.gz', '.tgz', '.tar.xz', '.tar.zst', '.7z'];
 
 /** Разрядность каталога внутри релизного архива. */
 export enum DllArchitecture {
@@ -198,6 +198,17 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
     ];
   }
 
+  /**
+   * Раскладка содержимого релиза. Базовый вариант копирует все DLL по
+   * разрядности и зовёт `afterDllCopy`; плагины с нестандартной структурой
+   * архива (OptiScaler, dgVoodoo2) переопределяют шаг целиком.
+   */
+  protected async installRelease(tmpDir: string, release: PluginRelease): Promise<void> {
+    const groups: PluginDllGroup[] = await this.collectDlls(tmpDir);
+    await this.copyDlls(groups);
+    await this.afterDllCopy(tmpDir, release);
+  }
+
   public async install(): Promise<void> {
     // `isInstallRequired()` учитывает принудительную переустановку из Updates.
     if (!await this.isInstallRequired()) {
@@ -214,9 +225,7 @@ export default abstract class GitHubDllPlugin extends AbstractPlugin {
       const tmpDir: string = await this.downloadRelease(release);
 
       try {
-        const groups: PluginDllGroup[] = await this.collectDlls(tmpDir);
-        await this.copyDlls(groups);
-        await this.afterDllCopy(tmpDir, release);
+        await this.installRelease(tmpDir, release);
       } finally {
         await this.fs.rm(tmpDir);
       }

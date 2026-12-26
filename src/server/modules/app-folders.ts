@@ -28,6 +28,7 @@ export default class AppFolders extends AbstractModule {
   private dosboxRuLangFile: string = '/data/configs/russian.txt';
   private vkBasaltConfFile: string = '/data/configs/vkBasalt.conf';
   private mangohudDir: string = '/bin/mangohud';
+  private dxvkNvapiImplicitLayerDir: string = '/bin/dxvk-nvapi/layer';
   private mangohudCacheDir: string = '/data/cache/mangohud';
   private mangohudConfFile: string = '/data/configs/MangoHud.conf';
   private mangohudTestConfFile: string = '/data/cache/MangoHud-test.conf';
@@ -292,6 +293,11 @@ export default class AppFolders extends AbstractModule {
   /** Манифесты implicit-слоя Vulkan, указывающие на переносимые библиотеки. */
   public async getMangohudImplicitLayerDir(): Promise<string> {
     return `${await this.getMangohudDir()}/implicit_layer.d`;
+  }
+
+  /** Каталог Vulkan implicit-слоя DXVK-NVAPI Reflex (плагин NVAPI). */
+  public async getDxvkNvapiImplicitLayerDir(): Promise<string> {
+    return await this.getRootDir() + this.dxvkNvapiImplicitLayerDir;
   }
 
   public async getRunPidFile(): Promise<string> {

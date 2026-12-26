@@ -629,12 +629,14 @@ export default class SteamRuntime {
     const run: string = `"${this.path}/run" -- `;
     const lib64: string = await this.appFolders.getLib64Dir();
     const mangohud: string = await this.appFolders.getMangohudDir();
+    const nvapiLayers: string = await this.appFolders.getDxvkNvapiImplicitLayerDir();
     const hasLib64: boolean = await this.fs.isDirectory(lib64);
     // MangoHud лежит в переносимом `<root>/bin/mangohud`: без монтирования
     // контейнер не увидит его библиотеки и манифесты Vulkan-слоя.
     const hasMangohud: boolean = await this.fs.isDirectory(mangohud);
+    const hasNvapiLayers: boolean = await this.fs.isDirectory(nvapiLayers);
 
-    if (!hasLib64 && !hasMangohud) {
+    if (!hasLib64 && !hasMangohud && !hasNvapiLayers) {
       return `${run}${cmd}`;
     }
 
@@ -644,6 +646,9 @@ export default class SteamRuntime {
     }
     if (hasMangohud) {
       mounted.push(mangohud);
+    }
+    if (hasNvapiLayers) {
+      mounted.push(nvapiLayers);
     }
 
     const existingFilesystems: string = core.env.get(FILESYSTEMS_RO_ENV) ?? '';

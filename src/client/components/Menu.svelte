@@ -659,7 +659,7 @@
       const formData: FormData<MenuItem> = new FormData(item);
 
       if (item?.popup) {
-        const blockExit: boolean = [MenuItemId.CONFIG, MenuItemId.GAMEPAD].some((id: MenuItemId): boolean => id === item.id);
+        const blockExit: boolean = [MenuItemId.CONFIG, MenuItemId.GAMEPAD, MenuItemId.DGVOODOO2].some((id: MenuItemId): boolean => id === item.id);
 
         if (PopupNames.DATABASE === item?.popup) {
           formData.setCallback((): Promise<void> => updateLayerCount());
@@ -683,6 +683,8 @@
           await api.getKernel().config();
         } else if (MenuItemId.GAMEPAD === item.id) {
           await api.getKernel().gamepad();
+        } else if (MenuItemId.DGVOODOO2 === item.id) {
+          await api.getKernel().dgVoodoo2();
         }
 
         return;
@@ -787,6 +789,9 @@
               // Установка могла добавить DXVK/VKD3D/D7VK/GXVK: карточка Info
               // должна показать их версии, а не снимок до установки.
               invalidate_system_info();
+              // Пункт dgVoodoo2 в Prefix → Wine зависит от наличия
+              // dgVoodooCpl.exe в prefix: после установки плагина обновляем кэш.
+              menu.clearPrefixWine();
 
               if (popup.isOpen(PopupNames.EXECUTING)) {
                 popup.back();
@@ -799,6 +804,9 @@
           if (MenuItemId.RESET === item.id) {
             if (value.value) {
               closeSelect();
+              // Prefix пересоздаётся: dgVoodooCpl.exe из старого ProgramData
+              // исчезнет, поэтому кэш Prefix → Wine нельзя оставлять прежним.
+              menu.clearPrefixWine();
               api.getPrefix().refresh().catch((error: unknown): void => {
                 console.error('[ProteWine] prefix refresh failed:', error);
               });

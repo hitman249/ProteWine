@@ -129,7 +129,7 @@ DXVK, VKD3D, D7VK, GXVK и версией Wine/Proton. Данные собира
 `Driver.getOpenGLVersion()` (из `glxinfo`: core profile, при его отсутствии —
 compatibility; на Wayland — `eglinfo`),
 `Driver.getVram()` (`nvidia-smi`, `mem_info_vram_total`, затем `lspci -v`),
-метаданные установленных DXVK/VKD3D/D7VK/GXVK и `Kernels.getRunnerInfo()`.
+метаданные установленных DXVK/VKD3D/D7VK/GXVK/NVAPI/OptiScaler/dgVoodoo2 и `Kernels.getRunnerInfo()`.
 DXVK ставится напрямую из релизов GitHub, а не через winetricks:
 `github-dll-plugin.ts` берёт последний релиз (`/releases/latest`), распаковывает
 архив и копирует DLL из `x32/` в `syswow64`, из `x64/` — в `system32`.
@@ -157,7 +157,28 @@ VKD3D Proton ставится тем же механизмом из релизо
 `WINEDLLOVERRIDES=d3d12=n;d3d12core=n`.
 Плагины D7VK (`WinterSnowfall/d7vk`) и GXVK (`CkNoSFeRaTU/gxvk`) используют
 тот же механизм, версия пишется в метаданные `plugins.d7vk`/`plugins.gxvk`.
-Все четыре плагина наследуют `GitHubDllPlugin.getRegistry()`: DLL-оверрайды
+NVAPI (`jp7677/dxvk-nvapi`), OptiScaler (`optiscaler/OptiScaler`) и
+dgVoodoo2 (`NostalgiaRealm/dgVoodoo-Linux-Fix`, пропатченная под Wine сборка
+`2.87.8-r2`) используют тот же базовый механизм, но ставятся только в prefix:
+NVAPI раскладывает DLL и Vulkan-слой Reflex, включается на AMD/Intel
+`DXVK_ENABLE_NVAPI=1` и `DXVK_NVAPI_ALLOW_OTHER_DRIVERS=1`; OptiScaler кладёт
+библиотеки и AMD FidelityFX/Fakenvapi в `ProgramData/OptiScaler`, сохраняет
+оригинальный `dxgi.dll` как прокси и перекрывает `system32/dxgi.dll`;
+dgVoodoo2 ставит обёртки в `system32`/`syswow64`, CPL и глобальный конфиг в
+prefix, а исходные DLL восстанавливает `syncState()` при выключении плагина.
+Proton при каждом `run` перезаписывает DXVK/VKD3D/NVAPI/draw DLL в
+`setup_prefix()` и `setup_known_dlls()`, поэтому NVAPI, OptiScaler и dgVoodoo2
+после установки сохраняют копии DLL и манифесты `source|destination` в
+`ProgramData/ProteWine/restore/*.txt` (плюс общий `plugin-launch.vbs`).
+У OptiScaler в манифест входит только прокси-DLL: `system32/OptiScaler.ini`
+Proton не трогает, поэтому его правки пользователя не затираются при запуске.
+`Proton.getCmd()` при наличии манифестов запускает команду через
+`wscript.exe` с этой VBS-обёрткой, которая после setup Proton возвращает DLL
+в `system32`/`syswow64` и только потом запускает игру; Steam-ярлык передаёт
+свой файл команды через `KernelGetCmdOptions.pluginLaunchFileHost`, а
+`Wine.getCmd()` обёртку игнорирует. OptiScaler собран только под x86-64 и в
+32-битном prefix (`syswow64` отсутствует) пропускается.
+Базовые плагины DXVK, VKD3D, D7VK и GXVK наследуют `GitHubDllPlugin.getRegistry()`: DLL-оверрайды
 регистрируются в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`, строки
 складываются в `drive_c/registry.reg` и применяются после установки плагинов
 нативно в Rust (`core.registry.apply`, порт импорта regedit): операции
@@ -184,7 +205,7 @@ VKD3D Proton ставится тем же механизмом из релизо
 Windows-программ вне `Storage → Games` и внутреннюю установку плагинов в
 механику сессии Layers. Запуски установщиков `.exe`/`.msi`/`.bat`/`.cmd`
 (`KernelApi.install`), в том числе выбранных из образа диска, winetricks,
-`Prefix → Config` (`winecfg`) и `Prefix → Gamepad` (`control joy.cpl`)
+`Prefix → Wine → Config` (`winecfg`) и `Prefix → Wine → Gamepad` (`control joy.cpl`)
 вызывают `Tasks.kernel(..., {autoLayer: true})`. Внутренняя установка
 плагинов режется на отдельные слои внутри `Plugins.install`:
 `installModuleWithLayer()` оборачивает каждый `module.install()` парой
@@ -547,7 +568,7 @@ HTTPS остаётся сквозным TLS (прокси видит адрес/
 
 - macOS исключён; целевые дистрибутивы — Linux x86_64 (SteamDeck, CachyOS, Kubuntu и др.).
 - Automation-тесты не входят в первую версию.
-- rar/7z/exe-архивы требуют внешних `unrar`/`7z`; zip/tar/tar.gz/tar.bz2/tar.xz/tar.zst/pol
-  распаковываются нативно.
+- rar/exe-архивы требуют внешних `unrar`/`7z`; zip/tar/tar.gz/tar.bz2/tar.xz/tar.zst/7z/pol
+  распаковываются нативно (7z — через `sevenz-rust2` в `rust/core`).
 - Первый запуск скачивает bin-файлы в `<root>/bin`; без установленного wine приложение
   показывает меню, но runner/prefix остаются неинициализированными.

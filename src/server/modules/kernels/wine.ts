@@ -1,4 +1,4 @@
-import AbstractKernel, {KernelEvent, SessionType} from './abstract-kernel';
+import AbstractKernel, {KernelEvent, SessionType, type KernelGetCmdOptions} from './abstract-kernel';
 import type System from '../system';
 import type WatchProcess from '../../helpers/watch-process';
 import type {App} from '../../app';
@@ -66,7 +66,12 @@ export default class Wine extends AbstractKernel {
     return this.run('sc', SessionType.RUN, Object.assign({WINEDEBUG: 'fixme-all'}, env));
   }
 
-  public async getCmd(cmd: string = '', session: SessionType = SessionType.RUN, env: {[field: string]: string} = {}): Promise<string> {
+  public async getCmd(
+    cmd: string = '',
+    session: SessionType = SessionType.RUN,
+    env: {[field: string]: string} = {},
+    _options: KernelGetCmdOptions = {},
+  ): Promise<string> {
     const wineFile: string = await this.getWineFile();
 
     if (!wineFile) {

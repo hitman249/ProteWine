@@ -216,6 +216,20 @@ class KernelApi {
   public async gamepad(): Promise<void> {
     await app.getTasks().kernel('control joy.cpl', KernelOperation.RUN, SessionType.RUN_IN_PREFIX, {}, {autoLayer: true});
   }
+
+  public async hasDgVoodoo2(): Promise<boolean> {
+    return await app.getKernels().getKernel().hasDgVoodooCpl();
+  }
+
+  public async dgVoodoo2(): Promise<void> {
+    const command: string | undefined = await app.getKernels().getKernel().findDgVoodooCpl();
+
+    if (!command) {
+      return;
+    }
+
+    await app.getTasks().kernel(command, KernelOperation.RUN, SessionType.RUN_IN_PREFIX, {}, {autoLayer: true});
+  }
 }
 
 class GamesApi {
