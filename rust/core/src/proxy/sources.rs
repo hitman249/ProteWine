@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use http_profile::agent_builder;
+use http_profile::{agent_builder, throttle_url};
 use serde::{Deserialize, Serialize};
 use ureq::Proxy;
 
@@ -566,6 +566,9 @@ where
 
     let agent = builder.build();
 
+    // Все списки в основном лежат на одном хосте: лимит по домену не даёт
+    // устроить GitHub шторм даже при обходе без SOURCE_GAP.
+    throttle_url(source.url);
     let response = match agent.get(source.url).call() {
         Ok(response) => response,
         Err(ureq::Error::Status(code, _)) => {

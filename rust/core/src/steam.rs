@@ -1296,6 +1296,9 @@ fn open_session() -> Result<CmSession> {
 }
 
 fn open_session_at(endpoint: &CmEndpoint, via_proxy: bool) -> Result<CmSession> {
+    // Рукопожатие CM — тоже HTTP-запрос (GET /cmsocket/), поэтому повторный
+    // заход к тому же хосту выдерживает общий интервал по домену.
+    http_profile::throttle_host(&endpoint.host);
     let stream = WsStream::connect(&endpoint.host, endpoint.port, via_proxy)
         .with_context(|| format!("steam: connect to CM {}", endpoint.authority()))?;
 
@@ -1453,6 +1456,8 @@ fn http_agent_for(route: Route, overall: Option<Duration>) -> Result<ureq::Agent
 }
 
 fn http_get_bytes(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
+    // Steam API, манифесты и параллельные чанки CDN идут через тот же лимит.
+    http_profile::throttle_url(url);
     match agent.get(url).call() {
         Ok(response) => {
             let mut bytes = Vec::new();

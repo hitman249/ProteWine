@@ -16,7 +16,7 @@ use anyhow::{Context as _, anyhow};
 use futures::FutureExt as _;
 use futures::channel::oneshot;
 use gpui::http_client::{AsyncBody, HttpClient, RedirectPolicy, Response, Url, http};
-use http_profile::{ChromeRequestKind, CHROME_USER_AGENT};
+use http_profile::{ChromeRequestKind, CHROME_USER_AGENT, throttle_url};
 use ureq::Agent;
 
 /// Без таймаута оборванный ответ держал бы строку списка в заглушке вечно.
@@ -166,6 +166,9 @@ fn fetch_inner(
     }
     request = request.set(http::header::USER_AGENT.as_str(), user_agent.to_str()?);
 
+    // Картинки списка грузятся пачкой с одного CDN: выдерживаем интервал
+    // между стартами запросов к домену, иначе CDN блокирует за спам.
+    throttle_url(&url);
     let response = if body_bytes.is_empty() {
         request.call()
     } else {

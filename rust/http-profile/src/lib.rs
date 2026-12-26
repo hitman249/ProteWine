@@ -41,6 +41,9 @@ use rustls::{
 };
 use ureq::{Agent, AgentBuilder, Proxy, Request};
 
+mod rate_limit;
+pub use rate_limit::{MIN_REQUEST_INTERVAL, throttle_host, throttle_url};
+
 /// Браузерный User-Agent. Версия должна совпадать с `Sec-CH-UA` ниже:
 /// расхождение — заметный признак подделки.
 pub const CHROME_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";

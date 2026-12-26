@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use http_profile::{ChromeRequestKind, agent_builder, apply_chrome_headers};
+use http_profile::{ChromeRequestKind, agent_builder, apply_chrome_headers, throttle_url};
 use md5::Digest as _;
 use ureq::{Agent, Proxy};
 
@@ -274,6 +274,9 @@ fn fetch_once(
     for (name, value) in &options.headers {
         request = request.set(name, value);
     }
+    // Единый лимит по домену: пачка запросов (галерея, иконки, API)
+    // выглядит для анти-бота спамом и приводит к блокировке.
+    throttle_url(url);
     let response = if let Some(body) = &options.body {
         request.send_bytes(body)
     } else {
@@ -407,6 +410,7 @@ fn download_stream(
     loop {
         attempts += 1;
         let offset: u64 = transferred;
+        throttle_url(url);
         // Скачивание — навигация Chrome: профильные заголовки, затем Range.
         let request = apply_chrome_headers(agent.get(url), ChromeRequestKind::Document);
         let request = if offset > 0 {
@@ -628,13 +632,12 @@ pub fn upload(
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
     let agent = agent(ignore_cert);
-    let request = apply_chrome_headers(agent.post(url), ChromeRequestKind::Fetch);
-    let response = request
-        .set(
-            "Content-Type",
-            &format!("multipart/form-data; boundary={boundary}"),
-        )
-        .send_bytes(&body);
+    let request = apply_chrome_headers(agent.post(url), ChromeRequestKind::Fetch).set(
+        "Content-Type",
+        &format!("multipart/form-data; boundary={boundary}"),
+    );
+    throttle_url(url);
+    let response = request.send_bytes(&body);
     match response {
         Ok(response) => Ok(response.status() < 400),
         Err(ureq::Error::Status(code, _)) => Ok(code < 400),
