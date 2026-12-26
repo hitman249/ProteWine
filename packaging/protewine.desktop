@@ -9,3 +9,4 @@ Icon=protewine
 Terminal=false
 Categories=Game;
 StartupWMClass=com.protewine
+X-AppImage-Integrate=false

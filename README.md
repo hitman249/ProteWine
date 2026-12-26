@@ -174,6 +174,7 @@ Everything lives in the same folder as the program:
 | `data/cache` | Temporary downloads and the update log |
 | `data/logs` | Logs that help find out why something failed |
 | `~/.local/share/ProteWine/layers` | Saved layers database. It lives outside the app folder |
+| `~/.local/share/ProteWine/steamrt` | Steam runtime container (`steamrt4` or `steamrt4-arm64`) used to run every Wine and Proton build. It lives outside the app folder |
 
 ## Troubleshooting
 
