@@ -20,6 +20,11 @@
   import type {MenuItem} from '../../modules/menu.ts';
   import type {ListPosition} from '../list/list-math.ts';
 
+  type FileManagerArgs = {
+    menu?: Menu,
+    path?: string,
+  };
+
   type ListHandle = {
     changeIndex(index: number, animated?: boolean): void,
     getIndex(): number,
@@ -38,14 +43,17 @@
   const operation: GameOperation = formData.getOperation();
   const mode: FileManagerMode = formData.getFileManagerMode();
   const root: string = formData.getFileManagerRootPath();
+  const args: FileManagerArgs = (client.getPopup().getArguments() || {}) as FileManagerArgs;
 
   let viewport_width: number = $state(0);
   let viewport_height: number = $state(0);
   let list: ListHandle | undefined = $state();
   let data: File[] | undefined = $state();
-  let current_path: string = $state(root || '');
+  let current_path: string = $state((FileManagerMode.VIEW === mode && args.path) ? args.path : (root || ''));
   let path_indices: {[path: string]: number} = {};
   let loading: boolean = $state(true);
+  /** Поздний ответ чтения файла не должен открыть редактор после закрытия попапа. */
+  let alive: boolean = true;
 
   const value: Value = new Value({value: FileManagerAction.SELECT, labels: ValueLabels.FILE_MANAGER, type: ValueTypes.SELECT});
   let select_list: {changeIndex(index: number): void, getItem(): unknown, keyDown(): void, keyUp(): void, keyPageUp(): void, keyPageDown(): void, getIndex(): number} | undefined = $state();
@@ -55,6 +63,7 @@
   const search: ListSearch = new ListSearch(update_position);
 
   const header_right: string = $derived.by((): string => {
+    if (FileManagerMode.VIEW === mode) return 'View layer';
     if (GameOperation.SELECT_EXE === operation) return 'Select executable file';
     if (FileManagerMode.EXECUTABLE === mode) return 'Select installation file';
 
@@ -120,8 +129,19 @@
     loading = true;
     search.reset();
 
-    (path ? fsApi.ls(path) : fsApi.getStorages()).then((files: File[]): void => {
-      current_path = path;
+    const view: boolean = FileManagerMode.VIEW === mode;
+    const request: Promise<File[]> = view
+      ? api.getLayers().listView(root, path || root)
+      : (path ? fsApi.ls(path) : fsApi.getStorages());
+
+    request.then((files: File[]): void => {
+      current_path = view ? (path || root) : path;
+
+      if (view) {
+        // Путь переживает переход в редактор/архив: FileManager вернётся из history.
+        args.path = current_path;
+      }
+
       data = filter_files(files);
       list?.changeIndex(path_indices[current_path] || 0);
       loading = false;
@@ -129,6 +149,42 @@
       console.error('[ProteWine] file listing failed:', error);
       loading = false;
     });
+  }
+
+  /**
+   * Файл слоя в режиме просмотра: текст открывается редактором с записью
+   * обратно в папку слоя, архив — виртуальным списком содержимого.
+   */
+  function open_view_file(item: File): void {
+    if (FileManagerMode.VIEW !== mode || !root) {
+      return;
+    }
+
+    args.path = current_path;
+
+    if (item.isText()) {
+      api.getLayers().readText(root, item.path).then((text: string): void => {
+        if (!alive) {
+          return;
+        }
+
+        const editorData: FormData<MenuItem> = new FormData();
+
+        editorData.setCallback(async (value?: string): Promise<void> => {
+          await api.getLayers().writeText(root, item.path, String(value ?? ''));
+        });
+
+        client.getPopup().open(PopupNames.FILE_EDITOR, editorData, {path: item.path, value: text});
+      }).catch((error: unknown): void => {
+        console.error('[ProteWine] layer file read failed:', error);
+      });
+      return;
+    }
+
+    if (item.isArchive()) {
+      const archiveData: FormData<void> = new FormData();
+      client.getPopup().open(PopupNames.ARCHIVE, archiveData, {root, path: item.path});
+    }
   }
 
   function close_select(): void {
@@ -290,7 +346,11 @@
       if (item && item.isDirectory()) {
         load_directory(item.path);
       } else if (item) {
-        open_actions(item);
+        if (FileManagerMode.VIEW === mode) {
+          open_view_file(item);
+        } else {
+          open_actions(item);
+        }
       }
     }
 
@@ -307,6 +367,16 @@
 
       client.getSound().playSelect();
 
+      if (FileManagerMode.VIEW === mode) {
+        if (item.isDirectory()) {
+          load_directory(item.path);
+        } else {
+          open_view_file(item);
+        }
+
+        return;
+      }
+
       if (item.isDirectory() && (GameOperation.INSTALL_FILE === operation
         || GameOperation.INSTALL_DISK_IMAGE === operation
         || GameOperation.SELECT_IMAGE === operation
@@ -321,6 +391,17 @@
     if (KeyboardKey.ESC === key || KeyboardKey.BACKSPACE === key || KeyboardKey.LEFT === key) {
       if (is_select_list) {
         close_select();
+        return;
+      }
+
+      if (FileManagerMode.VIEW === mode) {
+        if (current_path === root) {
+          unbindEvents();
+          client.getPopup().back();
+          return;
+        }
+
+        load_directory(core.path.dirname(current_path));
         return;
       }
 
@@ -354,10 +435,13 @@
 
   onMount(() => {
     bindEvents();
-    load_directory(root || '');
+    // В VIEW возврат из редактора/архива восстанавливает текущий подкаталог,
+    // а не корень слоя.
+    load_directory(current_path || root || '');
   });
 
   onDestroy(() => {
+    alive = false;
     unbindEvents();
     search.stop();
 

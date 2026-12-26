@@ -363,7 +363,9 @@
     pack: function (dir, dest, onProgress) {
       return call(rawArchive, 'pack', [dir, dest], onProgress);
     },
-    isNative: (path) => call(rawArchive, 'isNative', [path])
+    isNative: (path) => call(rawArchive, 'isNative', [path]),
+    list: (path) => call(rawArchive, 'list', [path]),
+    readEntry: (path, entry) => call(rawArchive, 'readEntry', [path, entry])
   };
 
   // ── core.net ──────────────────────────────────────────────────────

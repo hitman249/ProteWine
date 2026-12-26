@@ -369,3 +369,319 @@ pub fn unpack_paths(path: &str, dest: &str) -> PathBuf {
             .unwrap_or_default(),
     )
 }
+
+/// Запись содержимого архива для просмотра в UI. Путь нормализован к
+/// прямым слэшам и корню архива; каталоги имеют `directory = true`.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveEntry {
+    pub path: String,
+    pub directory: bool,
+    pub size: u64,
+}
+
+/// Нормализация имени записи архива: `./` и двойные слэши убираются,
+/// обратные слэши заменяются, выход за корень (`..`) отбрасывается.
+fn clean_entry_name(raw: &str) -> Option<String> {
+    let replaced = raw.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in replaced.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return None,
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+fn tar_decoder(path: &str) -> anyhow::Result<Box<dyn Read>> {
+    let lower = path.to_ascii_lowercase();
+    let file = File::open(path)?;
+    let input = BufReader::new(file);
+    if lower.ends_with(".tar") {
+        return Ok(Box::new(input));
+    }
+    if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".gz") {
+        return Ok(Box::new(flate2::read::GzDecoder::new(input)));
+    }
+    if lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tbz2")
+        || lower.ends_with(".tbz")
+        || lower.ends_with(".tar.bz")
+        || lower.ends_with(".pol")
+    {
+        return Ok(Box::new(bzip2::read::BzDecoder::new(input)));
+    }
+    if lower.ends_with(".tar.xz") || lower.ends_with(".xz") {
+        return Ok(Box::new(xz2::read::XzDecoder::new(input)));
+    }
+    if lower.ends_with(".tar.zst") || lower.ends_with(".zst") {
+        return Ok(Box::new(zstd::stream::read::Decoder::new(input)?));
+    }
+    Err(anyhow::anyhow!("archive: {path} is not a tar archive"))
+}
+
+fn list_zip(path: &str) -> anyhow::Result<Vec<ArchiveEntry>> {
+    let file = File::open(path)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+    let mut entries = Vec::new();
+
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index)?;
+        let Some(name) = clean_entry_name(entry.name()) else {
+            continue;
+        };
+        entries.push(ArchiveEntry {
+            path: name,
+            directory: entry.is_dir(),
+            size: entry.size(),
+        });
+    }
+
+    Ok(entries)
+}
+
+fn list_tar(path: &str) -> anyhow::Result<Vec<ArchiveEntry>> {
+    let mut archive = tar::Archive::new(tar_decoder(path)?);
+    let mut entries = Vec::new();
+
+    for entry in archive.entries()? {
+        let entry = entry?;
+        let raw = entry.path()?.to_string_lossy().into_owned();
+        let Some(name) = clean_entry_name(&raw) else {
+            continue;
+        };
+        entries.push(ArchiveEntry {
+            path: name,
+            directory: entry.header().entry_type().is_dir(),
+            size: entry.size(),
+        });
+    }
+
+    Ok(entries)
+}
+
+fn list_7z(path: &str) -> anyhow::Result<Vec<ArchiveEntry>> {
+    use sevenz_rust2::{ArchiveReader, Password};
+
+    let reader = ArchiveReader::open(path, Password::empty())
+        .map_err(|error| anyhow::anyhow!("7z open {path}: {error}"))?;
+    let mut entries = Vec::new();
+
+    for file in &reader.archive().files {
+        let Some(name) = clean_entry_name(file.name()) else {
+            continue;
+        };
+        entries.push(ArchiveEntry {
+            path: name,
+            directory: file.is_directory(),
+            size: file.size(),
+        });
+    }
+
+    Ok(entries)
+}
+
+/// Список содержимого архива без распаковки на диск. Для tar-форматов
+/// поток tar читается последовательно, zip и 7z — по центральному каталогу.
+pub fn list(path: &str) -> anyhow::Result<Vec<ArchiveEntry>> {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".jar") {
+        return list_zip(path);
+    }
+    if lower.ends_with(".7z") {
+        return list_7z(path);
+    }
+    if lower.ends_with(".tar")
+        || lower.ends_with(".tar.gz")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".gz")
+        || lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tbz2")
+        || lower.ends_with(".tbz")
+        || lower.ends_with(".tar.bz")
+        || lower.ends_with(".pol")
+        || lower.ends_with(".tar.xz")
+        || lower.ends_with(".xz")
+        || lower.ends_with(".tar.zst")
+        || lower.ends_with(".zst")
+    {
+        return list_tar(path);
+    }
+    Err(anyhow::anyhow!(
+        "archive: listing {path} is not supported (zip/tar/7z only)"
+    ))
+}
+
+fn read_zip_entry(path: &str, target: &str) -> anyhow::Result<Vec<u8>> {
+    let file = File::open(path)?;
+    let mut archive = zip::ZipArchive::new(file)?;
+
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        if clean_entry_name(entry.name()).as_deref() != Some(target) {
+            continue;
+        }
+        let mut data = Vec::new();
+        if !entry.is_dir() {
+            entry.read_to_end(&mut data)?;
+        }
+        return Ok(data);
+    }
+
+    Err(anyhow::anyhow!("archive: entry not found in {path}: {target}"))
+}
+
+fn read_tar_entry(path: &str, target: &str) -> anyhow::Result<Vec<u8>> {
+    let mut archive = tar::Archive::new(tar_decoder(path)?);
+
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let raw = entry.path()?.to_string_lossy().into_owned();
+        if clean_entry_name(&raw).as_deref() != Some(target) {
+            continue;
+        }
+        let mut data = Vec::new();
+        if !entry.header().entry_type().is_dir() {
+            entry.read_to_end(&mut data)?;
+        }
+        return Ok(data);
+    }
+
+    Err(anyhow::anyhow!("archive: entry not found in {path}: {target}"))
+}
+
+fn read_7z_entry(path: &str, target: &str) -> anyhow::Result<Vec<u8>> {
+    use sevenz_rust2::{ArchiveReader, Password};
+
+    let mut reader = ArchiveReader::open(path, Password::empty())
+        .map_err(|error| anyhow::anyhow!("7z open {path}: {error}"))?;
+    let name = reader
+        .archive()
+        .files
+        .iter()
+        .find(|file| clean_entry_name(file.name()).as_deref() == Some(target))
+        .map(|file| file.name().to_string())
+        .ok_or_else(|| anyhow::anyhow!("archive: entry not found in {path}: {target}"))?;
+
+    reader
+        .read_file(&name)
+        .map_err(|error| anyhow::anyhow!("7z read {path}: {error}"))
+}
+
+/// Прочитать одну запись архива в память. Для tar-потока чтение идёт до
+/// найденной записи: обычный превью-просмотр текста внутри архива не требует
+/// полной распаковки.
+pub fn read_entry(path: &str, entry: &str) -> anyhow::Result<Vec<u8>> {
+    let target = clean_entry_name(entry)
+        .ok_or_else(|| anyhow::anyhow!("archive: invalid entry name {entry}"))?;
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".zip") || lower.ends_with(".jar") {
+        return read_zip_entry(path, &target);
+    }
+    if lower.ends_with(".7z") {
+        return read_7z_entry(path, &target);
+    }
+    if lower.ends_with(".tar")
+        || lower.ends_with(".tar.gz")
+        || lower.ends_with(".tgz")
+        || lower.ends_with(".gz")
+        || lower.ends_with(".tar.bz2")
+        || lower.ends_with(".tbz2")
+        || lower.ends_with(".tbz")
+        || lower.ends_with(".tar.bz")
+        || lower.ends_with(".pol")
+        || lower.ends_with(".tar.xz")
+        || lower.ends_with(".xz")
+        || lower.ends_with(".tar.zst")
+        || lower.ends_with(".zst")
+    {
+        return read_tar_entry(path, &target);
+    }
+    Err(anyhow::anyhow!(
+        "archive: reading {path} is not supported (zip/tar/7z only)"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temporary_directory(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("protewine-archive-{name}-{}", std::process::id()));
+        if path.exists() {
+            fs::remove_dir_all(&path).unwrap();
+        }
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn sample_tree(root: &Path) -> PathBuf {
+        let dir = root.join("files");
+        fs::create_dir_all(dir.join("windows/system32")).unwrap();
+        fs::write(dir.join("changes.reg"), "REGEDIT4\n").unwrap();
+        fs::write(dir.join("windows/system32/a.dll"), b"abc").unwrap();
+        fs::create_dir_all(dir.join("users/default")).unwrap();
+        fs::write(dir.join("users/default/save.dat"), b"saves").unwrap();
+        dir
+    }
+
+    #[test]
+    fn clean_entry_names_normalize_and_reject_parent() {
+        assert_eq!(clean_entry_name("./windows//system32/a.dll").as_deref(), Some("windows/system32/a.dll"));
+        assert_eq!(clean_entry_name("windows\\system32\\a.dll").as_deref(), Some("windows/system32/a.dll"));
+        assert_eq!(clean_entry_name("dir/").as_deref(), Some("dir"));
+        assert_eq!(clean_entry_name("../escape"), None);
+        assert_eq!(clean_entry_name("a/../../b"), None);
+        assert_eq!(clean_entry_name("./"), None);
+    }
+
+    #[test]
+    fn list_and_read_tar_gz_entries() {
+        let root = temporary_directory("tar");
+        let files = sample_tree(&root);
+        let archive_path = root.join("files.tar.gz");
+        let mut on_progress = |_| {};
+        pack(files.to_string_lossy().as_ref(), archive_path.to_string_lossy().as_ref(), &mut on_progress).unwrap();
+
+        let entries = list(archive_path.to_string_lossy().as_ref()).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert!(paths.contains(&"changes.reg"), "paths={paths:?}");
+        assert!(paths.contains(&"windows/system32/a.dll"), "paths={paths:?}");
+        assert!(paths.contains(&"users/default/save.dat"), "paths={paths:?}");
+        assert!(entries.iter().any(|entry| entry.path == "windows/system32" && entry.directory));
+        let dll = entries.iter().find(|entry| entry.path == "windows/system32/a.dll").unwrap();
+        assert!(!dll.directory);
+        assert_eq!(dll.size, 3);
+
+        let data = read_entry(archive_path.to_string_lossy().as_ref(), "windows/system32/a.dll").unwrap();
+        assert_eq!(data, b"abc");
+        assert!(read_entry(archive_path.to_string_lossy().as_ref(), "missing.txt").is_err());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn list_and_read_zip_entries() {
+        let root = temporary_directory("zip");
+        let files = sample_tree(&root);
+        let archive_path = root.join("files.zip");
+        let mut on_progress = |_| {};
+        pack(files.to_string_lossy().as_ref(), archive_path.to_string_lossy().as_ref(), &mut on_progress).unwrap();
+
+        let entries = list(archive_path.to_string_lossy().as_ref()).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        assert!(paths.contains(&"changes.reg"), "paths={paths:?}");
+        assert!(paths.contains(&"windows/system32/a.dll"), "paths={paths:?}");
+
+        let data = read_entry(archive_path.to_string_lossy().as_ref(), "changes.reg").unwrap();
+        assert_eq!(data, b"REGEDIT4\n");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

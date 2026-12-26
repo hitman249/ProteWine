@@ -18,6 +18,8 @@ export enum FileManagerMode {
   DISK_IMAGE = 'disk-image',
   IMAGE = 'image',
   DIRECTORY = 'directory',
+  /** Просмотр папки слоя: навигация заперта в корне, текст правится, архивы открываются. */
+  VIEW = 'view',
 }
 
 export default class FormData<T> {
@@ -70,6 +72,7 @@ export default class FormData<T> {
   public setPath(path: string): this { this.path = path; return this; }
   public getPath(): string { return this.path; }
   public getFileManagerMode(): FileManagerMode { return this.fileManagerMode; }
+  public setFileManagerMode(mode: FileManagerMode): this { this.fileManagerMode = mode; return this; }
   public getFileManagerRootPath(): string { return this.fileManagerRootPath; }
   public setFileManagerRootPath(path: string): this { this.fileManagerRootPath = path; return this; }
   public setFileManagerExecutable(value: boolean): this { this.fileManagerExecutable = Boolean(value); return this; }

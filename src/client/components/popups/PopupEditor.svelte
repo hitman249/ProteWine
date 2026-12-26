@@ -7,9 +7,15 @@
   import {PopupNames} from '../../modules/popup.ts';
   import type FormData from '../../models/form-data.ts';
   import type {MenuItem} from '../../modules/menu.ts';
-  import type {GameEnv} from '../../../server/modules/games';
 
-  /** Геометрия окна редактора `.env` (макет `tmp/env.png` в масштабе 1280×720). */
+  /** Аргументы редактора: путь в заголовке, текст и признак просмотра без записи. */
+  type EditorData = {
+    path: string,
+    value: string,
+    readOnly?: boolean,
+  };
+
+  /** Геометрия окна редактора текста (макет `tmp/env.png` в масштабе 1280×720). */
   const ROOT_PAD_SIDE: number = 53;
   const ROOT_PAD_TOP: number = 60;
   const ROOT_PAD_BOTTOM: number = 70;
@@ -52,7 +58,12 @@
   };
 
   const formData: FormData<MenuItem> = client.getPopup().getData();
-  const data: GameEnv = client.getPopup().getArguments() || {path: '', value: ''};
+  const data: EditorData = client.getPopup().getArguments() || {path: '', value: ''};
+  const read_only: boolean = Boolean(data.readOnly);
+
+  function is_editor_open(): boolean {
+    return client.getPopup().isOpen(PopupNames.ENV) || client.getPopup().isOpen(PopupNames.FILE_EDITOR);
+  }
   const api = client.getApi();
 
   let text: string = $state(data.value || '');
@@ -105,7 +116,7 @@
   }
 
   async function save(): Promise<void> {
-    if (saving || closing) {
+    if (saving || closing || read_only) {
       return;
     }
 
@@ -148,12 +159,15 @@
     focus_element(discard_node);
   }
 
-  const FOCUS_ORDER: FocusControl[] = [FOCUS_EDITOR, FOCUS_SAVE, FOCUS_DISCARD];
+  const focus_order = (): FocusControl[] => read_only
+    ? [FOCUS_EDITOR, FOCUS_DISCARD]
+    : [FOCUS_EDITOR, FOCUS_SAVE, FOCUS_DISCARD];
 
   function cycle_focus(forward: boolean): void {
-    const current: number = FOCUS_ORDER.indexOf(focused_control);
-    const step: number = forward ? 1 : FOCUS_ORDER.length - 1;
-    const next: FocusControl = FOCUS_ORDER[(current + step) % FOCUS_ORDER.length];
+    const order: FocusControl[] = focus_order();
+    const current: number = order.indexOf(focused_control);
+    const step: number = forward ? 1 : order.length - 1;
+    const next: FocusControl = order[(current + step) % order.length];
     focus_control(next);
     client.getSound().playSelect();
   }
@@ -186,11 +200,11 @@
   }
 
   const keyboardWatch = (event: KeyboardPressEvent.KEY_DOWN, key: KeyboardKey, source?: GpuixEvent): void => {
-    if (!client.getPopup().isOpen(PopupNames.ENV)) {
+    if (!is_editor_open()) {
       return;
     }
 
-    // L1/R1 геймпада пришли как PAGE_UP/PAGE_DOWN; в редакторе .env это
+    // L1/R1 геймпада пришли как PAGE_UP/PAGE_DOWN; в редакторе это
     // прежние LEFT/RIGHT для перемещения по тексту и кнопкам.
     if (!source && KeyboardKey.PAGE_UP === key) {
       key = KeyboardKey.LEFT;
@@ -242,9 +256,15 @@
       }
 
       source?.preventDefault();
-      focus_control(
-        FOCUS_SAVE === focused_control ? FOCUS_DISCARD : FOCUS_SAVE,
-      );
+
+      if (read_only) {
+        focus_control(FOCUS_EDITOR);
+      } else {
+        // У существующего редактора .env стрелки переключают только кнопки,
+        // не возвращая фокус в textarea.
+        focus_control(FOCUS_SAVE === focused_control ? FOCUS_DISCARD : FOCUS_SAVE);
+      }
+
       client.getSound().playSelect();
       return;
     }
@@ -254,7 +274,7 @@
     // в textarea вставляет перенос строки, а Enter/Space на кнопке обрабатывает
     // её `onkeydown`.
     if (!source && KeyboardKey.ENTER === key) {
-      if (FOCUS_DISCARD === focused_control) {
+      if (FOCUS_DISCARD === focused_control || read_only) {
         discard_click();
       } else {
         save_click();
@@ -263,7 +283,7 @@
   };
 
   const windowKey = (event: GpuixEvent): void => {
-    if (!client.getPopup().isOpen(PopupNames.ENV)) {
+    if (!is_editor_open()) {
       return;
     }
 
@@ -279,7 +299,10 @@
 
     if ('enter' === key && (event.modifiers?.ctrl || event.modifiers?.cmd)) {
       event.preventDefault();
-      void save();
+
+      if (!read_only) {
+        void save();
+      }
     }
   };
 
@@ -323,6 +346,7 @@
 
     <textarea
       autofocus
+      readonly={read_only}
       {@attach (node: ShadowNode) => (editor_node = node)}
       onfocus={() => on_focus_control(FOCUS_EDITOR)}
       value={text}
@@ -339,23 +363,25 @@
     ></textarea>
 
     <div style="display: flex; align-items: center; justify-content: center; width: 100%; height: {HINT_HEIGHT}px; margin-top: {HINT_MARGIN_TOP}px;">
-      <text style="font-size: 18px; line-height: 27px; text-align: center;">To save, scroll down to the confirmation buttons.</text>
+      <text style="font-size: 18px; line-height: 27px; text-align: center;">{read_only ? 'Read-only preview. Press Esc to go back.' : 'To save, scroll down to the confirmation buttons.'}</text>
     </div>
 
     <div style="width: 100%; height: 1px; margin-top: {SEPARATOR_MARGIN_TOP}px; background-color: rgba(255,255,255,0.45);"></div>
 
     <div style="display: flex; flex-direction: row; gap: {BUTTON_GAP}px; width: 100%; height: {BUTTONS_HEIGHT}px; margin-top: {BUTTONS_MARGIN_TOP}px; padding: 0 {BUTTONS_SIDE_PAD}px;">
-      <button
-        class="action-button save-button"
-        {@attach (node: ShadowNode) => (save_node = node)}
-        onfocus={() => on_focus_control(FOCUS_SAVE)}
-        onclick={save_click}
-        onkeydown={(event: GpuixEvent): void => button_key(event, save_click)}
-        hover="background: linear-gradient(180deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.18) 100%); border-color: rgba(255,255,255,0.95);"
-      >
-        <Icon icon="check" size={24} status="plain" />
-        <text style="font-size: 20px; line-height: 28px;">Save Changes</text>
-      </button>
+      {#if !read_only}
+        <button
+          class="action-button save-button"
+          {@attach (node: ShadowNode) => (save_node = node)}
+          onfocus={() => on_focus_control(FOCUS_SAVE)}
+          onclick={save_click}
+          onkeydown={(event: GpuixEvent): void => button_key(event, save_click)}
+          hover="background: linear-gradient(180deg, rgba(255,255,255,0.55) 0%, rgba(255,255,255,0.18) 100%); border-color: rgba(255,255,255,0.95);"
+        >
+          <Icon icon="check" size={24} status="plain" />
+          <text style="font-size: 20px; line-height: 28px;">Save Changes</text>
+        </button>
+      {/if}
 
       <button
         class="action-button discard-button"
@@ -366,7 +392,7 @@
         hover="background: linear-gradient(180deg, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.12) 100%); border-color: rgba(255,255,255,0.7);"
       >
         <Icon icon="close" size={24} status="plain" />
-        <text style="font-size: 20px; line-height: 28px;">Discard Changes</text>
+        <text style="font-size: 20px; line-height: 28px;">{read_only ? 'Close' : 'Discard Changes'}</text>
       </button>
     </div>
   </div>

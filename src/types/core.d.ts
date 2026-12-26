@@ -138,6 +138,8 @@ export type CoreAnalysis = {files: number, dirs: number, bytes: number};
 /** Тип записи обхода дерева: симлинк не разворачивается в цель. */
 export type CoreWalkKind = 'file' | 'dir' | 'symlink';
 export type CoreWalkEntry = {path: string, kind: CoreWalkKind, size: number};
+/** Запись содержимого архива; путь нормализован к прямым слэшам. */
+export type CoreArchiveEntry = {path: string, directory: boolean, size: number};
 export type CoreWalkOptions = {follow?: boolean};
 export type CoreDecodedImage = {width: number, height: number, rgba: Uint8Array};
 /**
@@ -409,6 +411,8 @@ export type CoreApi = {
     extract(path: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     pack(dir: string, dest: string, onProgress?: (progress: CoreProgress) => void): Promise<void>,
     isNative(path: string): Promise<boolean>,
+    list(path: string): Promise<CoreArchiveEntry[]>,
+    readEntry(path: string, entry: string): Promise<Uint8Array>,
   },
   net: {
     fetch(url: string, options?: CoreFetchOptions): Promise<CoreFetchResponse>,

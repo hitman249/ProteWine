@@ -2,6 +2,7 @@ import {AbstractModule} from '../abstract-module';
 import _ from 'lodash';
 import Layer from './layer';
 import {TaskEvent} from '../tasks/types.ts';
+import Utils, {type DecodedTextType} from '../../helpers/utils';
 import type AppFolders from '../app-folders';
 import type FileSystem from '../file-system';
 import type Kernels from '../kernels';
@@ -13,7 +14,15 @@ import type System from '../system';
 import Database from './database';
 import Replaces from '../replaces';
 
-import type {CoreSnapshotLayerReport} from '../../../types/core';
+import type {CoreArchiveEntry, CoreSnapshotLayerReport} from '../../../types/core';
+
+/** Запись содержимого архива слоя для попапа просмотра. */
+export type LayerArchiveItem = {
+  path: string,
+  directory: boolean,
+  size: number,
+  sizeFormatted: string,
+};
 
 export type LayerSaveOptions = {
   /**
@@ -282,6 +291,69 @@ export default class Layers extends AbstractModule {
     }
 
     return register;
+  }
+
+  /**
+   * Канонический путь внутри папки слоя. Корень проверяется по каталогу
+   * активных слоёв, а `realpath` разворачивает `..` и симлинки: ссылка,
+   * ведущая за пределы каталога слоя, отклоняется. Разбор `layer.json` здесь
+   * не нужен, поэтому просмотр и правка файлов работают даже при испорченном
+   * JSON слоя.
+   */
+  public async getViewPath(root: string, path?: string): Promise<{folder: string, target: string}> {
+    const base: string = await core.fs.realpath(await this.appFolders.getLayersDir());
+    const folder: string = await core.fs.realpath(root);
+
+    if (folder === base || !folder.startsWith(`${base}/`) || folder.slice(base.length + 1).includes('/')) {
+      throw new Error('Folder is outside the layers directory');
+    }
+
+    const target: string = path ? await core.fs.realpath(path) : folder;
+
+    if (target !== folder && !target.startsWith(`${folder}/`)) {
+      throw new Error('Path is outside the layer folder');
+    }
+
+    return {folder, target};
+  }
+
+  /** Текст файла слоя в исходной кодировке без обрезки и смены переводов строк. */
+  public async readViewText(root: string, path: string): Promise<string> {
+    const {target} = await this.getViewPath(root, path);
+    const bytes: Uint8Array = await this.fs.fileGetContentsBuffer(target);
+    const decoded: DecodedTextType = await Utils.decodeTextBytes(bytes);
+
+    return decoded.text;
+  }
+
+  /** Запись отредактированного текста в той же кодировке, что и у файла. */
+  public async writeViewText(root: string, path: string, text: string): Promise<void> {
+    const {target} = await this.getViewPath(root, path);
+    const original: Uint8Array = await this.fs.fileGetContentsBuffer(target);
+    const decoded: DecodedTextType = await Utils.decodeTextBytes(original);
+    const bytes: Uint8Array = await Utils.encodeTextBytes(text, decoded.encoding);
+
+    await this.fs.filePutContents(target, bytes);
+  }
+
+  /** Содержимое архива слоя: список записей без распаковки на диск. */
+  public async listViewArchive(root: string, path: string): Promise<LayerArchiveItem[]> {
+    const {target} = await this.getViewPath(root, path);
+    const entries: CoreArchiveEntry[] = await core.archive.list(target);
+
+    return entries.map((entry: CoreArchiveEntry): LayerArchiveItem => ({
+      ...entry,
+      sizeFormatted: entry.directory ? '' : Utils.convertBytes(entry.size),
+    }));
+  }
+
+  /** Текст записи архива для просмотра (редактирование архива не поддерживается). */
+  public async readViewArchiveEntry(root: string, path: string, entry: string): Promise<string> {
+    const {target} = await this.getViewPath(root, path);
+    const bytes: Uint8Array = await core.archive.readEntry(target, entry);
+    const decoded: DecodedTextType = await Utils.decodeTextBytes(bytes);
+
+    return decoded.text;
   }
 
   public async exist(layer: Layer): Promise<boolean> {

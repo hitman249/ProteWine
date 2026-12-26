@@ -9,6 +9,8 @@ import type {ItemType} from '../../server/modules/repositories';
 import type {ImageType} from '../../server/modules/gallery';
 import type {LinkInfoData} from '../../server/modules/link-info';
 import type {LayerDatabaseItemType, LayerPresenceItemType, LayerType} from '../../server/modules/layers/layer';
+import type {LayerArchiveItem} from '../../server/modules/layers';
+import type ServerFileSystem from '../../server/modules/file-system';
 import type {MenuItemType} from './menu';
 import type AbstractPlugin from '../../server/modules/plugins/abstract-plugin';
 import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
@@ -57,57 +59,63 @@ type UpdatePlugin = {
   getRemoteVersionLabel?(): Promise<string>,
 };
 
+/**
+ * Список файлов каталога. Вынесено из `FileSystemApi.ls`, чтобы тот же
+ * разбор и сортировка использовались просмотром слоя с проверкой пути.
+ */
+async function listFiles(fs: ServerFileSystem, path: string): Promise<File[]> {
+  // Каталог перечисляется через readDir, а не glob: шаблонные символы
+  // (`[`, `]`, `{`, `*`, `?`) в самом пути не должны трактоваться как
+  // маска. Иначе папки вида `Game [City (Автор)]` выглядят пустыми.
+  const names: string[] = await fs.readDir(path);
+  const list: string[] = names.map((name: string): string => core.path.join(path, name));
+  const result: FileInfo[] = [];
+
+  for await (const pathfile of list) {
+    const directory: boolean = await fs.isDirectory(pathfile);
+    const size: number = directory ? 0 : await fs.size(pathfile);
+
+    result.push({
+      path: pathfile,
+      directory,
+      size,
+      sizeFormat: directory ? '' : Utils.convertBytes(size),
+      extension: fs.extension(pathfile).toLowerCase(),
+      basename: fs.basename(pathfile),
+      dirname: fs.dirname(pathfile),
+    });
+  }
+
+  const compare: (x: string, y: string) => number =
+    (x: string, y: string): number => core.sort.naturalCompare(x, y);
+
+  result.sort((a: FileInfo, b: FileInfo): number => {
+    if (b.directory && !a.directory) {
+      return 1;
+    }
+
+    if (a.directory && !b.directory) {
+      return -1;
+    }
+
+    const ext: number = compare(a.extension, b.extension);
+
+    if (-1 === ext || 1 === ext) {
+      return ext;
+    }
+
+    return compare(a.path, b.path);
+  });
+
+  return result.map((file: FileInfo): File => new File(file));
+}
+
 class FileSystemApi {
   public async init(): Promise<void> {
   }
 
   public async ls(path: string): Promise<File[]> {
-    const fs = app.getFileSystem();
-
-    // Каталог перечисляется через readDir, а не glob: шаблонные символы
-    // (`[`, `]`, `{`, `*`, `?`) в самом пути не должны трактоваться как
-    // маска. Иначе папки вида `Game [City (Автор)]` выглядят пустыми.
-    const names: string[] = await fs.readDir(path);
-    const list: string[] = names.map((name: string): string => core.path.join(path, name));
-    const result: FileInfo[] = [];
-
-    for await (const pathfile of list) {
-      const directory: boolean = await fs.isDirectory(pathfile);
-      const size: number = directory ? 0 : await fs.size(pathfile);
-
-      result.push({
-        path: pathfile,
-        directory,
-        size,
-        sizeFormat: directory ? '' : Utils.convertBytes(size),
-        extension: fs.extension(pathfile).toLowerCase(),
-        basename: fs.basename(pathfile),
-        dirname: fs.dirname(pathfile),
-      });
-    }
-
-    const compare: (x: string, y: string) => number =
-      (x: string, y: string): number => core.sort.naturalCompare(x, y);
-
-    result.sort((a: FileInfo, b: FileInfo): number => {
-      if (b.directory && !a.directory) {
-        return 1;
-      }
-
-      if (a.directory && !b.directory) {
-        return -1;
-      }
-
-      const ext: number = compare(a.extension, b.extension);
-
-      if (-1 === ext || 1 === ext) {
-        return ext;
-      }
-
-      return compare(a.path, b.path);
-    });
-
-    return result.map((file: FileInfo): File => new File(file));
+    return await listFiles(app.getFileSystem(), path);
   }
 
   public async cp(src: string, dest: string): Promise<void> {
@@ -795,6 +803,33 @@ class LayersApi {
     }
   }
 
+  /** Список каталога внутри папки слоя; корень и путь проверяются на сервере. */
+  public async listView(root: string, path: string): Promise<File[]> {
+    const view: {folder: string, target: string} = await app.getLayers().getViewPath(root, path);
+
+    return await listFiles(app.getFileSystem(), view.target);
+  }
+
+  /** Текст файла слоя для редактора. */
+  public async readText(root: string, path: string): Promise<string> {
+    return app.getLayers().readViewText(root, path);
+  }
+
+  /** Сохранение отредактированного текста в исходной кодировке файла. */
+  public async writeText(root: string, path: string, text: string): Promise<void> {
+    return app.getLayers().writeViewText(root, path, text);
+  }
+
+  /** Содержимое архива слоя (список записей). */
+  public async archiveList(root: string, path: string): Promise<LayerArchiveItem[]> {
+    return app.getLayers().listViewArchive(root, path);
+  }
+
+  /** Текст записи архива слоя для просмотра. */
+  public async archiveRead(root: string, path: string, entry: string): Promise<string> {
+    return app.getLayers().readViewArchiveEntry(root, path, entry);
+  }
+
   /**
    * Список Layers и признак присутствия в БД приезжают вместе.
    * `database.getDirnames()` — один `glob`, он идёт параллельно обходу активного
@@ -814,6 +849,7 @@ class LayersApi {
       const layer_item: LayerPresenceItemType = {
         ...item,
         present: databaseDirnames.has(layer.getDirname()),
+        folder: core.path.resolve(layer.getFolder()),
       };
 
       return {

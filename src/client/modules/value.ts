@@ -81,6 +81,7 @@ export enum LayersAction {
 }
 
 export enum LayerAction {
+  VIEW = 'view',
   TITLE = 'title',
   ENABLE = 'enable',
   DISABLE = 'disable',
@@ -242,6 +243,7 @@ export default class Value {
       {value: DbLayersAction.DB_REMOVE, title: 'Remove'},
     ],
     [ValueLabels.LAYER]: [
+      {value: LayerAction.VIEW, title: 'View'},
       {value: LayerAction.TITLE, title: 'Change title'},
       {value: LayerAction.ENABLE, title: 'Enable'},
       {value: LayerAction.DISABLE, title: 'Disable'},

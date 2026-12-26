@@ -88,6 +88,8 @@ declare global {
       value?: string | null | undefined;
       theme?: import('gpuix-svelte').GpuixTheme;
       autofocus?: boolean | 'true' | 'false' | '' | null | undefined;
+      readonly?: boolean | 'true' | 'false' | '' | null | undefined;
+      readOnly?: boolean | 'true' | 'false' | '' | null | undefined;
       minrows?: number | `${number}` | null | undefined;
       maxrows?: number | `${number}` | null | undefined;
       minRows?: number | `${number}` | null | undefined;

@@ -445,6 +445,23 @@ fn register_archive<'js>(ctx: &Ctx<'js>, internal: &Object<'js>, jobs: &Jobs) ->
                 let path = arg_str(&args, 0, "archive.isNative")?;
                 Box::new(move |_| Ok(JobValue::Json(json(&protewine_core::archive::is_native_archive(&path))?)))
             }
+            "list" => {
+                let path = arg_str(&args, 0, "archive.list")?;
+                Box::new(move |_| {
+                    protewine_core::archive::list(&path)
+                        .map(|entries| JobValue::Json(json(&entries).unwrap_or_default()))
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
+            "readEntry" => {
+                let path = arg_str(&args, 0, "archive.readEntry")?;
+                let entry = arg_str(&args, 1, "archive.readEntry")?;
+                Box::new(move |_| {
+                    protewine_core::archive::read_entry(&path, &entry)
+                        .map(JobValue::Bytes)
+                        .map_err(|error| format!("{error:#}"))
+                })
+            }
             other => return Err(format!("unknown archive operation {other}")),
         };
         Ok(work)

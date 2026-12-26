@@ -128,7 +128,7 @@ Each game can also have its own settings, arguments, poster, icon and title. The
 
 ### Layers
 
-Layers are useful when several games need the same Windows components. Install them once, save a layer, enable it, and reset the prefix: the new Windows environment will already include them. **Database** keeps saved layers so you can reuse them later.
+Layers are useful when several games need the same Windows components. Install them once, save a layer, enable it, and reset the prefix: the new Windows environment will already include them. **Database** keeps saved layers so you can reuse them later. Each layer's action menu has **View**: it opens a file manager locked inside the layer folder, where you can browse the layer contents, open archives to inspect their entries and read text files inside them, and view or edit text files in the folder (saved changes keep the file's original encoding).
 
 `Prefix → Settings → Auto Layers` (**Automatic creation of layers**, enabled by default) wraps every launch of a Windows `.exe`, `.msi`, `.bat` or `.cmd` program outside **Storage → Games**, including installers selected for **Install file from disk image**, the **Winetricks** installer and internal plugin installation in the same session mechanics: a `before` snapshot is taken, the program or plugin installer runs, an `after` snapshot is taken, and a layer is saved only when the comparison finds changes. A launch that changes nothing leaves no layer behind, and a failed snapshot never blocks the requested program. Each plugin installed from **Prefix → Plugins** (and from **Updates**) gets its own layer; versioned plugins such as DXVK, VKD3D Proton, D7VK, GXVK, NVAPI, OptiScaler and dgVoodoo2 are named `<plugin> <version>`, for example `DXVK 2.7.1`; Winetricks-based plugins without a stored version are named by plugin name. While Auto Layers is enabled, the manual **Layers → Add layer** item is hidden; disable the setting to start manual sessions again. Launching a game from **Storage → Games** never creates a layer.
 
@@ -150,7 +150,7 @@ Layers are useful when several games need the same Windows components. Install t
 - Play short in-app menu sounds for Enter/OK and item navigation at 50% volume by default, without changing the system volume.
 - Edit the Windows registry in a built-in editor without Wine's `regedit`.
 - Keep downloads working behind provider blocks: a local SOCKS5 + automatic proxy discovery (HTTPS → HTTP → SOCKS5 → SOCKS4) with load balancing and failover.
-- Save reusable layers of a prepared Windows environment.
+- Save reusable layers of a prepared Windows environment and inspect or edit their files with the built-in layer viewer.
 - Keep game saves in a separate folder, so resetting the Windows environment does not delete them.
 - Update ProteWine itself and the graphics components from the `Updates` section.
 - Choose one of 22 animated backgrounds for the main window (Breathe by default), or let ProteWine pick a random one on every launch.

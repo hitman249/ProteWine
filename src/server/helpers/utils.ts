@@ -4,6 +4,11 @@ import type {Progress} from '../modules/archiver';
 
 type CounterType = {count: number, codepage: string, str: string};
 
+export type DecodedTextType = {
+  text: string,
+  encoding: string,
+};
+
 // @ts-ignore
 const regexp: RegExp = /[\0\1\2\3\4\5\6\7\8\9abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZабвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ]/gm;
 
@@ -229,6 +234,85 @@ export default class Utils {
   public static async encode(value: Uint8Array | string, encoding: string = 'utf-8'): Promise<Uint8Array> {
     const text: string = 'string' === typeof value ? value : await core.text.decode(value, encoding);
     return await core.text.encode(text, encoding);
+  }
+
+  /**
+   * Декодирование файла для просмотра и обратной записи: кодировка сохраняется,
+   * чтобы редактор UTF-16 `.reg` не превращал файл в UTF-8. В отличие от
+   * `normalize()` текст не обрезается и переводы строк не меняются.
+   */
+  public static async decodeTextBytes(bytes: Uint8Array): Promise<DecodedTextType> {
+    if (bytes.length >= 2 && 0xff === bytes[0] && 0xfe === bytes[1]) {
+      return {text: await core.text.decode(bytes.subarray(2), 'utf-16le'), encoding: 'utf-16le-bom'};
+    }
+
+    if (bytes.length >= 2 && 0xfe === bytes[0] && 0xff === bytes[1]) {
+      return {text: await core.text.decode(bytes.subarray(2), 'utf-16be'), encoding: 'utf-16be-bom'};
+    }
+
+    if (Utils.isUtf16(bytes)) {
+      const encoding: string = Utils.utf16ByteOrder(bytes) === 'be' ? 'utf-16be' : 'utf-16le';
+      return {text: await core.text.decode(bytes, encoding), encoding};
+    }
+
+    if (await core.text.isUtf8(bytes)) {
+      return {text: await core.text.decode(bytes, 'utf-8'), encoding: 'utf-8'};
+    }
+
+    const result: CounterType[] = [];
+
+    for (const codepage of CODEPAGES) {
+      const str: string = await core.text.decode(bytes, codepage);
+      result.push({
+        codepage,
+        count: _.uniq(str.match(regexp)).length,
+        str,
+      });
+    }
+
+    result.sort((a: CounterType, b: CounterType): number => b.count - a.count);
+
+    return {text: result[0].str, encoding: result[0].codepage};
+  }
+
+  /** Обратное кодирование текста редактора в исходную кодировку файла. */
+  public static async encodeTextBytes(value: string, encoding: string): Promise<Uint8Array> {
+    if ('utf-16le-bom' === encoding) {
+      return Utils.withBom([0xff, 0xfe], await core.text.encode(value, 'utf-16le'));
+    }
+
+    if ('utf-16be-bom' === encoding) {
+      return Utils.withBom([0xfe, 0xff], await core.text.encode(value, 'utf-16be'));
+    }
+
+    return await core.text.encode(value, encoding);
+  }
+
+  private static utf16ByteOrder(bytes: Uint8Array): 'le' | 'be' {
+    const sample: Uint8Array = bytes.subarray(0, Math.min(bytes.length, 256));
+    let zerosEven: number = 0;
+    let zerosOdd: number = 0;
+
+    for (let index: number = 0; index < sample.length; index++) {
+      if (0 !== sample[index]) {
+        continue;
+      }
+
+      if (0 === index % 2) {
+        zerosEven++;
+      } else {
+        zerosOdd++;
+      }
+    }
+
+    return zerosOdd >= zerosEven ? 'le' : 'be';
+  }
+
+  private static withBom(bom: number[], body: Uint8Array): Uint8Array {
+    const bytes: Uint8Array = new Uint8Array(bom.length + body.length);
+    bytes.set(bom, 0);
+    bytes.set(body, bom.length);
+    return bytes;
   }
 
   public static async decode(bytes: Uint8Array, encoding: string = 'utf-8'): Promise<string> {

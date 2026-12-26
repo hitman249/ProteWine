@@ -15,6 +15,8 @@ export enum PopupNames {
   DATABASE = 'database',
   REGISTRY = 'registry',
   ENV = 'env',
+  FILE_EDITOR = 'file-editor',
+  ARCHIVE = 'archive',
 }
 
 export enum PopupEvents {

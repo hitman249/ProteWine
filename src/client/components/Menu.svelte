@@ -10,7 +10,7 @@
   import {StickerType} from './stickers/index.ts';
   import Popup, {PopupNames} from '../modules/popup.ts';
   import {client} from '../modules/runtime.ts';
-  import FormData, {GameOperation} from '../models/form-data.ts';
+  import FormData, {FileManagerMode, GameOperation} from '../models/form-data.ts';
   import type Image from '../models/image.ts';
   import type File from '../models/file.ts';
   import type Config from '../models/config.ts';
@@ -58,7 +58,7 @@
   };
 
   /** Флаги строки Layer, которые кладёт в `item.item` `LayersApi.getList()`. */
-  type LayerItemState = {active?: boolean, present?: boolean};
+  type LayerItemState = {active?: boolean, present?: boolean, folder?: string};
 
   /**
    * Геометрия меню, которую читают и зоны перекрытия: те же числа стоят в
@@ -857,7 +857,15 @@
           }
 
           if (MenuItemKind.LAYERS === item.item?.type) {
-            if (LayerAction.TITLE === value.value) {
+            if (LayerAction.VIEW === value.value) {
+              const root: string | undefined = (item.item as LayerItemState | undefined)?.folder;
+
+              if (root) {
+                formData.setFileManagerMode(FileManagerMode.VIEW);
+                formData.setFileManagerRootPath(root);
+                popup.open(PopupNames.FILE_MANAGER, formData, {menu, path: root});
+              }
+            } else if (LayerAction.TITLE === value.value) {
               formData.setCallback(async (text: string): Promise<void> => {
                 await api.getLayers().updateTitle(item.id, text);
                 menu.clearLayers();

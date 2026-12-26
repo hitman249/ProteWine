@@ -34,6 +34,8 @@ export type LayerDatabaseItemType = LayerType & {
  */
 export type LayerPresenceItemType = LayerType & {
   present: boolean,
+  /** Канонический путь папки активного слоя для попапа View. */
+  folder: string,
 };
 
 export default class Layer extends AbstractModule {

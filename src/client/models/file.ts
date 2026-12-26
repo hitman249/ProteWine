@@ -28,7 +28,7 @@ const IMAGE: string[] = ['gif', 'jpeg', 'jpg', 'png', 'svg', 'webp'];
 const MUSIC: string[] = ['flac', 'm3u8', 'mp3', 'ogg', 'wav'];
 const DISK_IMAGE: string[] = ['iso', 'nrg', 'mdf', 'img', 'bin', 'cue'];
 const VIDEO: string[] = ['avi', 'flv', 'mkv', 'mp4', 'mpeg', 'mpg', 'mts', 'webm'];
-const TEXT: string[] = ['c', 'cfg', 'conf', 'cpp', 'crt', 'doc', 'docx', 'dsc', 'h', 'html', 'ino', 'js', 'json', 'jsx', 'key', 'log', 'odt', 'ts', 'tsx', 'txt', 'xls', 'xml', 'yaml', 'ini', 'info', 'desktop'];
+const TEXT: string[] = ['c', 'cfg', 'conf', 'cpp', 'crt', 'doc', 'docx', 'dsc', 'env', 'h', 'html', 'ino', 'js', 'json', 'jsx', 'key', 'log', 'odt', 'reg', 'ts', 'tsx', 'txt', 'xls', 'xml', 'yaml', 'ini', 'info', 'desktop'];
 const EXECUTION: string[] = ['appimage', 'bat', 'cmd', 'com', 'deb', 'exe', 'msi', 'pkg', 'rpm', 'sh'];
 
 export default class File {
@@ -77,6 +77,8 @@ export default class File {
   public isExecutable(): boolean { return FileType.EXECUTABLE === this.type; }
   public isDiskImage(): boolean { return FileType.DISK_IMAGE === this.type; }
   public isImage(): boolean { return FileType.IMAGE === this.type; }
+  public isText(): boolean { return FileType.TEXT === this.type; }
+  public isArchive(): boolean { return FileType.ARCHIVE === this.type; }
   public getExtension(): string { return this.extension; }
   public getPath(): string { return this.path; }
   public setType(type: FileType): void { this.type = type; }
