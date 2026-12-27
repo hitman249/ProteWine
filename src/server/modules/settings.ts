@@ -68,6 +68,7 @@ export type SettingsType = {
     dgVoodoo2: boolean,
     nvapi: boolean,
     optiscaler: boolean,
+    xinput: boolean,
     mono: boolean,
     gecko: boolean,
     gstreamer: boolean,
@@ -354,6 +355,11 @@ export default class Settings extends AbstractModule {
     return this.get('plugins.dgVoodoo2', false) as boolean;
   }
 
+  /** Глобальный плагин XInput (Prefix → Plugins → XInput). */
+  public isXinputPlugin(): boolean {
+    return this.get('plugins.xinput', false) as boolean;
+  }
+
   public getMouseWarpOverride(): SettingsType['fixes']['mouseWarpOverride'] {
     return this.get('fixes.mouseWarpOverride', 'enable') as any;
   }
@@ -385,6 +391,7 @@ export default class Settings extends AbstractModule {
         dgVoodoo2: false,
         nvapi: false,
         optiscaler: false,
+        xinput: false,
         mono: true,
         gecko: true,
         gstreamer: true,

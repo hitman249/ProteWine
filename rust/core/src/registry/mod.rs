@@ -343,7 +343,7 @@ impl Store {
             }
         }
 
-        if !problems.is_empty() || (!create && index < path.len()) {
+        if !problems.is_empty() {
             return Ok(Locate {
                 location: None,
                 created,
@@ -370,6 +370,18 @@ impl Store {
             problems.extend(nested.problems);
             return Ok(Locate {
                 location: nested.location,
+                created,
+                touched,
+                problems,
+            });
+        }
+
+        // Без `create` незавершённый путь означает отсутствующий ключ; но
+        // проверять это нужно после перехода по симлинку: иначе удаление
+        // значения/ключа через `CurrentControlSet` молча ничего не делало.
+        if !create && index < path.len() {
+            return Ok(Locate {
+                location: None,
                 created,
                 touched,
                 problems,
@@ -1262,6 +1274,56 @@ time.sleep(30)\n";
                 .any(|problem| problem.contains("cannot set value under Users")),
             "{:?}",
             report.problems
+        );
+    }
+
+    #[test]
+    fn delete_value_and_key_through_symlink() {
+        let prefix = temporary_prefix("symlink-delete");
+        write_prefix(&prefix);
+        let mut system = fs::read_to_string(prefix.join("system.reg")).unwrap();
+        system.push_str(&format!(
+            "\n[System\\\\ControlSet001\\\\Services\\\\winebus] {SECONDS}\n{TIME}\n\"DisableHidraw\"=dword:00000001\n\"Keep\"=\"yes\"\n\n\
+[System\\\\ControlSet001\\\\Services\\\\winebus\\\\Child] {SECONDS}\n{TIME}\n\"X\"=\"1\"\n"
+        ));
+        fs::write(prefix.join("system.reg"), system).unwrap();
+        let file = write_reg_file(
+            "symlink-delete",
+            "Windows Registry Editor Version 5.00\n\n\
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus]\n\
+\"DisableHidraw\"=-\n\n\
+[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Child]\n",
+        );
+
+        let report = apply(&ApplyOptions {
+            prefix_dir: prefix.to_string_lossy().to_string(),
+            files: vec![file],
+            dry_run: false,
+        })
+        .expect("apply");
+
+        assert!(report.applied);
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert_eq!(report.deleted_values, 1);
+        assert_eq!(report.deleted_keys, 1);
+        assert_eq!(report.writes.len(), 1);
+
+        let system = hive::parse(&fs::read_to_string(prefix.join("system.reg")).unwrap())
+            .expect("system.reg");
+        let winebus = key(
+            &system.root,
+            &["System", "ControlSet001", "Services", "winebus"],
+        )
+        .expect("winebus");
+        assert!(value(winebus, "DisableHidraw").is_none());
+        assert_eq!(value(winebus, "Keep").unwrap().data, utf16("yes"));
+        assert!(
+            key(
+                &system.root,
+                &["System", "ControlSet001", "Services", "winebus", "Child"],
+            )
+            .is_none(),
+            "[-HKEY_LOCAL_MACHINE\\...\\WineBus\\Child] удаляет подключ через симлинк"
         );
     }
 

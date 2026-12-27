@@ -44,6 +44,7 @@ import Nvapi from './nvapi';
 import NvapiMode from './nvapi-mode';
 import OptiScaler from './optiscaler';
 import DgVoodoo2 from './dgvoodoo2';
+import Xinput from './xinput';
 import FsrMode from './fsr-mode';
 import FsrStrength from './fsr-strength';
 import FpsMode from './fps-mode';
@@ -88,6 +89,7 @@ export default class Plugins extends AbstractModule {
   private readonly NVAPI_MODE: NvapiMode;
   private readonly OPTISCALER: OptiScaler;
   private readonly DGVOODOO2: DgVoodoo2;
+  private readonly XINPUT: Xinput;
   private readonly FSR_MODE: FsrMode;
   private readonly FSR_STRENGTH: FsrStrength;
   private readonly FPS_MODE: FpsMode;
@@ -152,6 +154,7 @@ export default class Plugins extends AbstractModule {
     this.NVAPI_MODE = new NvapiMode(this);
     this.OPTISCALER = new OptiScaler(this);
     this.DGVOODOO2 = new DgVoodoo2(this);
+    this.XINPUT = new Xinput(this);
     this.FSR_MODE = new FsrMode(this);
     this.FSR_STRENGTH = new FsrStrength(this);
     this.FPS_MODE = new FpsMode(this);
@@ -173,6 +176,7 @@ export default class Plugins extends AbstractModule {
       this.NVAPI,
       this.OPTISCALER,
       this.DGVOODOO2,
+      this.XINPUT,
 
       // settings
       this.BACKGROUND,

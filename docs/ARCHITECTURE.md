@@ -178,6 +178,22 @@ Proton не трогает, поэтому его правки пользова�
 свой файл команды через `KernelGetCmdOptions.pluginLaunchFileHost`, а
 `Wine.getCmd()` обёртку игнорирует. OptiScaler собран только под x86-64 и в
 32-битном prefix (`syswow64` отсутствует) пропускается.
+Плагин XInput (`sanjay900/xinputemu`, архив `build.zip`) выставляет DirectInput/HID-геймпады
+(DualShock 4, обычные USB) как XInput. В `getRegistry()` он пишет в HKLM
+`System\CurrentControlSet\Services\WineBus` (`DisableHidraw=1`, `Enable SDL=1`,
+`Map Controllers=1`; при выключении удаляет эти значения) и HKCU `DllOverrides`
+(`xinput1_1`…`xinput1_4`, `xinput9_1_0` → `native,builtin`). `DisableHidraw=1` переводит
+DualShock 4/DualSense и прочие геймпады с hidraw на SDL: winebus строит HID-дескриптор
+SDL-контроллера в XInput-раскладке, и `winexinput.sys`/`xinput1_*` Wine отдают его как
+XInput. Полезная нагрузка (x86/x64 DLL эмулятора и `hidapi.dll`, шаблон `input_config.ini`)
+лежит в `drive_c/ProgramData/ProteWine/xinput`, а `state.json` и бэкапы DLL игр — в
+`data/configs/xinput`, чтобы сброс prefix/смена раннера не теряли манифест и бэкапы
+для файлов в папках игр. При запуске игры `getEnv()`
+определяет разрядность PE-заголовка exe (через `od`) и кладёт файлы нужной разрядности
+рядом с exe (жёсткая ссылка из payload или копия) с бэкапом существующих DLL;
+`input_config.ini` эмулятор читает из рабочего каталога игры. Выключение плагина
+(`syncState()`) возвращает исходные DLL и удаляет наши файлы (если их не заменили),
+`ProgramData/ProteWine/xinput` и `data/configs/xinput`. Автослой установки называется `XInput <версия>`.
 Базовые плагины DXVK, VKD3D, D7VK и GXVK наследуют `GitHubDllPlugin.getRegistry()`: DLL-оверрайды
 регистрируются в `HKEY_CURRENT_USER\Software\Wine\DllOverrides`, строки
 складываются в `drive_c/registry.reg` и применяются после установки плагинов
@@ -185,7 +201,9 @@ Proton не трогает, поэтому его правки пользова�
 `.reg` пишутся прямо в `system.reg`/`user.reg`/`userdef.reg` без запуска Wine.
 Если жив wineserver (он держит реестр в памяти и перезаписывает ветви при
 выходе), сервер останавливается `wineserver -k` и импорт повторяется;
-`regedit /S` больше не используется. Источник значения один — `getDllOverride()`: у VKD3D
+`regedit /S` больше не используется. Удаление (`=-`, `[-KEY]`) работает и через симлинки
+вроде `CurrentControlSet → ControlSet001`: переход по ссылке выполняется до проверки
+оставшегося пути. Источник значения один — `getDllOverride()`: у VKD3D
 `native` без builtin-фолбэка, у DXVK/D7VK/GXVK — `native,builtin`. То же
 значение уходит в `WINEDLLOVERRIDES`; реестр нужен prefix'у целиком (winecfg
 и запуски мимо ProteWine). Записи пишутся только для установленного плагина,
