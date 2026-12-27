@@ -6,7 +6,7 @@ GPUI-окно и тяжёлые операции живут в Rust. Runtime н�
 
 ## Сборка
 
-Требования: Rust 1.97.1, Node/esbuild только на этапе сборки, Linux x86_64.
+Требования: Rust 1.97.1, Node/esbuild только на этапе сборки, Zig и Linux x86_64.
 
 ```bash
 npm install
@@ -20,9 +20,17 @@ bash scripts/build-binary.sh
 3. `cargo +1.97.1 build --release -p protewine` → встраивает bytecode, шрифты и иконку.
 4. `strip` и копирование в `dist/protewine`.
 
-Переменные сборки: `CARGO_TARGET_DIR` (по умолчанию `/tmp/pw-target`) и
-`LIBRARY_PATH` (по умолчанию `/tmp/syslibs`). Для X11-линковки нужен
-`libxkbcommon-x11.so`; скрипт создаёт symlink из `.so.0`, если его нет.
+C/C++ и линковка идут через `scripts/zig-cc.sh` (symlink-обёртки в
+`.build/zig`), цель — `x86_64-linux-gnu.2.39`, то есть glibc 2.39 (Ubuntu 24.04),
+а не libc хоста. Иначе бинарь требует GLIBC_2.40+ и не запускается на 24.04.
+Обёртка заменяет rust-трипл `--target=x86_64-unknown-linux-gnu` из cc-rs на
+трипл Zig; `PROTEWINE_ZIG_TARGET` переопределяет цель.
+
+Переменные сборки: `CARGO_TARGET_DIR` (по умолчанию `/tmp/pw-target`),
+`LIBRARY_PATH` (по умолчанию `/tmp/syslibs`), `ZIG` (по умолчанию `zig`). Для
+X11-линковки нужен `libxkbcommon-x11.so`; скрипт создаёт symlink из `.so.0`,
+если его нет, и передаёт каталог линкеру через `-L native` в `RUSTFLAGS`
+(Zig не читает `LIBRARY_PATH`).
 
 Версия приложения берётся только из `package.json`: `scripts/sync-version.mjs`
 переносит её в `rust/app/Cargo.toml` и `package-lock.json`, а
@@ -89,6 +97,13 @@ Wayland — через `xdg-toplevel-icon-v1` (KDE рисует её в титл
 npm run typecheck    # tsc --noEmit + svelte-check
 cd rust && CARGO_TARGET_DIR=/tmp/pw-target LIBRARY_PATH=/tmp/syslibs \
   cargo +1.97.1 check --workspace
+```
+
+Проверка максимальной требуемой glibc в собранном бинаре:
+
+```bash
+objdump -T dist/protewine | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+# должно быть не выше GLIBC_2.39 (Ubuntu 24.04)
 ```
 
 ## Переменные окружения

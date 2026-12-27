@@ -218,7 +218,7 @@ ProteWine использует два языка:
 
 ## Для разработчиков
 
-Нужны Rust 1.97.1, Node.js/npm и Linux `x86_64`. Node.js нужен только для сборки.
+Нужны Rust 1.97.1, Node.js/npm, Zig и Linux `x86_64`. Node.js нужен только для сборки. Zig компилирует C/C++ и линкует бинарь с glibc 2.39 (Ubuntu 24.04), поэтому сборка не зависит от glibc хоста.
 
 ```bash
 npm install

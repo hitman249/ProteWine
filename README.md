@@ -218,7 +218,7 @@ Technical notes for developers are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.m
 
 ## For developers
 
-Requirements: Rust 1.97.1, Node.js/npm, and Linux `x86_64`. Node.js is only needed for the build.
+Requirements: Rust 1.97.1, Node.js/npm, Zig, and Linux `x86_64`. Node.js is only needed for the build. Zig compiles C/C++ code and links the binary against glibc 2.39 (Ubuntu 24.04), so builds do not depend on the host glibc version.
 
 ```bash
 npm install
