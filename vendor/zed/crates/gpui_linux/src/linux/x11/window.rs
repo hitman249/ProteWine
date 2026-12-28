@@ -277,6 +277,9 @@ pub struct X11WindowState {
     maximized_vertical: bool,
     maximized_horizontal: bool,
     hidden: bool,
+    /// Мы отправили WM_CHANGE_STATE Iconic и ещё не получили фокус обратно:
+    /// страховка от гонки, если `_NET_WM_STATE_HIDDEN` пришёл позже activate().
+    minimize_requested: bool,
     active: bool,
     hovered: bool,
     pub(crate) force_render_after_recovery: bool,
@@ -834,6 +837,7 @@ impl X11WindowState {
                 maximized_vertical: false,
                 maximized_horizontal: false,
                 hidden: false,
+                minimize_requested: false,
                 appearance,
                 handle,
                 background_appearance: WindowBackgroundAppearance::Opaque,
@@ -1140,6 +1144,8 @@ impl X11WindowStatePtr {
         // the client, and focus is the conventional means for the user to zero it.
         if state.active && !was_active {
             set_wm_hints_urgency(&self.xcb, self.x_window, false);
+            // Пользователь сам вернул окно из панели задач: remap/MapWindow не нужен.
+            state.minimize_requested = false;
         }
 
         // Свёрнутость меняется через `_NET_WM_STATE_HIDDEN` и приходит сюда же.
@@ -1527,18 +1533,49 @@ impl PlatformWindow for X11Window {
     }
 
     fn activate(&self) {
-        let data = [1, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
-        let message = xproto::ClientMessageEvent::new(
-            32,
-            self.0.x_window,
-            self.0.state.borrow().atoms._NET_ACTIVE_WINDOW,
-            data,
-        );
+        let (root_window, active_atom, restore, minimize_requested) = {
+            let state = self.0.state.borrow();
+            (
+                state.x_root_window,
+                state.atoms._NET_ACTIVE_WINDOW,
+                state.hidden || state.minimize_requested,
+                state.minimize_requested,
+            )
+        };
+        if minimize_requested {
+            self.0.state.borrow_mut().minimize_requested = false;
+        }
+
+        // Свёрнутое (Iconic) окно нужно сначала вернуть в Normal: XMapRaised
+        // переводит Iconic → Normal по ICCCM, а `_NET_ACTIVE_WINDOW` с
+        // source=2 (pager) KWin выполняет и для только что развёрнутого окна.
+        // source=1 с timestamp=0 он для Iconic-окна игнорирует.
+        let source = if restore {
+            check_reply(
+                || "X11 MapWindow failed while restoring minimized window.",
+                self.0.xcb.map_window(self.0.x_window),
+            )
+            .log_err();
+            check_reply(
+                || "X11 raise failed while restoring minimized window.",
+                self.0.xcb.configure_window(
+                    self.0.x_window,
+                    &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE),
+                ),
+            )
+            .log_err();
+            2
+        } else {
+            1
+        };
+
+        let data = [source, xproto::Time::CURRENT_TIME.into(), 0, 0, 0];
+        let message = xproto::ClientMessageEvent::new(32, self.0.x_window, active_atom, data);
         self.0
             .xcb
             .send_event(
                 false,
-                self.0.state.borrow().x_root_window,
+                root_window,
                 xproto::EventMask::SUBSTRUCTURE_REDIRECT | xproto::EventMask::SUBSTRUCTURE_NOTIFY,
                 message,
             )
@@ -1655,8 +1692,9 @@ impl PlatformWindow for X11Window {
     }
 
     fn minimize(&self) {
-        let state = self.0.state.borrow();
+        let mut state = self.0.state.borrow_mut();
         const WINDOW_ICONIC_STATE: u32 = 3;
+        state.minimize_requested = true;
         let message = ClientMessageEvent::new(
             32,
             self.0.x_window,

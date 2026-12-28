@@ -125,6 +125,10 @@ pub struct WaylandWindowState {
     maximized: bool,
     /// `xdg_toplevel.state.suspended`: окно свёрнуто/композитор его не показывает.
     suspended: bool,
+    /// Мы сами запросили minimize и ещё не получили фокус обратно. Нужен,
+    /// потому что xdg-shell не присылает состояние свёрнутости на старых
+    /// композиторах (xdg-shell < 6).
+    minimize_requested: bool,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
     client: WaylandClientStatePtr,
@@ -759,6 +763,7 @@ impl WaylandWindowState {
             fullscreen: false,
             maximized: false,
             suspended: false,
+            minimize_requested: false,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
             in_progress_configure: None,
@@ -1702,7 +1707,14 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn set_focused(&self, focus: bool) {
-        self.state.borrow_mut().active = focus;
+        {
+            let mut state = self.state.borrow_mut();
+            state.active = focus;
+            if focus {
+                // Пользователь вернул окно из панели задач: remap не нужен.
+                state.minimize_requested = false;
+            }
+        }
         let callback = self.callbacks.borrow_mut().active_status_change.take();
         if let Some(mut fun) = callback {
             fun(focus);
@@ -1924,6 +1936,44 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn activate(&self) {
+        // В xdg-shell нет запроса «unminimize»: после игрового запуска
+        // композитор не отдаёт фокус свёрнутому окну, а выданный без свежего
+        // ввода xdg_activation-токен KWin отклоняет. Поэтому возвращаем окно
+        // сами: снимаем поверхность (`attach(None)` + commit) и повторяем
+        // начальный commit. Композитор присылает configure, а следующий кадр
+        // снова привязывает буфер и показывает toplevel.
+        let remap = {
+            let state = self.borrow();
+            state.minimize_requested && state.surface_state.toplevel().is_some()
+        };
+        if remap {
+            let (surface, toplevel, app_id) = {
+                let mut state = self.borrow_mut();
+                state.minimize_requested = false;
+                state.pending_frame_callback = None;
+                state.redraw_requested = true;
+                state.presentation = PresentationState::Unpresented;
+                state.surface.attach(None, 0, 0);
+                state.surface.commit();
+                let surface = state.surface.clone();
+                let toplevel = state.surface_state.toplevel().cloned();
+                let app_id = state.app_id.clone();
+                (surface, toplevel, app_id)
+            };
+            // KWin пересоздаёт WaylandWindow после unmap и берёт WM_CLASS из
+            // имени процесса. Повторная смена app_id (через пустое значение,
+            // иначе xdg_toplevel_set_app_id не эмитит appIdChanged) сохраняет
+            // `com.protewine`, а с ним и иконку/группировку в панели задач.
+            if let (Some(toplevel), Some(app_id)) = (toplevel, app_id) {
+                toplevel.set_app_id(String::new());
+                toplevel.set_app_id(app_id);
+            }
+            self.0.frame_loop.set(FrameLoop::Unconfigured);
+            // Начальный commit без буфера: после него compositor шлёт configure.
+            surface.commit();
+            return;
+        }
+
         // Try to request an activation token. Even though the activation is likely going to be rejected,
         // KWin and Mutter can use the app_id to visually indicate we're requesting attention.
         let state = self.borrow();
@@ -1993,7 +2043,9 @@ impl PlatformWindow for WaylandWindow {
     }
 
     fn minimize(&self) {
-        if let Some(toplevel) = self.borrow().surface_state.toplevel() {
+        let toplevel = self.borrow().surface_state.toplevel().cloned();
+        if let Some(toplevel) = toplevel {
+            self.borrow_mut().minimize_requested = true;
             toplevel.set_minimized();
         }
     }
