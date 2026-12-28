@@ -12,15 +12,40 @@ type Architecture = 'x86' | 'x64';
 
 const ARCHITECTURES: Architecture[] = ['x86', 'x64'];
 
-/** DLL-эмулятор xinputemu и его зависимость hidapi; dinput8/wh не нужны. */
-const EMULATOR_FILES: string[] = [
-  'xinput1_1.dll',
-  'xinput1_2.dll',
-  'xinput1_3.dll',
-  'xinput1_4.dll',
-  'xinput9_1_0.dll',
-  'hidapi.dll',
+/** Библиотеки XInput, которые игра ищет рядом с exe (xinput9_1_0 — тоже). */
+const XINPUT_LIBRARIES: string[] = [
+  'xinput1_1',
+  'xinput1_2',
+  'xinput1_3',
+  'xinput1_4',
+  'xinput9_1_0',
 ];
+
+/** Шимы, которые плагин кладёт рядом с exe вместо настоящего xinputemu. */
+const SHIM_FILES: string[] = XINPUT_LIBRARIES.map((library: string): string => `${library}.dll`);
+
+/**
+ * DLL xinputemu и его зависимость hidapi лежат в payload внутри prefix:
+ * шим грузит их из C:\ProgramData\ProteWine\xinput\payload\<разрядность>.
+ * dinput8/wh не нужны.
+ */
+const EMULATOR_FILES: string[] = [...SHIM_FILES, 'hidapi.dll'];
+
+/**
+ * Файлы в папке игры, которые плагин возвращает/удаляет при выключении.
+ * `hidapi.dll` остался от прежней версии плагина (он клал его рядом с exe);
+ * у новых установок в `state.files` его нет, поэтому чужой hidapi не трогаем.
+ */
+const RESTORE_FILES: string[] = [...SHIM_FILES, 'hidapi.dll'];
+
+/**
+ * Шимы общие для всех prefix: локально лежат в `<root>/bin/xinput-shim`
+ * (`SHIM_DIR` относительно `<root>/bin`), а в репозитории — в
+ * `assets/xinput-shim` (оттуда скачиваются при отсутствии файлов в
+ * портативной сборке).
+ */
+const SHIM_DIR: string = '/xinput-shim';
+const SHIM_REPO_DIR: string = '/assets/xinput-shim';
 
 const CONFIG_FILE: string = 'input_config.ini';
 
@@ -50,16 +75,21 @@ const PE_HEADER_OFFSET_AT: number = 0x3c;
 const PE_MACHINE_AT: number = 4;
 
 type XinputPayload = {
-  /** MD5 файлов эмулятора в каталоге разрядности. */
+  /** MD5 DLL эмулятора и hidapi в `payload/<arch>` (ключ — имя файла). */
   files: Record<string, string>,
+  /** MD5 шимов из `<root>/bin/xinput-shim/<arch>` (ключ — имя файла шима). */
+  shims: Record<string, string>,
   /** MD5 шаблона `input_config.ini`, который лежит рядом с полезной нагрузкой. */
   config: string,
+  /** Отпечаток payload и шимов: по нему видно, что игры пора обновить. */
+  stamp: string,
 };
 
 type XinputGameState = {
   arch: Architecture,
+  /** Отпечаток payload (`XinputPayload.stamp`), из которого поставлены шимы. */
   payloadVersion: string,
-  /** MD5 установленных в каталог игры файлов эмулятора. */
+  /** MD5 установленных в каталог игры шимов (у старых записей — xinputemu). */
   files: Record<string, string>,
   /** Резервные копии исходных файлов игры: имя файла → имя копии или null. */
   backups: Record<string, string | null>,
@@ -116,18 +146,25 @@ function hasFiles(files: Record<string, string>): boolean {
   return EMULATOR_FILES.every((file: string): boolean => 'string' === typeof files[file] && 0 < files[file].length);
 }
 
+function hasShims(files: Record<string, string>): boolean {
+  return SHIM_FILES.every((file: string): boolean => 'string' === typeof files[file] && 0 < files[file].length);
+}
+
 function readPayload(value: unknown): XinputPayload | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
 
   const files: Record<string, string> = readStringRecord(value.files);
+  const shims: Record<string, string> = readStringRecord(value.shims);
 
-  if (!hasFiles(files) || 'string' !== typeof value.config || 0 === value.config.length) {
+  if (!hasFiles(files) || !hasShims(shims)
+    || 'string' !== typeof value.config || 0 === value.config.length
+    || 'string' !== typeof value.stamp || 0 === value.stamp.length) {
     return undefined;
   }
 
-  return {files, config: value.config};
+  return {files, shims, config: value.config, stamp: value.stamp};
 }
 
 function readGameState(value: unknown): XinputGameState | undefined {
@@ -147,7 +184,12 @@ function readGameState(value: unknown): XinputGameState | undefined {
 
   const files: Record<string, string> = readStringRecord(value.files);
 
-  if ('string' !== typeof value.payloadVersion || !hasFiles(files)) {
+  // Набор файлов может быть неполным: состояние с бэкапами пишется до замены
+  // файлов игры, поэтому после сбоя посередине установки часть MD5 ещё не
+  // записана. Такие записи не отбрасываем, иначе следующий запуск потеряет
+  // ссылки на исходные DLL в backups; isGameApplied()/installGamePayload()
+  // дозаполнят файлы. Старые записи содержат MD5 xinputemu, новые — шимов.
+  if ('string' !== typeof value.payloadVersion) {
     return undefined;
   }
 
@@ -198,11 +240,16 @@ function readState(value: unknown): XinputState | undefined {
  *    DualShock 4/DualSense и геймпады, которые SDL узнаёт как контроллер,
  *    winebus отдаёт через SDL-бэкенд в XInput-раскладке, и Wine выставляет их
  *    как XInput-устройства без сторонних DLL.
- * 2. Нативный xinputemu (sanjay900/xinputemu): DLL xinput1_1..1_4, xinput9_1_0
- *    и hidapi.dll кладутся рядом с exe игры (app-local) и подхватываются
- *    оверрайдом `native,builtin`. Эмулятор проксирует XInput-устройства Wine
- *    и сам разбирает HID-геймпады, которых нет в XInput Wine; раскладку
- *    нестандартного геймпада можно задать в `input_config.ini` рядом с exe.
+ * 2. Эмулятор xinputemu (sanjay900/xinputemu): настоящие DLL xinputemu и
+ *    hidapi.dll лежат в `C:\ProgramData\ProteWine\xinput\payload\<arch>`,
+ *    а рядом с exe игры кладутся только шимы xinput1_1..1_4/xinput9_1_0 с
+ *    оверрайдом `native,builtin`. Шим грузит xinputemu из payload и никогда
+ *    его не освобождает: игра может свободно вызывать FreeLibrary(xinputN.dll)
+ *    (так делает, например, расширение Clickteam XBOXGamepad), фоновый поток
+ *    xinputemu не теряет свой код и не падает. Эмулятор проксирует
+ *    XInput-устройства Wine и сам разбирает HID-геймпады, которых нет в
+ *    XInput Wine; раскладку нестандартного геймпада можно задать в
+ *    `input_config.ini` рядом с exe.
  *
  * Обратная сторона `DisableHidraw=1`: геймпады больше не видны в Wine как
  * сырые hidraw-устройства (на DualShock 4 не будет тачпада/гироскопа через
@@ -215,13 +262,7 @@ export default class Xinput extends GitHubDllPlugin {
   protected readonly description: string = 'XInput emulation for DirectInput/HID gamepads (DualShock 4, generic USB gamepads)';
   protected readonly repository: string = 'sanjay900/xinputemu';
   protected readonly cacheDirName: string = 'xinput';
-  protected readonly libraries: string[] = [
-    'xinput1_1',
-    'xinput1_2',
-    'xinput1_3',
-    'xinput1_4',
-    'xinput9_1_0',
-  ];
+  protected readonly libraries: string[] = XINPUT_LIBRARIES;
 
   /** Очередь установки файлов в каталоги игр: состояние пишется без гонок. */
   private ensureQueue: Promise<void> = Promise.resolve();
@@ -263,6 +304,67 @@ export default class Xinput extends GitHubDllPlugin {
 
   private async getStateFile(): Promise<string> {
     return await this.getStateDir() + '/state.json';
+  }
+
+  private async getShimDir(arch: Architecture): Promise<string> {
+    return `${await this.appFolders.getBinDir()}${SHIM_DIR}/${arch}`;
+  }
+
+  private async getShimFile(arch: Architecture, file: string): Promise<string> {
+    return `${await this.getShimDir(arch)}/${file}`;
+  }
+
+  /**
+   * Проверяет, что шимы в `<root>/bin/xinput-shim/<arch>` совпадают с
+   * записанными в state. Отсутствие файла — false: установка плагина
+   * (`installRelease`) скачает шимы из репозитория.
+   */
+  private async shimsMatch(arch: Architecture, expected: Record<string, string>): Promise<boolean> {
+    for (const file of SHIM_FILES) {
+      const path: string = await this.getShimFile(arch, file);
+
+      if (!await this.fs.isFile(path) || await this.fs.getMd5File(path) !== expected[file]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * Гарантирует наличие шимов в `<root>/bin/xinput-shim/<arch>` и возвращает
+   * их MD5. В портативной сборке файлов может не быть — тянем их из
+   * репозитория тем же способом, что и остальные bin-утилиты (`Update.init`).
+   */
+  private async ensureShimFiles(arch: Architecture): Promise<Record<string, string>> {
+    const dir: string = await this.getShimDir(arch);
+    await this.fs.mkdir(dir);
+    const hashes: Record<string, string> = {};
+
+    for (const file of SHIM_FILES) {
+      const path: string = `${dir}/${file}`;
+
+      if (!await this.fs.isFile(path)) {
+        await this.network.download(this.network.getRepo(`${SHIM_REPO_DIR}/${arch}/${file}`), path);
+      }
+
+      if (!await this.fs.isFile(path)) {
+        throw new Error(`XInput shim is missing: ${path}`);
+      }
+
+      hashes[file] = await this.fs.getMd5File(path);
+    }
+
+    return hashes;
+  }
+
+  private getPayloadStamp(
+    version: string,
+    files: Record<string, string>,
+    shims: Record<string, string>,
+    config: string,
+  ): string {
+    return Utils.md5(Utils.jsonEncode({version, files, shims, config}));
   }
 
   private async readState(): Promise<XinputState | undefined> {
@@ -336,6 +438,10 @@ export default class Xinput extends GitHubDllPlugin {
       if (!await this.payloadMatches(`${rootDir}/payload/${arch}`, payload.files)) {
         return false;
       }
+
+      if (!await this.shimsMatch(arch, payload.shims)) {
+        return false;
+      }
     }
 
     return true;
@@ -359,8 +465,11 @@ export default class Xinput extends GitHubDllPlugin {
 
   /**
    * Раскладывает полезную нагрузку из архива релиза в prefix:
-   * `payload/x64`, `payload/x86`, шаблон `input_config.ini`; состояние с
-   * бэкапами игр пишется в `data/configs/xinput/state.json` вне prefix.
+   * `payload/x86`, `payload/x64` (xinputemu + hidapi), шаблон
+   * `input_config.ini`; состояние с бэкапами игр пишется в
+   * `data/configs/xinput/state.json` вне prefix. Шимы берутся из
+   * `<root>/bin/xinput-shim` (при отсутствии скачиваются из репозитория),
+   * их MD5 тоже попадают в state, чтобы обновление шимов доехало до игр.
    * Состояние игр сохраняем: при обновлении версии и сбросе prefix бэкапы и
    * списки файлов нужны, чтобы отключение плагина вернуло исходные DLL игр.
    */
@@ -382,6 +491,11 @@ export default class Xinput extends GitHubDllPlugin {
     if (!await this.fs.isFile(configSource)) {
       throw new Error(`XInput archive is missing "${CONFIG_FILE}".`);
     }
+
+    const shims: Record<Architecture, Record<string, string>> = {
+      x86: await this.ensureShimFiles('x86'),
+      x64: await this.ensureShimFiles('x64'),
+    };
 
     const rootDir: string = await this.getRootDir();
     const payloadRoot: string = `${rootDir}/payload`;
@@ -406,7 +520,12 @@ export default class Xinput extends GitHubDllPlugin {
         files[file] = await this.fs.getMd5File(dest);
       }
 
-      payload[arch] = {files, config: templateMd5};
+      payload[arch] = {
+        files,
+        shims: shims[arch],
+        config: templateMd5,
+        stamp: this.getPayloadStamp(release.version, files, shims[arch], templateMd5),
+      };
     }
 
     await this.writeState({
@@ -448,11 +567,11 @@ export default class Xinput extends GitHubDllPlugin {
   }
 
   /**
-   * Перед запуском игры плагин кладёт app-local DLL эмулятора рядом с exe.
+   * Перед запуском игры плагин кладёт app-local шимы xinputN.dll рядом с exe.
    * `Plugins.getEnv()` вызывает `getEnv()` для установленного плагина, поэтому
    * здесь же поддерживаются в актуальном состоянии файлы для Steam-ярлыков и
    * игр, добавленных после установки плагина. Ошибки не должны ломать запуск:
-   * без DLL остаётся штатный XInput Wine из SDL-бэкенда.
+   * без шимов остаётся штатный XInput Wine из SDL-бэкенда.
    */
   public async getEnv(): Promise<EnvType> {
     const config: Config | undefined = this.config;
@@ -523,7 +642,7 @@ export default class Xinput extends GitHubDllPlugin {
     const gameDir: string = this.fs.dirname(exeFile);
     const entry: XinputGameState | undefined = state.games[gamePath];
 
-    if (await this.isGameApplied(gameDir, entry, arch, state.version)) {
+    if (await this.isGameApplied(gameDir, entry, arch, payload)) {
       return;
     }
 
@@ -534,19 +653,22 @@ export default class Xinput extends GitHubDllPlugin {
     gameDir: string,
     entry: XinputGameState | undefined,
     arch: Architecture,
-    version: string,
+    payload: XinputPayload,
   ): Promise<boolean> {
-    if (!entry || entry.arch !== arch || entry.payloadVersion !== version) {
+    if (!entry || entry.arch !== arch || entry.payloadVersion !== payload.stamp) {
       return false;
     }
 
-    const names: Set<string> = new Set<string>(await this.fs.readDir(gameDir));
+    for (const file of SHIM_FILES) {
+      const path: string = `${gameDir}/${file}`;
 
-    if (!EMULATOR_FILES.every((file: string): boolean => names.has(file))) {
-      return false;
+      if (entry.files[file] !== payload.shims[file]
+        || !await this.fs.isFile(path) || await this.fs.getMd5File(path) !== payload.shims[file]) {
+        return false;
+      }
     }
 
-    return !entry.configMd5 || names.has(CONFIG_FILE);
+    return !entry.configMd5 || await this.fs.isFile(`${gameDir}/${CONFIG_FILE}`);
   }
 
   private async installGamePayload(
@@ -564,10 +686,18 @@ export default class Xinput extends GitHubDllPlugin {
       return;
     }
 
+    const shimDir: string = await this.getShimDir(arch);
+    const shims: Record<string, string> = await this.ensureShimFiles(arch);
+
+    if (!SHIM_FILES.every((file: string): boolean => shims[file] === payload.shims[file])) {
+      console.warn('[ProteWine] XInput shims are out of date:', shimDir);
+      return;
+    }
+
     const previous: XinputGameState | undefined = state.games[gamePath];
     const entry: XinputGameState = {
       arch,
-      payloadVersion: state.version,
+      payloadVersion: payload.stamp,
       files: Object.assign({}, previous?.files),
       backups: Object.assign({}, previous?.backups),
       configMd5: previous?.configMd5,
@@ -575,8 +705,8 @@ export default class Xinput extends GitHubDllPlugin {
     const backupDir: string = `${await this.getStateDir()}/backup/${Utils.md5(gamePath)}`;
     const pending: string[] = [];
 
-    for (const file of EMULATOR_FILES) {
-      const needsCopy: boolean = await this.prepareGameFile(file, gameDir, payload.files[file], backupDir, entry);
+    for (const file of SHIM_FILES) {
+      const needsCopy: boolean = await this.prepareGameFile(file, gameDir, payload.shims[file], backupDir, entry);
 
       if (needsCopy) {
         pending.push(file);
@@ -589,8 +719,8 @@ export default class Xinput extends GitHubDllPlugin {
     await this.writeState(state);
 
     for (const file of pending) {
-      await this.linkOrCopy(`${payloadDir}/${file}`, `${gameDir}/${file}`);
-      entry.files[file] = payload.files[file];
+      await this.linkOrCopy(`${shimDir}/${file}`, `${gameDir}/${file}`);
+      entry.files[file] = payload.shims[file];
       await this.writeState(state);
     }
 
@@ -681,16 +811,37 @@ export default class Xinput extends GitHubDllPlugin {
     entry.configMd5 = templateMd5;
   }
 
-  /** Жёсткая ссылка на полезную нагрузку, если ФС позволяет, иначе копирование. */
+  /**
+   * Жёсткая ссылка на файл-источник (шим), если ФС позволяет, иначе копирование.
+   * Сначала кладём во временный файл и подменяем dest только готовым файлом:
+   * при сбое посреди копирования в папке игры не остаётся недописанной DLL
+   * (состояние с бэкапами уже записано, и восстановление должно видеть либо
+   * исходный файл, либо целый шим).
+   */
   private async linkOrCopy(src: string, dest: string): Promise<void> {
-    await this.fs.rm(dest);
-    await this.fs.exec(`\\cp -a --link ${this.shellQuote(src)} ${this.shellQuote(dest)}`);
+    const tmp: string = `${dest}.protewine-${Utils.rand(100000, 999999)}.tmp`;
 
-    if (await this.fs.isFile(dest)) {
-      return;
+    try {
+      await this.fs.exec(`\\cp -a --link ${this.shellQuote(src)} ${this.shellQuote(tmp)}`);
+
+      if (!await this.fs.isFile(tmp)) {
+        await this.copyWithProgress(src, tmp);
+      }
+
+      if (await this.fs.isFile(tmp)) {
+        await this.fs.exec(`\\mv -f ${this.shellQuote(tmp)} ${this.shellQuote(dest)}`);
+
+        if (await this.fs.isFile(dest)) {
+          return;
+        }
+      }
+
+      await this.copyWithProgress(src, dest);
+    } finally {
+      if (await this.fs.isFile(tmp)) {
+        await this.fs.rm(tmp);
+      }
     }
-
-    await this.copyWithProgress(src, dest);
   }
 
   private shellQuote(value: string): string {
@@ -782,9 +933,14 @@ export default class Xinput extends GitHubDllPlugin {
       }
 
       const backupDir: string = `${await this.getStateDir()}/backup/${Utils.md5(gamePath)}`;
+      const payload: XinputPayload | undefined = state.payload[entry.arch];
 
-      for (const file of EMULATOR_FILES) {
-        await this.restoreGameFile(gameDir, file, entry, backupDir);
+      for (const file of RESTORE_FILES) {
+        // Для шимов дополнительно знаем MD5 из payload: после сбоя установки
+        // entry.files может быть неполным, но файл в игре уже наш шим.
+        const knownMd5: string | undefined = entry.files[file] ?? payload?.shims[file];
+
+        await this.restoreGameFile(gameDir, file, entry, backupDir, knownMd5);
       }
 
       await this.removeGameConfig(gameDir, entry);
@@ -796,6 +952,7 @@ export default class Xinput extends GitHubDllPlugin {
     file: string,
     entry: XinputGameState,
     backupDir: string,
+    knownMd5: string | undefined,
   ): Promise<void> {
     const dest: string = `${gameDir}/${file}`;
     const present: boolean = await this.fs.isFile(dest);
@@ -803,8 +960,8 @@ export default class Xinput extends GitHubDllPlugin {
     if (present) {
       const currentMd5: string = await this.fs.getMd5File(dest);
 
-      // Файл уже заменили (обновление DXVK-подобное или пользователь) — чужой не трогаем.
-      if (currentMd5 !== entry.files[file]) {
+      // Файл уже заменили (обновление игры или пользователь) — чужой не трогаем.
+      if (currentMd5 !== knownMd5) {
         return;
       }
     }

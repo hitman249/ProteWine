@@ -200,12 +200,21 @@ Proton не трогает, поэтому его правки пользова�
 (`xinput1_1`…`xinput1_4`, `xinput9_1_0` → `native,builtin`). `DisableHidraw=1` переводит
 DualShock 4/DualSense и прочие геймпады с hidraw на SDL: winebus строит HID-дескриптор
 SDL-контроллера в XInput-раскладке, и `winexinput.sys`/`xinput1_*` Wine отдают его как
-XInput. Полезная нагрузка (x86/x64 DLL эмулятора и `hidapi.dll`, шаблон `input_config.ini`)
-лежит в `drive_c/ProgramData/ProteWine/xinput`, а `state.json` и бэкапы DLL игр — в
-`data/configs/xinput`, чтобы сброс prefix/смена раннера не теряли манифест и бэкапы
-для файлов в папках игр. При запуске игры `getEnv()`
-определяет разрядность PE-заголовка exe (через `od`) и кладёт файлы нужной разрядности
-рядом с exe (жёсткая ссылка из payload или копия) с бэкапом существующих DLL;
+XInput. Полезная нагрузка (x86/x64 DLL xinputemu и `hidapi.dll`, шаблон `input_config.ini`)
+лежит в `drive_c/ProgramData/ProteWine/xinput/payload/<arch>`, а `state.json` и бэкапы
+DLL игр — в `data/configs/xinput`, чтобы сброс prefix/смена раннера не теряли манифест
+и бэкапы для файлов в папках игр. Рядом с exe игра получает не сам xinputemu, а
+маленькие шимы `xinput1_1.dll`…`xinput1_4.dll`/`xinput9_1_0.dll` из `<root>/bin/xinput-shim`
+(собираются `scripts/build-xinput-shim.sh`, при отсутствии скачиваются из репозитория):
+шим из `DllMain` грузит `payload/<arch>\<своё имя>.dll` через
+`LoadLibraryEx(..., LOAD_WITH_ALTERED_SEARCH_PATH)` и никогда не освобождает его.
+`xinputemu` создаёт фоновый поток опроса, но не держит ссылку на свой модуль, поэтому
+игра, вызывающая `FreeLibrary(xinputN.dll)` (например, расширение Clickteam
+`XBOXGamepad.mfx` при уничтожении объекта), выгрузила бы xinputemu и уронила бы его
+поток на исполнении выгруженного кода; с шимом выгружается только сам шим, а
+xinputemu и его поток живут до конца процесса. При запуске игры `getEnv()`
+определяет разрядность PE-заголовка exe (через `od`) и кладёт шимы нужной разрядности
+рядом с exe (жёсткая ссылка из `bin/xinput-shim` или копия) с бэкапом существующих DLL;
 `input_config.ini` эмулятор читает из рабочего каталога игры. Выключение плагина
 (`syncState()`) возвращает исходные DLL и удаляет наши файлы (если их не заменили),
 `ProgramData/ProteWine/xinput` и `data/configs/xinput`. Автослой установки называется `XInput <версия>`.

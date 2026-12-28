@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 # получают её копию, чтобы метаданные сборки не расходились с приложением.
 node scripts/sync-version.mjs
 node scripts/build-ui.mjs
+bash scripts/build-xinput-shim.sh
 
 if ! command -v "${ZIG:-zig}" >/dev/null; then
   echo '[build] нужен zig в PATH (сборка идёт через zig cc с glibc 2.39)' >&2
