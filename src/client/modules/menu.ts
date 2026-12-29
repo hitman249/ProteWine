@@ -355,7 +355,7 @@ export default class Menu extends EventListener {
         id: MenuItemId.GAMEPAD_MAPPING,
         icon: 'gamepad',
         title: 'Gamepad buttons',
-        description: 'Remap gamepad buttons for the menu and Wine/Proton games',
+        description: 'Remap gamepad buttons for multiple gamepads, the menu and Wine/Proton games',
         popup: PopupNames.GAMEPAD_MAPPING,
       },
     ];

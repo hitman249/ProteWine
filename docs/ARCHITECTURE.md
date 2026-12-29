@@ -568,15 +568,22 @@ HTTPS остаётся сквозным TLS (прокси видит адрес/
   `PopupGamepadMapping.svelte`): `src/server/modules/gamepads.ts` хранит
   `data/configs/gamepads/mapping.json` (`{version, devices:[{key, actions,
   sdlMappings, …}]}`, ключ `vid:pid` или `name:<имя>`), передаёт его в Rust
-  через `core.gamepad.setMapping()`. `build_mapping` заменяет привязки
-  выбранных действий (`up/down/left/right/accept/back/leftShoulder/rightShoulder`)
-  захваченной физической кнопкой; `core.gamepad.captureStart()` переводит
-  опрос в режим захвата (EV_KEY press или hat EV_ABS, action-события не
-  генерируются), `poll().captured` возвращает `{deviceId, binding}`, а
-  `captureCancel()` снимает режим и выравнивает состояние без событий.
-  `core.gamepad.describe()` отдаёт для попапа текущие/стандартные подписи
-  кнопок (`input_*_label` профиля + evdev-алиасы вроде `R3`) и готовые
-  SDL-раскладки.
+  через `core.gamepad.setMapping()`. Несколько подключённых геймпадов можно
+  переназначить независимо (попап переключает выбранный геймпад; одинаковые
+  модели с одним ключом `vid:pid` делят одну раскладку, как и GUID в SDL);
+  режим **Apply to all gamepads** (`Gamepads.setBindingAll`) применяет один
+  захваченный код ко всем подключённым ключам — Rust игнорирует привязку там,
+  где устройство не поддерживает код; в mapping.json сохраняются все
+  подключённые устройства, а незаремапленные получают дефолтные
+  SDL-раскладки из RetroArch-профиля. `core.gamepad.captureStart(action, deviceKey)`
+  ограничивает захват выбранным геймпадом, чтобы нажатие на другом устройстве
+  не переназначило чужую раскладку; режим захвата подавляет action-события
+  (EV_KEY press, hat/аналоговые оси), `poll().captured` возвращает
+  `{deviceId, binding}`, а `captureCancel()` снимает режим и выравнивает
+  состояние без событий. `core.gamepad.describe()` отдаёт для попапа
+  текущие/стандартные подписи кнопок (`input_*_label` профиля +
+  evdev-алиасы вроде `R3`), per-action `overridden` и готовые SDL-раскладки
+  для всех устройств (с overrides или дефолтные).
 - Действия перенастройки покрывают стандартные элементы управления:
   `up/down/left/right`, `leftShoulder/leftTrigger/leftStick` (L1/L2/L3),
   `rightShoulder/rightTrigger/rightStick` (R1/R2/R3), `accept/back` (A/B),
@@ -591,20 +598,35 @@ HTTPS остаётся сквозным TLS (прокси видит адрес/
   `hN.X` или кнопка/ось), `leftx/lefty/rightx/righty` (`aN`/`aN~`) и
   триггеры; кнопки переводятся из evdev-кодов в индексы SDL
   (`sdl_buttons`/`sdl_axes`/`sdl_hats` повторяют нумерацию
-  `SDL_sysjoystick.c`). Раскладки пишутся в
+  `SDL_sysjoystick.c`). Раскладки всех известных устройств (переназначенных
+  с overrides, незаремапленных с RetroArch-профилем — дефолтные из профиля;
+  без профиля остаётся встроенная раскладка SDL) пишутся в
   `data/configs/gamepads/sdl_mappings.txt` и передаются через
-  `SDL_GAMECONTROLLERCONFIG_FILE` (SDL загружает файл сам, в том числе
-  несколько устройств и шин USB/BT). Registry `WineBus\map` не
+  `SDL_GAMECONTROLLERCONFIG_FILE` (SDL загружает файл сам, в том числе для
+  нескольких геймпадов и шин USB/BT). Registry `WineBus\map` не
   используется: в Wine 10–12 `sdl_bus_load_mappings` падает с page fault
   при чтении любого REG_SZ из этого ключа, поэтому `Gamepads.getRegistry()`
-  снимает старые значения `ProteWine<idx>_<slot>` и пишет только
-  `Devices\<VID>/<PID>\Hidraw=0` (Wine 11+ переводит конкретный геймпад на
-  SDL-бэкенд), `Enable SDL=1`/`Map Controllers=1`. Сохранение из попапа
-  применяет registry через `Plugins.applyExtraRegistry()`, обновляет
-  `steam.sh` и пересобирает привязки уже подключённых устройств без
-  reconnect; перед игрой с активной раскладкой wineserver перезапускается,
-  чтобы winedevice унаследовал `SDL_GAMECONTROLLERCONFIG_FILE`. Debug-запуск
-  сворачивает окно ProteWine так же, как Play.
+  снимает старые значения `ProteWine<idx>_<slot>` и пишет
+  `Devices\<VID>/<PID>\Hidraw=0` для всех устройств с SDL-раскладкой
+  (Wine 11+ переводит конкретный геймпад на SDL-бэкенд),
+  `Enable SDL=1`/`Map Controllers=1`. Сохранение из попапа применяет
+  registry через `Plugins.applyExtraRegistry()`, обновляет `steam.sh` и
+  пересобирает привязки уже подключённых устройств без reconnect; перед
+  игрой с активной раскладкой wineserver перезапускается, чтобы winedevice
+  унаследовал `SDL_GAMECONTROLLERCONFIG_FILE`. Debug-запуск сворачивает окно
+  ProteWine так же, как Play.
+- Настройка `Prefix → Settings → ProteWine Input` (`protewineInput` в
+  `settings.json`, по умолчанию включена, плагин `protewine-input.ts`,
+  `Enable`/`Disable`, описание `Apply gamepad button remapping in games
+  (menu control stays enabled)`) управляет только игровой стороной. При
+  выключении `Gamepads.getEnv()` не отдаёт `SDL_GAMECONTROLLERCONFIG_FILE`,
+  `writeSdlConfig()` пишет пустой файл, `getRegistry()` снимает
+  `Hidraw=0` у устройств и (если XInput выключен) `Enable SDL`/`Map
+  Controllers`, `hasActiveMappings()` запрещает перезапуск wineserver, а
+  `steam.sh` пересобирается без SDL-env. Переключение из меню сразу
+  вызывает `Gamepads.syncInputConfig()` + `applyExtraRegistry` +
+  `updateSteamScripts()`. Управление геймпадом в меню ProteWine (evdev,
+  RetroArch-раскладки и переназначение кнопок) остаётся активным.
 - `rust/gpuix-native` / `vendor/zed` отдают в JS событие `windowState`
   (`windowActive`, `windowMinimized`) при смене фокуса и свёрнутости
   (`observe_window_activation` + новая подписка `observe_window_minimized`).

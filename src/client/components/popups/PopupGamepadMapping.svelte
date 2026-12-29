@@ -25,7 +25,7 @@
   };
 
   type MappingItem = {
-    kind: 'switch' | 'action' | 'reset',
+    kind: 'switch' | 'apply-all' | 'action' | 'reset',
     title: string,
     description: string,
     icon: string,
@@ -66,6 +66,7 @@
   let data: MappingItem[] = $state([]);
   let loading: boolean = $state(true);
   let capturing: boolean = $state(false);
+  let apply_all: boolean = $state(false);
   let status: string | undefined = $state();
 
   let destroyed: boolean = false;
@@ -77,12 +78,43 @@
     viewport_height = height;
   }
 
+  /**
+   * Несколько физических геймпадов одной модели имеют один ключ `vid:pid` и
+   * общую раскладку (SDL различает устройства по GUID модели), поэтому в
+   * списке перенастройки оставляем один пункт на ключ.
+   */
+  function normalize_devices(report: CoreGamepadDescribeDevice[]): CoreGamepadDescribeDevice[] {
+    const seen: Set<string> = new Set();
+    const result: CoreGamepadDescribeDevice[] = [];
+
+    for (const device of report) {
+      if (seen.has(device.key)) {
+        continue;
+      }
+      seen.add(device.key);
+      result.push(device);
+    }
+
+    return result;
+  }
+
   function current_device(): CoreGamepadDescribeDevice | undefined {
     if (0 === devices.length) {
       return undefined;
     }
 
     return devices[Math.min(device_index, devices.length - 1)];
+  }
+
+  function header_right(): string {
+    const device: CoreGamepadDescribeDevice | undefined = current_device();
+    if (!device) {
+      return '';
+    }
+
+    return devices.length > 1
+      ? `${device_index + 1}/${devices.length} ${device.name}`
+      : device.name;
   }
 
   function build_items(): MappingItem[] {
@@ -95,11 +127,22 @@
     const items: MappingItem[] = [];
 
     if (devices.length > 1) {
+      const overridden: number = device.actions.filter(
+        (item): boolean => item.overridden,
+      ).length;
+      const status: string = overridden > 0 ? ` (${overridden} remapped)` : ' (RetroArch defaults)';
+
       items.push({
         kind: 'switch',
-        title: `Gamepad: ${device.name}`,
+        title: `Gamepad ${device_index + 1}/${devices.length}: ${device.name}${status}`,
         description: 'Press Enter to switch the active gamepad',
         icon: 'gamepad',
+      });
+      items.push({
+        kind: 'apply-all',
+        title: `Apply to all gamepads: ${apply_all ? 'Enable' : 'Disable'}`,
+        description: 'Capture a button or axis once and assign it to every connected gamepad',
+        icon: apply_all ? 'gamepad' : 'settings',
       });
     }
 
@@ -134,7 +177,7 @@
         return;
       }
 
-      devices = report || [];
+      devices = normalize_devices(report || []);
 
       if (device_index >= devices.length) {
         device_index = 0;
@@ -166,9 +209,16 @@
 
   async function refresh_devices(report: CoreGamepadDescribeDevice[], keep_index: number): Promise<void> {
     const generation: number = ++request_generation;
-    devices = report || [];
+    const current_key: string | undefined = current_device()?.key;
+    devices = normalize_devices(report || []);
 
-    if (device_index >= devices.length) {
+    const matched: number = undefined === current_key
+      ? -1
+      : devices.findIndex((device: CoreGamepadDescribeDevice): boolean => device.key === current_key);
+
+    if (matched >= 0) {
+      device_index = matched;
+    } else if (device_index >= devices.length) {
       device_index = 0;
     }
 
@@ -216,6 +266,35 @@
     }
   }
 
+  async function save_binding_all(
+    action: CoreGamepadAction,
+    binding: CoreGamepadBinding,
+    keep_index: number,
+  ): Promise<void> {
+    status = 'Saving...';
+
+    try {
+      const report: CoreGamepadDescribeDevice[] = await api.getGamepads().setBindingAll(action, binding);
+
+      if (destroyed) {
+        return;
+      }
+
+      await refresh_devices(report, keep_index);
+
+      if (!destroyed) {
+        status = 'Button mapping saved for all connected gamepads';
+      }
+    } catch (error: unknown) {
+      if (destroyed) {
+        return;
+      }
+
+      console.error('[ProteWine] gamepad mapping save-all failed:', error);
+      status = `Save failed: ${String(error)}`;
+    }
+  }
+
   function start_capture(item: MappingItem): void {
     const device: CoreGamepadDescribeDevice | undefined = current_device();
     const action: CoreGamepadAction | undefined = item.action;
@@ -228,8 +307,10 @@
     const keep_index: number = list?.getIndex() ?? selected_index;
 
     capturing = true;
-    status = `Press a button or move an axis for "${item.title}" (Esc cancels)`;
+    status = `Press a button or move an axis for "${item.title}"${apply_all ? ' (applies to all gamepads)' : ''} (Esc cancels)`;
 
+    // Захват ограничен выбранным геймпадом: нажатие на другом подключённом
+    // устройстве не переназначит чужую раскладку.
     client.getGamepad().beginCapture(action, (binding?: CoreGamepadBinding): void => {
       capturing = false;
 
@@ -242,8 +323,12 @@
         return;
       }
 
-      void save_binding(key, action, binding, keep_index);
-    });
+      if (apply_all) {
+        void save_binding_all(action, binding, keep_index);
+      } else {
+        void save_binding(key, action, binding, keep_index);
+      }
+    }, key);
   }
 
   async function reset_device(): Promise<void> {
@@ -330,6 +415,18 @@
         await reset_device();
       } else if ('switch' === item.kind) {
         await switch_device();
+      } else if ('apply-all' === item.kind) {
+        apply_all = !apply_all;
+        const keep_index: number = list?.getIndex() ?? selected_index;
+
+        data = build_items();
+        await tick();
+
+        if (!destroyed) {
+          const index: number = Math.min(keep_index, Math.max(0, data.length - 1));
+          selected_index = index;
+          list?.changeIndex(index);
+        }
       }
       return;
     }
@@ -360,7 +457,7 @@
   });
 </script>
 
-<PopupFrame header_left="Gamepad buttons" header_right={current_device()?.name || ''} onresize={on_resize} content_style="justify-content: center;">
+<PopupFrame header_left="Gamepad buttons" header_right={header_right()} onresize={on_resize} content_style="justify-content: center;">
   {#snippet children()}
     {#if !loading && data.length > 0}
       <div style="position: absolute; top: 0; left: {Math.max(0, (viewport_width - 1000) / 2)}px; width: 1000px; height: 100%;">

@@ -3,6 +3,7 @@ import {AbstractModule} from './abstract-module';
 import type AppFolders from './app-folders';
 import type FileSystem from './file-system';
 import type Network from './network';
+import type Settings from './settings';
 import type {EnvType} from './kernels/environment';
 import type {
   CoreGamepadAction,
@@ -75,6 +76,7 @@ export default class Gamepads extends AbstractModule {
   private readonly appFolders: AppFolders;
   private readonly fs: FileSystem;
   private readonly network: Network;
+  private readonly settings: Settings;
 
   private baseDir: string = '';
   private repoDir: string = '';
@@ -86,11 +88,12 @@ export default class Gamepads extends AbstractModule {
   private mutation: Promise<void> = Promise.resolve();
   private lastCheckAt: number = 0;
 
-  constructor(appFolders: AppFolders, fs: FileSystem, network: Network) {
+  constructor(appFolders: AppFolders, fs: FileSystem, network: Network, settings: Settings) {
     super();
     this.appFolders = appFolders;
     this.fs = fs;
     this.network = network;
+    this.settings = settings;
   }
 
   public async init(): Promise<void> {
@@ -142,9 +145,16 @@ export default class Gamepads extends AbstractModule {
    * Переменная окружения для Wine/Proton: SDL сам загружает файл с нашими
    * раскладками (включая несколько устройств). Registry `WineBus\map` в
    * актуальных Wine падает в `sdl_bus_load_mappings` при чтении любого REG_SZ,
-   * поэтому раскладки передаются только через файл.
+   * поэтому раскладки передаются только через файл. При выключенной
+   * настройке ProteWine Input ремаппинг в игре полностью отключён (файл не
+   * передаётся), а управление геймпадом в меню ProteWine продолжает работать
+   * через evdev.
    */
   public async getEnv(): Promise<EnvType> {
+    if (!this.settings.isProtewineInput()) {
+      return {};
+    }
+
     await this.refreshLiveMappings();
 
     if (!this.sdlConfigPath) {
@@ -154,16 +164,41 @@ export default class Gamepads extends AbstractModule {
     return {[SDL_CONFIG_FILE_ENV]: this.sdlConfigPath};
   }
 
+  /**
+   * Нужно ли перезапустить wineserver перед игрой, чтобы winedevice получил
+   * SDL_GAMECONTROLLERCONFIG_FILE. Учитываем и уже сохранённые раскладки, и
+   * подключённые сейчас устройства (их дефолтные/пользовательские привязки).
+   */
   public hasActiveMappings(): boolean {
-    return this.mapping.devices.some((device: StoredGamepadDevice): boolean => {
-      return 0 < Object.keys(device.actions).length && 0 < device.sdlMappings.length;
-    });
+    if (!this.settings.isProtewineInput()) {
+      return false;
+    }
+
+    if (this.mapping.devices.some((device: StoredGamepadDevice): boolean => 0 < device.sdlMappings.length)) {
+      return true;
+    }
+
+    return this.getMappingState()
+      .some((device: CoreGamepadDescribeDevice): boolean => 0 < device.sdlMappings.length);
+  }
+
+  /**
+   * Синхронизировать mapping.json и файл SDL-раскладок с текущим состоянием
+   * настройки ProteWine Input (вызывается при переключении Settings).
+   */
+  public async syncInputConfig(): Promise<void> {
+    if (this.settings.isProtewineInput()) {
+      await this.refreshLiveMappings();
+    }
+
+    await this.writeSdlConfig();
   }
 
   /**
    * Подключённое устройство могло получить свежую SDL-раскладку после
-   * обновления каталога или профиля: синхронизируем её в mapping.json до
-   * запуска игры, чтобы Wine получил актуальные поля (включая оси стиков).
+   * обновления каталога или профиля, а незаремапленный геймпад должен
+   * получить дефолтную раскладку RetroArch: синхронизируем все подключённые
+   * устройства в mapping.json до запуска игры (и для нескольких геймпадов).
    */
   private async refreshLiveMappings(): Promise<void> {
     let live: CoreGamepadDescribeDevice[];
@@ -175,7 +210,7 @@ export default class Gamepads extends AbstractModule {
       return;
     }
 
-    if (0 === live.length || 0 === this.mapping.devices.length) {
+    if (0 === live.length) {
       return;
     }
 
@@ -183,33 +218,21 @@ export default class Gamepads extends AbstractModule {
       let changed: boolean = false;
 
       for (const device of live) {
-        const entry: StoredGamepadDevice | undefined = this.mapping.devices
+        const existing: StoredGamepadDevice | undefined = this.mapping.devices
           .find((candidate: StoredGamepadDevice): boolean => candidate.key === device.key);
 
-        if (!entry) {
+        if (existing) {
+          if (this.fillEntry(existing, device)) {
+            changed = true;
+          }
           continue;
         }
 
-        const actions: Record<string, CoreGamepadBinding> = this.overriddenActions(device);
-        const sdlMappings: string[] = device.sdlMappings.slice(0, MAX_SDL_MAPPINGS);
-
-        if (JSON.stringify(entry.actions) === JSON.stringify(actions)
-          && JSON.stringify(entry.sdlMappings) === JSON.stringify(sdlMappings)
-          && entry.busType === device.busType
-          && entry.versionId === device.versionId) {
-          continue;
-        }
-
-        entry.name = device.name;
-        entry.deviceName = device.deviceName;
-        entry.profile = device.profile;
-        entry.fallback = device.fallback;
-        entry.vendorId = device.vendorId;
-        entry.productId = device.productId;
-        entry.busType = device.busType;
-        entry.versionId = device.versionId;
-        entry.actions = actions;
-        entry.sdlMappings = sdlMappings;
+        // Новый (в том числе незаремапленный) геймпад сохраняем вместе с
+        // дефолтной SDL-раскладкой из RetroArch, чтобы она попала в игру.
+        const entry: StoredGamepadDevice = this.createEntry(device);
+        this.mapping.devices.push(entry);
+        this.fillEntry(entry, device);
         changed = true;
       }
 
@@ -232,20 +255,30 @@ export default class Gamepads extends AbstractModule {
     return actions;
   }
 
-  /** Переписать файл SDL-раскладок для SDL_GAMECONTROLLERCONFIG_FILE. */
+  /**
+   * Переписать файл SDL-раскладок для SDL_GAMECONTROLLERCONFIG_FILE. В файл
+   * попадают все известные устройства: переназначенные — с их привязками,
+   * незаремапленные — с дефолтной раскладкой RetroArch. При выключенной
+   * настройке ProteWine Input файл остаётся пустым.
+   */
   private async writeSdlConfig(): Promise<void> {
     if (!this.sdlConfigPath) {
       return;
     }
 
     const lines: string[] = [];
+    const seen: Set<string> = new Set();
 
-    for (const device of this.mapping.devices) {
-      if (0 === Object.keys(device.actions).length || 0 === device.sdlMappings.length) {
-        continue;
+    if (this.settings.isProtewineInput()) {
+      for (const device of this.mapping.devices) {
+        for (const line of device.sdlMappings.slice(0, MAX_SDL_MAPPINGS)) {
+          if (seen.has(line)) {
+            continue;
+          }
+          seen.add(line);
+          lines.push(line);
+        }
       }
-
-      lines.push(...device.sdlMappings.slice(0, MAX_SDL_MAPPINGS));
     }
 
     await this.fs.mkdir(this.baseDir);
@@ -276,6 +309,31 @@ export default class Gamepads extends AbstractModule {
     });
   }
 
+  /**
+   * Переназначить действие сразу на всех подключённых геймпадах. Один захват
+   * с выбранного устройства применяется к каждому ключу; Rust применит
+   * привязку только к устройствам, где такой код кнопки/оси поддерживается.
+   */
+  public async setBindingAll(
+    action: CoreGamepadAction,
+    binding: CoreGamepadBinding,
+  ): Promise<CoreGamepadDescribeDevice[]> {
+    return await this.enqueueMutation(async (): Promise<CoreGamepadDescribeDevice[]> => {
+      const live: CoreGamepadDescribeDevice[] = this.getMappingState();
+
+      if (0 === live.length) {
+        throw new Error('Gamepad is not connected');
+      }
+
+      for (const device of live) {
+        const entry: StoredGamepadDevice = this.ensureEntry(device.key, device);
+        entry.actions[action] = binding;
+      }
+
+      return await this.commitMapping();
+    });
+  }
+
   /** Сбросить все пользовательские привязки устройства к стандартной раскладке. */
   public async resetDevice(key: string): Promise<CoreGamepadDescribeDevice[]> {
     return await this.enqueueMutation(async (): Promise<CoreGamepadDescribeDevice[]> => {
@@ -299,26 +357,84 @@ export default class Gamepads extends AbstractModule {
     return run;
   }
 
+  private createEntry(device: CoreGamepadDescribeDevice): StoredGamepadDevice {
+    return {
+      key: device.key,
+      name: device.name,
+      deviceName: device.deviceName,
+      profile: device.profile,
+      fallback: Boolean(device.fallback),
+      vendorId: Number(device.vendorId) || 0,
+      productId: Number(device.productId) || 0,
+      busType: Number(device.busType) || 0,
+      versionId: Number(device.versionId) || 0,
+      actions: {},
+      sdlMappings: [],
+    };
+  }
+
+  /**
+   * Обновить сохранённое устройство из `describe()` (геометрия, подписи,
+   * пользовательские привязки и готовые SDL-строки). Возвращает `true`,
+   * если запись изменилась и mapping.json нужно переписать.
+   */
+  private fillEntry(entry: StoredGamepadDevice, device: CoreGamepadDescribeDevice): boolean {
+    const actions: Record<string, CoreGamepadBinding> = this.overriddenActions(device);
+    const sdlMappings: string[] = device.sdlMappings.slice(0, MAX_SDL_MAPPINGS);
+    const unchanged: boolean = entry.name === device.name
+      && entry.deviceName === device.deviceName
+      && entry.profile === device.profile
+      && entry.fallback === Boolean(device.fallback)
+      && entry.vendorId === (Number(device.vendorId) || 0)
+      && entry.productId === (Number(device.productId) || 0)
+      && entry.busType === (Number(device.busType) || 0)
+      && entry.versionId === (Number(device.versionId) || 0)
+      && JSON.stringify(entry.actions) === JSON.stringify(actions)
+      && JSON.stringify(entry.sdlMappings) === JSON.stringify(sdlMappings);
+
+    if (unchanged) {
+      return false;
+    }
+
+    entry.name = device.name;
+    entry.deviceName = device.deviceName;
+    entry.profile = device.profile;
+    entry.fallback = Boolean(device.fallback);
+    entry.vendorId = Number(device.vendorId) || 0;
+    entry.productId = Number(device.productId) || 0;
+    entry.busType = Number(device.busType) || 0;
+    entry.versionId = Number(device.versionId) || 0;
+    entry.actions = actions;
+    entry.sdlMappings = sdlMappings;
+
+    return true;
+  }
+
   private ensureEntry(key: string, live?: CoreGamepadDescribeDevice): StoredGamepadDevice {
-    let entry: StoredGamepadDevice | undefined = this.mapping.devices
+    const existing: StoredGamepadDevice | undefined = this.mapping.devices
       .find((device: StoredGamepadDevice): boolean => device.key === key);
 
-    if (!entry) {
-      entry = {
+    if (existing) {
+      return existing;
+    }
+
+    const entry: StoredGamepadDevice = live
+      ? this.createEntry(live)
+      : {
         key,
-        name: live?.name || '',
-        deviceName: live?.deviceName || '',
-        profile: live?.profile ?? null,
-        fallback: Boolean(live?.fallback),
-        vendorId: Number(live?.vendorId) || 0,
-        productId: Number(live?.productId) || 0,
-        busType: Number(live?.busType) || 0,
-        versionId: Number(live?.versionId) || 0,
+        name: '',
+        deviceName: '',
+        profile: null,
+        fallback: false,
+        vendorId: 0,
+        productId: 0,
+        busType: 0,
+        versionId: 0,
         actions: {},
         sdlMappings: [],
       };
-      this.mapping.devices.push(entry);
-    }
+    entry.key = key;
+    this.mapping.devices.push(entry);
 
     return entry;
   }
@@ -327,6 +443,8 @@ export default class Gamepads extends AbstractModule {
    * Передать раскладку в Rust, забрать свежие SDL-строки и сохранить файл.
    * Rust пересобирает привязки уже подключённых устройств сразу после
    * `setMapping`, поэтому меню подхватывает новое назначение без reconnect.
+   * В mapping.json сохраняются все подключённые устройства, включая
+   * незаремапленные: их дефолтная раскладка RetroArch тоже идёт в SDL-файл.
    */
   private async commitMapping(): Promise<CoreGamepadDescribeDevice[]> {
     this.applyCoreMapping();
@@ -340,28 +458,8 @@ export default class Gamepads extends AbstractModule {
     }
 
     for (const device of live) {
-      const actions: Record<string, CoreGamepadBinding> = this.overriddenActions(device);
-
-      const existing: StoredGamepadDevice | undefined = this.mapping.devices
-        .find((candidate: StoredGamepadDevice): boolean => candidate.key === device.key);
-
-      // Устройство без переназначений не попадает в mapping.json: иначе
-      // каждый подключённый геймпад писал бы лишние удаления в WineBus.
-      if (!existing && 0 === Object.keys(actions).length) {
-        continue;
-      }
-
       const entry: StoredGamepadDevice = this.ensureEntry(device.key, device);
-      entry.name = device.name;
-      entry.deviceName = device.deviceName;
-      entry.profile = device.profile;
-      entry.fallback = device.fallback;
-      entry.vendorId = device.vendorId;
-      entry.productId = device.productId;
-      entry.busType = device.busType;
-      entry.versionId = device.versionId;
-      entry.actions = actions;
-      entry.sdlMappings = device.sdlMappings.slice(0, MAX_SDL_MAPPINGS);
+      this.fillEntry(entry, device);
     }
 
     await this.writeMapping();
@@ -426,11 +524,21 @@ export default class Gamepads extends AbstractModule {
    * на SDL-бэкенд.
    */
   public async getRegistry(): Promise<string[]> {
+    if (this.settings.isProtewineInput()) {
+      // Свежие/незаремапленные геймпады должны получить Hidraw=0 и попасть
+      // в SDL-файл до того, как реестр будет применён. Сбой записи файла не
+      // должен отменять уже запрошенное применение реестра/установку prefix.
+      try {
+        await this.refreshLiveMappings();
+      } catch (error: unknown) {
+        console.warn('[gamepads] live mapping refresh failed:', Utils.formatError(error));
+      }
+    }
+
     const devices: StoredGamepadDevice[] = this.mapping.devices;
     const lines: string[] = [];
     const mapLines: string[] = [];
     const deviceLines: string[] = [];
-    let anyActive: boolean = false;
 
     // Wine 10-12 падают в sdl_bus_load_mappings при любом значении в
     // WineBus\map. Снимаем старые ProteWine-значения прошлой версии, но
@@ -442,26 +550,54 @@ export default class Gamepads extends AbstractModule {
       }
     }
 
-    devices.forEach((device: StoredGamepadDevice): void => {
-      const active: boolean = Object.keys(device.actions).length > 0 && device.sdlMappings.length > 0;
-      anyActive = anyActive || active;
+    if (this.settings.isProtewineInput()) {
+      let anyActive: boolean = false;
 
-      const path: string | undefined = deviceRegistryPath(device);
+      devices.forEach((device: StoredGamepadDevice): void => {
+        // Незаремапленный геймпад тоже активен, если у него есть дефолтная
+        // SDL-раскладка из RetroArch: он должен идти через SDL-бэкенд Wine.
+        const active: boolean = device.sdlMappings.length > 0;
+        anyActive = anyActive || active;
 
-      if (path) {
-        deviceLines.push(
-          `\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\${path}]`,
-          active ? '"Hidraw"=dword:00000000' : '"Hidraw"=-',
+        const path: string | undefined = deviceRegistryPath(device);
+
+        if (path) {
+          deviceLines.push(
+            `\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\${path}]`,
+            active ? '"Hidraw"=dword:00000000' : '"Hidraw"=-',
+          );
+        }
+      });
+
+      if (anyActive) {
+        lines.push(
+          '\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus]',
+          '"Enable SDL"=dword:00000001',
+          '"Map Controllers"=dword:00000001',
         );
       }
-    });
+    } else {
+      // ProteWine Input выключен: снимаем Hidraw=0 у устройств и (если не
+      // включён XInput) выставленные нами Enable SDL/Map Controllers, чтобы
+      // в игре не оставалось никакого ремаппинга.
+      devices.forEach((device: StoredGamepadDevice): void => {
+        const path: string | undefined = deviceRegistryPath(device);
 
-    if (anyActive) {
-      lines.push(
-        '\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus]',
-        '"Enable SDL"=dword:00000001',
-        '"Map Controllers"=dword:00000001',
-      );
+        if (path) {
+          deviceLines.push(
+            `\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\${path}]`,
+            '"Hidraw"=-',
+          );
+        }
+      });
+
+      if (!this.settings.isXinputPlugin()) {
+        lines.push(
+          '\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus]',
+          '"Enable SDL"=-',
+          '"Map Controllers"=-',
+        );
+      }
     }
 
     lines.push(
@@ -636,10 +772,6 @@ function readStoredDevice(value: unknown): StoredGamepadDevice | undefined {
     actions,
     sdlMappings,
   };
-}
-
-function escapeRegValue(value: string): string {
-  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
 function hex4(value: number): string {

@@ -999,7 +999,12 @@ fn register_gamepad_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::R
         "captureStart",
         Function::new(
             ctx.clone(),
-            |action: Opt<String>| protewine_core::gamepad::capture_start(action.0.as_deref()),
+            |action: Opt<String>, device_key: Opt<String>| {
+                protewine_core::gamepad::capture_start(
+                    action.0.as_deref(),
+                    device_key.0.as_deref(),
+                )
+            },
         )?,
     )?;
     gamepad.set(

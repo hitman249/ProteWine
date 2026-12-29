@@ -409,6 +409,16 @@ export default class Games extends AbstractModule {
     return await this.runById(id, KernelOperation.INSTALL);
   }
 
+  /**
+   * Следующая игра должна заново применить WineBus-строки геймпадов. Нужен
+   * после переключения ProteWine Input: если в этот момент запущена игра,
+   * `applyExtraRegistry` пропускает запись реестра, и одноразовый флаг
+   * `gamepadRegistryCleaned` иначе не дал бы применить новые строки.
+   */
+  public resetGamepadRegistry(): void {
+    this.gamepadRegistryCleaned = false;
+  }
+
   /** Перегенерировать steam.sh с актуальным env геймпадов после смены mapping. */
   public async updateSteamScripts(): Promise<void> {
     for (const config of this.configs || []) {

@@ -766,6 +766,24 @@
             return;
           }
 
+          if (SettingsCode.PROTEWINE_INPUT === item.id) {
+            // Ремаппинг в играх: пересобираем SDL-файл, WineBus-реестр и
+            // steam.sh, не переустанавливая плагины и не трогая управление
+            // геймпадом в меню ProteWine.
+            await api.getSettings().set(item.id, value.value);
+
+            try {
+              await api.getGamepads().applySettings();
+            } catch (error: unknown) {
+              console.error('[ProteWine] gamepad input setting apply failed:', error);
+            }
+
+            menu.clearPrefixPlugins();
+            await refresh_inner_list();
+            closeSelect();
+            return;
+          }
+
           if (-1 !== menu.getFpsKeys().indexOf(item.id)) {
             // Настройка MangoHud: сохраняем в settings.json и перезагружаем
             // колонку, чтобы пункт показал выбранное значение.

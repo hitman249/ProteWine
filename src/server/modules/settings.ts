@@ -30,6 +30,12 @@ export type SettingsType = {
    * собственному потоку приложения.
    */
   menuSounds: boolean,
+  /**
+   * Применять раскладку геймпадов (SDL-маппинг) в играх Wine/Proton.
+   * Выключение убирает ремаппинг в игре, не затрагивая управление геймпадом
+   * в ProteWine. Включено по умолчанию.
+   */
+  protewineInput: boolean,
   /** Громкость звуковых эффектов приложения в процентах (0..100). */
   soundVolume: number,
   /**
@@ -120,6 +126,11 @@ export default class Settings extends AbstractModule {
 
   public isMenuSounds(): boolean {
     return this.get('menuSounds', true) as boolean;
+  }
+
+  /** Ремаппинг геймпадов в играх Wine/Proton (меню ProteWine не зависит). */
+  public isProtewineInput(): boolean {
+    return this.get('protewineInput', true) as boolean;
   }
 
   /** Громкость звуков интерфейса 0..100%; битое значение равно 50. */
@@ -371,6 +382,7 @@ export default class Settings extends AbstractModule {
       info: true,              // Блок информации о системе в правом верхнем углу
       autoLayers: true,        // Автоматические слои вокруг запусков Windows-программ и плагинов
       menuSounds: true,        // Звуковые эффекты при навигации по меню
+      protewineInput: true,    // Ремаппинг геймпадов в играх (управление в меню остаётся)
       soundVolume: DEFAULT_SOUND_VOLUME, // Громкость эффектов приложения, проценты
       fps: Object.assign({}, DEFAULT_FPS_SETTINGS), // Настройки мониторинга MangoHud
       fpsOverrides: [], // Явно выбранные пользователем настройки MangoHud (перебивают Preset)

@@ -487,9 +487,19 @@
     reloadProfiles: (profilesDir) => rawGamepad.reloadProfiles(String(profilesDir || '')),
     setMapping: (json) => rawGamepad.setMapping(String(json || '')),
     describe: () => JSON.parse(rawGamepad.describe()),
-    captureStart: (action) => action === undefined
-      ? rawGamepad.captureStart()
-      : rawGamepad.captureStart(String(action)),
+    captureStart: (action, deviceKey) => {
+      if (deviceKey === undefined) {
+        return action === undefined
+          ? rawGamepad.captureStart()
+          : rawGamepad.captureStart(String(action));
+      }
+      // Явный `undefined` в позиционном аргументе rquickjs не превращает
+      // строку в None, поэтому пустая строка означает «действие не задано».
+      return rawGamepad.captureStart(
+        action === undefined ? '' : String(action),
+        String(deviceKey),
+      );
+    },
     captureCancel: () => rawGamepad.captureCancel()
   };
 

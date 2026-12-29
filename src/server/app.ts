@@ -110,7 +110,7 @@ export class App {
     /** Прокси стартует после загрузки настроек: порт и включение берутся из `settings.json`. */
     this.PROXY = new Proxy(this.APP_FOLDERS, this.SETTINGS);
     this.NETWORK.setProxy(this.PROXY);
-    this.GAMEPADS = new Gamepads(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK);
+    this.GAMEPADS = new Gamepads(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS);
     this.MANGO_HUD = new MangoHud(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS);
     this.WINE_ADDONS = new WineAddons(this.APP_FOLDERS, this.FILE_SYSTEM, this.NETWORK, this.SETTINGS, this.KERNELS);
     this.LINK_INFO = new LinkInfo(this.APP_FOLDERS, this.FILE_SYSTEM, this.KERNELS);

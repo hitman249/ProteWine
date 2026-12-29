@@ -56,6 +56,7 @@ import Background from './background';
 import Info from './info';
 import AutoLayers from './auto-layers';
 import MenuSounds from './menu-sounds';
+import ProtewineInput from './protewine-input';
 import type {CoreRegistryApplyReport} from '../../../types/core';
 
 export default class Plugins extends AbstractModule {
@@ -98,6 +99,7 @@ export default class Plugins extends AbstractModule {
   private readonly INFO: Info;
   private readonly AUTO_LAYERS: AutoLayers;
   private readonly MENU_SOUNDS: MenuSounds;
+  private readonly PROTEWINE_INPUT: ProtewineInput;
 
   private readonly modules: AbstractPlugin[] = [];
 
@@ -163,6 +165,7 @@ export default class Plugins extends AbstractModule {
     this.INFO = new Info(this);
     this.AUTO_LAYERS = new AutoLayers(this);
     this.MENU_SOUNDS = new MenuSounds(this);
+    this.PROTEWINE_INPUT = new ProtewineInput(this);
 
     this.modules.push(
       // plugin
@@ -183,6 +186,7 @@ export default class Plugins extends AbstractModule {
       this.INFO,
       this.AUTO_LAYERS,
       this.MENU_SOUNDS,
+      this.PROTEWINE_INPUT,
       this.WINDOWS_VERSION,
       this.SOUND,
       this.NO_CRASH_DIALOG,

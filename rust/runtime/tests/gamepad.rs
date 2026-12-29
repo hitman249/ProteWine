@@ -57,12 +57,17 @@ fn gamepad_profile_reload_and_connect_through_js() {
         const described = core.gamepad.describe();
         if (!Array.isArray(described.devices)) throw new Error('describe=' + JSON.stringify(described));
 
-        core.gamepad.captureStart('leftStickX');
+        core.gamepad.captureStart('leftStickX', '045e:028e');
         const capture = core.gamepad.poll();
         if (capture.capturing !== true) throw new Error('capturing=' + JSON.stringify(capture));
         core.gamepad.captureCancel();
         const canceled = core.gamepad.poll();
         if (canceled.capturing !== false) throw new Error('canceled=' + JSON.stringify(canceled));
+        // Захват по ключу устройства без целевого действия тоже принимается.
+        core.gamepad.captureStart(undefined, '045e:028e');
+        core.gamepad.captureCancel();
+        const keyed = core.gamepad.poll();
+        if (keyed.capturing !== false) throw new Error('keyed=' + JSON.stringify(keyed));
 
         const released = core.gamepad.disconnect();
         if (!Array.isArray(released)) throw new Error('released=' + JSON.stringify(released));

@@ -86,6 +86,7 @@ export default class Gamepad extends AbstractModule {
   public beginCapture(
     action: CoreGamepadAction,
     callback: (binding?: CoreGamepadBinding) => void,
+    deviceKey?: string,
   ): void {
     this.cancelCapture();
     this.capture_callback = callback;
@@ -93,7 +94,7 @@ export default class Gamepad extends AbstractModule {
     this.held.clear();
 
     try {
-      core.gamepad.captureStart(action);
+      core.gamepad.captureStart(action, deviceKey);
     } catch (error: unknown) {
       console.error('[ProteWine] gamepad capture start failed:', error);
       this.finish_capture(undefined);

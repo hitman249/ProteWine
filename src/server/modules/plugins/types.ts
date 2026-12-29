@@ -87,4 +87,5 @@ export enum SettingsCode {
   INFO = 'info',
   AUTO_LAYERS = 'autoLayers',
   MENU_SOUNDS = 'menuSounds',
+  PROTEWINE_INPUT = 'protewineInput',
 }

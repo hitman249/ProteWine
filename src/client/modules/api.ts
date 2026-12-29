@@ -947,11 +947,33 @@ class GamepadsApi {
     return devices;
   }
 
-  /** Вернуть стандартные привязки устройства и очистить WineBus-раскладку. */
+  /** Переназначить действие сразу на всех подключённых геймпадах. */
+  public async setBindingAll(
+    action: CoreGamepadAction,
+    binding: CoreGamepadBinding,
+  ): Promise<CoreGamepadDescribeDevice[]> {
+    const devices: CoreGamepadDescribeDevice[] = await app.getGamepads().setBindingAll(action, binding);
+    await this.applyRegistry();
+    return devices;
+  }
+
+  /** Вернуть стандартные привязки устройства (RetroArch) и очистить реестр. */
   public async resetMapping(key: string): Promise<CoreGamepadDescribeDevice[]> {
     const devices: CoreGamepadDescribeDevice[] = await app.getGamepads().resetDevice(key);
     await this.applyRegistry();
     return devices;
+  }
+
+  /**
+   * Применить настройку ProteWine Input из Settings: пересобрать SDL-файл,
+   * реестр WineBus и `steam.sh` при переключении Enable/Disable.
+   */
+  public async applySettings(): Promise<void> {
+    await app.getGamepads().syncInputConfig();
+    await this.applyRegistry();
+    // Если запись реестра пропущена из-за запущенной игры, следующая игра
+    // применит актуальные строки WineBus, а не оставит прежние.
+    app.getGames().resetGamepadRegistry();
   }
 
   /** Сбой реестра не должен терять уже сохранённый mapping.json. */

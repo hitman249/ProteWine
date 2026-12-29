@@ -1763,9 +1763,9 @@ fn action_axis_token(
 fn build_sdl_mappings(
     template: &DeviceTemplate,
     profiles: &[Profile],
-    overrides: &ActionOverrides,
+    overrides: Option<&ActionOverrides>,
 ) -> Vec<String> {
-    let current = build_mapping(template, profiles, Some(overrides));
+    let current = build_mapping(template, profiles, overrides);
     let mut result_fields = Vec::new();
 
     for (name, action) in [
@@ -1835,12 +1835,10 @@ fn build_sdl_mappings(
         .collect()
 }
 
-fn overrides_are_active(overrides: Option<&ActionOverrides>, template: &DeviceTemplate) -> bool {
-    overrides.is_some_and(|list| {
-        Action::ALL.iter().any(|action| {
-            list[action.index()].is_some_and(|binding| binding_supported(template, binding))
-        })
-    })
+/// Нужна ли устройству своя строка в SDL-файле: переназначенному — да,
+/// незаремапленному — только если у него есть RetroArch-профиль (не fallback).
+fn sdl_mappings_available(remapped: bool, fallback: bool) -> bool {
+    remapped || !fallback
 }
 
 /// Снимок подключённых устройств для попапа перенастройки кнопок:
@@ -1875,12 +1873,13 @@ pub fn describe() -> DescribeReport {
             });
         }
 
-        let sdl_mappings = if overrides_are_active(overrides, &device.template) {
-            build_sdl_mappings(
-                &device.template,
-                &manager.profiles,
-                overrides.expect("active overrides"),
-            )
+        // Переназначенному геймпаду — пользовательские привязки; остальным —
+        // дефолтная SDL-раскладка из совпавшего RetroArch-профиля. Устройству
+        // без профиля (fallback) без overrides оставляем встроенную раскладку
+        // SDL, чтобы не перекрывать её урезанным fallback-набором.
+        let remapped = actions.iter().any(|item| item.overridden);
+        let sdl_mappings = if sdl_mappings_available(remapped, current.fallback) {
+            build_sdl_mappings(&device.template, &manager.profiles, overrides)
         } else {
             Vec::new()
         };
@@ -2159,6 +2158,8 @@ struct Manager {
     overrides: HashMap<String, ActionOverrides>,
     capturing: bool,
     capture_action: Option<Action>,
+    /// Ключ устройства, с которого ожидается захват (пусто — с любого).
+    capture_key: Option<String>,
 }
 
 impl Default for Manager {
@@ -2173,6 +2174,7 @@ impl Default for Manager {
             overrides: HashMap::new(),
             capturing: false,
             capture_action: None,
+            capture_key: None,
         }
     }
 }
@@ -2268,6 +2270,8 @@ pub fn disconnect() -> Vec<GamepadDevice> {
     manager.active = false;
     manager.last_scan = None;
     manager.capturing = false;
+    manager.capture_action = None;
+    manager.capture_key = None;
     manager
         .devices
         .drain(..)
@@ -2323,10 +2327,13 @@ pub fn set_mapping(json: &str) -> anyhow::Result<()> {
 /// `action` нужен, чтобы отличить захват оси стика от кнопки: для оси
 /// центрированный стик сохраняет обычную ориентацию независимо от того,
 /// в какую сторону его сначала наклонили.
-pub fn capture_start(action: Option<&str>) {
+pub fn capture_start(action: Option<&str>, device_key: Option<&str>) {
     let mut manager = manager();
     manager.capturing = true;
     manager.capture_action = action.and_then(Action::from_name);
+    manager.capture_key = device_key
+        .filter(|key| !key.is_empty())
+        .map(str::to_string);
     for device in &mut manager.devices {
         device.reset_action_state_silently();
     }
@@ -2337,6 +2344,7 @@ pub fn capture_cancel() {
     let mut manager = manager();
     manager.capturing = false;
     manager.capture_action = None;
+    manager.capture_key = None;
     for device in &mut manager.devices {
         device.reset_action_state_silently();
     }
@@ -2377,6 +2385,7 @@ pub fn poll() -> PollReport {
 
     let initial_capturing = manager.capturing;
     let capture_action = manager.capture_action;
+    let capture_key = manager.capture_key.clone();
     let mut capturing = initial_capturing;
     let mut capture_done = false;
     let mut index = 0;
@@ -2392,7 +2401,12 @@ pub fn poll() -> PollReport {
 
         for event in raw_events {
             let device = &mut manager.devices[index];
-            if capturing {
+            // Захват слушает только выбранный геймпад: нажатие на другом
+            // подключённом устройстве не должно переназначить чужую раскладку.
+            let capture_target = capture_key
+                .as_deref()
+                .is_none_or(|key| key == device.info.key);
+            if capturing && capture_target {
                 if let Some(binding) = device.capture_candidate(event, capture_action) {
                     report.captured = Some(CapturedBinding {
                         device_id: device.info.id.clone(),
@@ -2402,7 +2416,7 @@ pub fn poll() -> PollReport {
                     capture_done = true;
                 }
                 device.apply_event_silent(event);
-            } else if capture_done {
+            } else if capture_done || capturing {
                 device.apply_event_silent(event);
             } else {
                 device.apply_event(event, &mut report.events);
@@ -2414,6 +2428,7 @@ pub fn poll() -> PollReport {
     manager.capturing = capturing;
     if capture_done {
         manager.capture_action = None;
+        manager.capture_key = None;
     }
     if capture_done || (initial_capturing && !capturing) {
         for device in &mut manager.devices {
@@ -2799,7 +2814,7 @@ mod tests {
         overrides[Action::Start.index()] = Some(DirectBinding::Key(BTN_SELECT));
         overrides[Action::Select.index()] = Some(DirectBinding::Key(BTN_START));
 
-        let sdl = build_sdl_mappings(&device, &profiles, &overrides);
+        let sdl = build_sdl_mappings(&device, &profiles, Some(&overrides));
         let line = &sdl[0];
         for expected in [
             "a:b8",
@@ -2817,6 +2832,60 @@ mod tests {
         ] {
             assert!(line.contains(expected), "missing {expected} in {line}");
         }
+    }
+
+    #[test]
+    fn unremapped_device_keeps_retroarch_default_sdl_mapping() {
+        let fields = parse_cfg(
+            r#"
+            input_driver = "udev"
+            input_device = "Xbox 360 Wireless Receiver"
+            input_vendor_id = "1118"
+            input_product_id = "1817"
+            input_b_btn = "0"
+            input_a_btn = "1"
+            input_y_btn = "2"
+            input_x_btn = "3"
+            input_select_btn = "6"
+            input_start_btn = "7"
+            input_l_btn = "4"
+            input_r_btn = "5"
+            input_up_btn = "h0up"
+            input_down_btn = "h0down"
+            input_left_btn = "h0left"
+            input_right_btn = "h0right"
+            input_l_x_plus_axis = "+0"
+            input_l_x_minus_axis = "-0"
+            input_l_y_plus_axis = "+1"
+            input_l_y_minus_axis = "-1"
+            input_r_x_plus_axis = "+3"
+            input_r_x_minus_axis = "-3"
+            input_r_y_plus_axis = "+4"
+            input_r_y_minus_axis = "-4"
+            input_l2_axis = "+2"
+            input_r2_axis = "+5"
+            "#,
+        );
+        let profiles = vec![build_profile("xbox.cfg", fields).expect("profile")];
+        let device = template("Xbox 360 Wireless Receiver", 1118, 1817);
+
+        // Без пользовательских привязок (не заремапленный геймпад) в файл
+        // SDL попадает дефолтная раскладка из RetroArch-профиля.
+        let default = build_sdl_mappings(&device, &profiles, None);
+        assert_eq!(default.len(), 2, "USB и Bluetooth GUID");
+        for expected in ["a:b0", "b:b1", "dpup:h0.1", "leftx:a0", "lefttrigger:a2"] {
+            assert!(default[0].contains(expected), "missing {expected} in {}", default[0]);
+        }
+
+        // Пользовательское переназначение меняет только выбранное действие,
+        // остальные поля остаются из дефолтной раскладки.
+        let mut overrides: ActionOverrides = [None; Action::COUNT];
+        overrides[Action::Accept.index()] = Some(DirectBinding::Key(BTN_THUMBR));
+        let remapped = build_sdl_mappings(&device, &profiles, Some(&overrides));
+        assert!(remapped[0].contains("a:b8"), "{}", remapped[0]);
+        assert!(!remapped[0].contains("a:b0"), "{}", remapped[0]);
+        assert!(remapped[0].contains("b:b1"), "{}", remapped[0]);
+        assert!(remapped[0].contains("dpup:h0.1"), "{}", remapped[0]);
     }
 
     #[test]
@@ -2846,6 +2915,7 @@ mod tests {
         let mapping = build_mapping(&device, &profiles, None);
         assert!(mapping.fallback);
         assert!(mapping.profile.is_none());
+        assert!(!sdl_mappings_available(false, mapping.fallback));
         assert!(mapping.bindings[Action::Accept.index()].contains(&DirectBinding::Key(BTN_SOUTH)));
         assert!(mapping.bindings[Action::Back.index()].contains(&DirectBinding::Key(BTN_EAST)));
         assert!(mapping.bindings[Action::Up.index()].contains(&DirectBinding::Key(BTN_DPAD_UP)));
@@ -3009,7 +3079,7 @@ mod tests {
             "R3"
         );
 
-        let sdl = build_sdl_mappings(&device, &profiles, &overrides);
+        let sdl = build_sdl_mappings(&device, &profiles, Some(&overrides));
         assert_eq!(sdl.len(), 2, "USB и Bluetooth GUID");
         assert!(sdl[0].starts_with("030000005e0400001907000011010000,"));
         assert!(sdl[1].starts_with("050000005e0400001907000011010000,"));

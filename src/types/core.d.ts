@@ -389,7 +389,8 @@ export type CoreApi = {
     /** JSON пользовательской раскладки кнопок (файл `data/configs/gamepads/mapping.json`). */
     setMapping(json: string): void,
     describe(): CoreGamepadDescribeReport,
-    captureStart(action?: CoreGamepadAction): void,
+    /** Захват следующего ввода; `deviceKey` ограничивает захват одним геймпадом. */
+    captureStart(action?: CoreGamepadAction, deviceKey?: string): void,
     captureCancel(): void,
   },
   /** Короткие звуковые эффекты меню; громкость 0..100% только внутри приложения. */
