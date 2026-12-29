@@ -977,6 +977,35 @@ fn register_gamepad_sync<'js>(ctx: &Ctx<'js>, core: &Object<'js>) -> rquickjs::R
             },
         )?,
     )?;
+    gamepad.set(
+        "setMapping",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'_>, json: String| -> rquickjs::Result<()> {
+                protewine_core::gamepad::set_mapping(&json)
+                    .map_err(|error| Exception::throw_message(&ctx, &format!("{error:#}")))
+            },
+        )?,
+    )?;
+    gamepad.set(
+        "describe",
+        Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<String> {
+            let report = protewine_core::gamepad::describe();
+            serde_json::to_string(&report)
+                .map_err(|error| Exception::throw_message(&ctx, &error.to_string()))
+        })?,
+    )?;
+    gamepad.set(
+        "captureStart",
+        Function::new(
+            ctx.clone(),
+            |action: Opt<String>| protewine_core::gamepad::capture_start(action.0.as_deref()),
+        )?,
+    )?;
+    gamepad.set(
+        "captureCancel",
+        Function::new(ctx.clone(), || protewine_core::gamepad::capture_cancel())?,
+    )?;
 
     core.set("gamepad", gamepad)?;
     Ok(())

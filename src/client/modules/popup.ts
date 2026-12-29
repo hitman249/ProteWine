@@ -17,6 +17,7 @@ export enum PopupNames {
   ENV = 'env',
   FILE_EDITOR = 'file-editor',
   ARCHIVE = 'archive',
+  GAMEPAD_MAPPING = 'gamepad-mapping',
 }
 
 export enum PopupEvents {

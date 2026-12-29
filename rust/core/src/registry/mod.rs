@@ -1327,6 +1327,86 @@ time.sleep(30)\n";
         );
     }
 
+    #[test]
+    fn apply_winebus_device_hidraw_and_cleanup_legacy_map() {
+        let prefix = temporary_prefix("winebus-mapping");
+        write_prefix(&prefix);
+
+        // Сначала кладём старое значение WineBus\map, как прошлая версия
+        // ProteWine (оно валит sdl_bus_load_mappings в Wine 10-12).
+        let legacy = write_reg_file(
+            "winebus-legacy-map",
+            "Windows Registry Editor Version 5.00\n\n\
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\map]\n\
+\"ProteWine0_0\"=\"030000005e0400001907000000000000,Pad,a:b8,platform:Linux,\"\n",
+        );
+        let report = apply(&ApplyOptions {
+            prefix_dir: prefix.to_string_lossy().to_string(),
+            files: vec![legacy],
+            dry_run: false,
+        })
+        .expect("apply legacy");
+        assert!(report.applied && report.problems.is_empty(), "{:?}", report.problems);
+
+        let file = write_reg_file(
+            "winebus-mapping",
+            "Windows Registry Editor Version 5.00\n\n\
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus]\n\
+\"Enable SDL\"=dword:00000001\n\
+\"Map Controllers\"=dword:00000001\n\n\
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\map]\n\
+\"ProteWine0_0\"=-\n\n\
+[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\045e/0719]\n\
+\"Hidraw\"=dword:00000000\n",
+        );
+
+        let report = apply(&ApplyOptions {
+            prefix_dir: prefix.to_string_lossy().to_string(),
+            files: vec![file],
+            dry_run: false,
+        })
+        .expect("apply");
+
+        assert!(report.applied);
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+
+        let system = hive::parse(&fs::read_to_string(prefix.join("system.reg")).unwrap())
+            .expect("system.reg");
+        let winebus = key(
+            &system.root,
+            &["System", "ControlSet001", "Services", "WineBus"],
+        )
+        .expect("WineBus");
+        assert_eq!(
+            value(winebus, "Enable SDL").unwrap().data,
+            1u32.to_le_bytes().to_vec()
+        );
+
+        let map = key(
+            &system.root,
+            &["System", "ControlSet001", "Services", "WineBus", "map"],
+        )
+        .expect("map");
+        assert!(value(map, "ProteWine0_0").is_none(), "legacy map value must be deleted");
+
+        let device = key(
+            &system.root,
+            &[
+                "System",
+                "ControlSet001",
+                "Services",
+                "WineBus",
+                "Devices",
+                "045e/0719",
+            ],
+        )
+        .expect("WineBus\\Devices\\045e/0719");
+        assert_eq!(
+            value(device, "Hidraw").unwrap().data,
+            0u32.to_le_bytes().to_vec()
+        );
+    }
+
     fn user_root(prefix: &Path) -> Key {
         hive::parse(&fs::read_to_string(prefix.join("user.reg")).unwrap())
             .expect("user.reg")

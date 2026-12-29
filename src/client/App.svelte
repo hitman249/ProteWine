@@ -16,6 +16,7 @@
   import PopupRegistry from './components/popups/PopupRegistry.svelte';
   import PopupEditor from './components/popups/PopupEditor.svelte';
   import PopupArchive from './components/popups/PopupArchive.svelte';
+  import PopupGamepadMapping from './components/popups/PopupGamepadMapping.svelte';
   import SystemInfo from './components/SystemInfo.svelte';
   import GamepadTooltip from './components/GamepadTooltip.svelte';
   import {client} from './modules/runtime.ts';
@@ -159,6 +160,8 @@
       <PopupEditor />
     {:else if PopupNames.ARCHIVE === name_popup}
       <PopupArchive />
+    {:else if PopupNames.GAMEPAD_MAPPING === name_popup}
+      <PopupGamepadMapping />
     {/if}
   {/if}
 

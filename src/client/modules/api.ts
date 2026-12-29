@@ -17,7 +17,12 @@ import type {PluginType} from '../../server/modules/plugins/abstract-plugin';
 import type {WineTrickItemType} from '../../server/modules/winetricks';
 import type {SettingsType} from '../../server/modules/settings';
 import type {RegistryValueKind} from '../../server/modules/registry';
-import type {CoreRegistryQueryReport} from '../../types/core';
+import type {
+  CoreGamepadAction,
+  CoreGamepadBinding,
+  CoreGamepadDescribeDevice,
+  CoreRegistryQueryReport,
+} from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ProxyStatus} from '../../server/modules/proxy';
 import type {GamepadProfilesSync} from '../../server/modules/gamepads';
@@ -924,6 +929,44 @@ class GamepadsApi {
   /** Ручная синхронизация раскладок (обычно идёт фоном при старте). */
   public async syncProfiles(): Promise<GamepadProfilesSync> {
     return app.getGamepads().syncProfiles();
+  }
+
+  /** Подключённые геймпады с текущими назначениями действий. */
+  public async getMapping(): Promise<CoreGamepadDescribeDevice[]> {
+    return app.getGamepads().getMappingState();
+  }
+
+  /** Переназначить действие и применить SDL-раскладку (файл + Hidraw=0). */
+  public async setBinding(
+    key: string,
+    action: CoreGamepadAction,
+    binding: CoreGamepadBinding,
+  ): Promise<CoreGamepadDescribeDevice[]> {
+    const devices: CoreGamepadDescribeDevice[] = await app.getGamepads().setBinding(key, action, binding);
+    await this.applyRegistry();
+    return devices;
+  }
+
+  /** Вернуть стандартные привязки устройства и очистить WineBus-раскладку. */
+  public async resetMapping(key: string): Promise<CoreGamepadDescribeDevice[]> {
+    const devices: CoreGamepadDescribeDevice[] = await app.getGamepads().resetDevice(key);
+    await this.applyRegistry();
+    return devices;
+  }
+
+  /** Сбой реестра не должен терять уже сохранённый mapping.json. */
+  private async applyRegistry(): Promise<void> {
+    try {
+      await app.getPlugins().applyExtraRegistry(await app.getGamepads().getRegistry());
+    } catch (error: unknown) {
+      console.warn('[ProteWine] gamepad registry apply failed:', Utils.formatError(error));
+    }
+
+    try {
+      await app.getGames().updateSteamScripts();
+    } catch (error: unknown) {
+      console.warn('[ProteWine] gamepad steam scripts update failed:', Utils.formatError(error));
+    }
   }
 }
 

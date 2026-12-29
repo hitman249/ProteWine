@@ -54,6 +54,8 @@ export default class Games extends AbstractModule {
   /** `kill()` до того, как `tasks.kernel()` вернул процесс. */
   private launchCanceled: boolean = false;
   private windowWatchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Старые значения WineBus\map снимаются один раз за сессию перед игрой. */
+  private gamepadRegistryCleaned: boolean = false;
 
   constructor(appFolders: AppFolders, fs: FileSystem, settings: Settings, network: Network, tasks: Tasks, monitor: Monitor, app: App) {
     super();
@@ -236,11 +238,28 @@ export default class Games extends AbstractModule {
       return false;
     }
 
+    // В прежней версии раскладки писались в WineBus\map, что валит
+    // sdl_bus_load_mappings в Wine 10-12 (page fault + таймауты service).
+    // Снимаем оставшиеся значения до запуска игры, до установки runningGame:
+    // иначе Plugins.writeRegistryFile решает, что игра уже запущена, и
+    // пропускает применение registry.
+    if (!this.gamepadRegistryCleaned) {
+      try {
+        await this.app.getPlugins().applyExtraRegistry(
+          await this.app.getGamepads().getRegistry(),
+        );
+        this.gamepadRegistryCleaned = true;
+      } catch (error: unknown) {
+        console.warn('[ProteWine] legacy gamepad map cleanup failed:', Utils.formatError(error));
+      }
+    }
+
     this.fpsRun = fps;
     this.fireEvent(GamesEvent.RUN);
 
     const headless: boolean = this.app.getHost().isHeadless();
-    const watchWindow: boolean = !headless && KernelOperation.INSTALL !== operation;
+    // Сворачиваем окно и для Debug-запуска (он тоже идёт с KernelOperation.INSTALL).
+    const watchWindow: boolean = !headless;
     let hideWindowTimer: ReturnType<typeof setTimeout> | undefined;
     let visibleWindow: boolean = !headless;
 
@@ -291,6 +310,22 @@ export default class Games extends AbstractModule {
     const windowBaseline: number[] = watchWindow ? await this.captureWindowBaseline() : [];
 
     // Baseline — тоже асинхронная операция: Esc мог прийти, пока её читали.
+    if (this.launchCanceled) {
+      return await this.cancelLaunch(timer, hideWindowTimer);
+    }
+
+    // winedevice.exe наследует окружение wineserver при старте: если сервер
+    // уже был запущен без SDL_GAMECONTROLLERCONFIG_FILE, новый env не дойдёт
+    // до WineBus SDL. Перед игрой с активными раскладками поднимаем сервер
+    // заново, чтобы кастомные раскладки загрузились.
+    if (this.app.getGamepads().hasActiveMappings()) {
+      try {
+        await this.app.getKernels().getKernel().stopWineserver();
+      } catch (error: unknown) {
+        console.warn('[ProteWine] gamepad wineserver restart failed:', Utils.formatError(error));
+      }
+    }
+
     if (this.launchCanceled) {
       return await this.cancelLaunch(timer, hideWindowTimer);
     }
@@ -372,6 +407,17 @@ export default class Games extends AbstractModule {
 
   public async debugById(id: string | number): Promise<boolean> {
     return await this.runById(id, KernelOperation.INSTALL);
+  }
+
+  /** Перегенерировать steam.sh с актуальным env геймпадов после смены mapping. */
+  public async updateSteamScripts(): Promise<void> {
+    for (const config of this.configs || []) {
+      try {
+        await config.updateSteam();
+      } catch (error: unknown) {
+        console.warn('[ProteWine] steam script update failed:', Utils.formatError(error));
+      }
+    }
   }
 
   public getRunningGame(): Config | undefined {

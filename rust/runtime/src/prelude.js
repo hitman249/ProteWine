@@ -484,7 +484,13 @@
     connect: (profilesDir) => JSON.parse(rawGamepad.connect(String(profilesDir || ''))),
     disconnect: () => JSON.parse(rawGamepad.disconnect()),
     poll: () => JSON.parse(rawGamepad.poll()),
-    reloadProfiles: (profilesDir) => rawGamepad.reloadProfiles(String(profilesDir || ''))
+    reloadProfiles: (profilesDir) => rawGamepad.reloadProfiles(String(profilesDir || '')),
+    setMapping: (json) => rawGamepad.setMapping(String(json || '')),
+    describe: () => JSON.parse(rawGamepad.describe()),
+    captureStart: (action) => action === undefined
+      ? rawGamepad.captureStart()
+      : rawGamepad.captureStart(String(action)),
+    captureCancel: () => rawGamepad.captureCancel()
   };
 
   // ── core.os / env ─────────────────────────────────────────────────

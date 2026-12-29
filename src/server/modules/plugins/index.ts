@@ -382,9 +382,6 @@ export default class Plugins extends AbstractModule {
   }
 
   public async applyRegistry(registry: string[] = []): Promise<void> {
-    const kernel: Kernel = this.kernels.getKernel();
-    let path: string = `${await kernel.getDriveCDir()}/registry.reg`;
-
     for await (const module of this.modules) {
       await module.clear();
 
@@ -398,9 +395,37 @@ export default class Plugins extends AbstractModule {
       }
     }
 
+    // Пользовательские SDL-раскладки WineBus (переназначение кнопок геймпада)
+    // идут после плагинов: значения WineBus не должны теряться при выключенном
+    // XInput-плагине.
+    const gamepadRegistry: string[] = await this.app.getGamepads().getRegistry();
+
+    if (gamepadRegistry.length > 0) {
+      registry.push(...gamepadRegistry);
+    }
+
+    await this.writeRegistryFile(registry);
+  }
+
+  /**
+   * Применить только дополнительные строки реестра (переназначение кнопок
+   * геймпада) без повторного обхода плагинов и сброса их кэшей.
+   */
+  public async applyExtraRegistry(extra: string[]): Promise<void> {
+    if (0 === extra.length) {
+      return;
+    }
+
+    await this.writeRegistryFile(extra);
+  }
+
+  private async writeRegistryFile(registry: string[]): Promise<void> {
     if (registry.length === 0) {
       return;
     }
+
+    const kernel: Kernel = this.kernels.getKernel();
+    const path: string = `${await kernel.getDriveCDir()}/registry.reg`;
 
     if (await this.fs.exists(path)) {
       await this.fs.rm(path);
@@ -474,6 +499,10 @@ export default class Plugins extends AbstractModule {
       // согласно FPS Mode из настроек игры.
       result = Object.assign(result, await this.app.getMangoHud().getGameEnv(this.config));
     }
+
+    // SDL-раскладки переназначенных геймпадов передаются файлом, а не через
+    // падающий WineBus\map (см. Gamepads.getEnv).
+    result = Object.assign(result, await this.app.getGamepads().getEnv());
 
     return result;
   }

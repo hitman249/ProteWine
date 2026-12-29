@@ -31,6 +31,7 @@ export enum MenuItemId {
   CONFIG = 'config',
   REGISTRY = 'registry',
   GAMEPAD = 'gamepad',
+  GAMEPAD_MAPPING = 'gamepad-mapping',
   DGVOODOO2 = 'dgvoodoo2',
   RESET = 'reset',
   LAYERS_LIST = 'layers-list',
@@ -349,6 +350,13 @@ export default class Menu extends EventListener {
         title: 'Gamepad',
         description: 'Open the Wine gamepad configuration',
         popup: PopupNames.EXECUTING,
+      },
+      {
+        id: MenuItemId.GAMEPAD_MAPPING,
+        icon: 'gamepad',
+        title: 'Gamepad buttons',
+        description: 'Remap gamepad buttons for the menu and Wine/Proton games',
+        popup: PopupNames.GAMEPAD_MAPPING,
       },
     ];
 

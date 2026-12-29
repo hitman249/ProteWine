@@ -235,13 +235,25 @@ export type CoreWindowInfo = {
   height: number,
 };
 
-export type CoreGamepadAction = 'up' | 'down' | 'left' | 'right' | 'accept' | 'back' | 'leftShoulder' | 'rightShoulder';
+export type CoreGamepadAction =
+  | 'up' | 'down' | 'left' | 'right'
+  | 'leftShoulder' | 'leftTrigger' | 'leftStick'
+  | 'rightShoulder' | 'rightTrigger' | 'rightStick'
+  | 'accept' | 'back' | 'x' | 'y'
+  | 'leftStickX' | 'leftStickY' | 'rightStickX' | 'rightStickY'
+  | 'start' | 'select' | 'guide';
 
 export type CoreSoundEffect = 'enter' | 'select';
+
+export type CoreGamepadBinding =
+  | {type: 'button', code: number}
+  | {type: 'axis', code: number, sign: number};
 
 export type CoreGamepadDevice = {
   /** Стабильный id устройства (путь evdev). */
   id: string,
+  /** Стабильный ключ пользовательской раскладки (`vid:pid` или имя). */
+  key: string,
   /** Отображаемое имя из раскладки RetroArch или само имя устройства. */
   name: string,
   /** Имя, которое вернуло устройство (`EVIOCGNAME`). */
@@ -252,6 +264,7 @@ export type CoreGamepadDevice = {
   vendorId: number,
   productId: number,
   busType: number,
+  versionId: number,
   fallback: boolean,
 };
 
@@ -270,9 +283,46 @@ export type CoreGamepadConnectReport = {
   devices: CoreGamepadDevice[],
 };
 
+export type CoreGamepadCapturedBinding = {
+  deviceId: string,
+  binding: CoreGamepadBinding,
+};
+
 export type CoreGamepadPollReport = {
   events: CoreGamepadActionEvent[],
   changes: CoreGamepadChange[],
+  /** Идёт захват следующей нажатой кнопки для переназначения. */
+  capturing: boolean,
+  /** Захваченная кнопка; приходит один раз в ответе, завершающем захват. */
+  captured?: CoreGamepadCapturedBinding,
+};
+
+export type CoreGamepadActionBindingReport = {
+  action: CoreGamepadAction,
+  label: string,
+  defaultLabel: string,
+  overridden: boolean,
+  binding?: CoreGamepadBinding | null,
+  defaultBinding?: CoreGamepadBinding | null,
+};
+
+export type CoreGamepadDescribeDevice = {
+  id: string,
+  key: string,
+  name: string,
+  deviceName: string,
+  profile: string | null,
+  fallback: boolean,
+  vendorId: number,
+  productId: number,
+  busType: number,
+  versionId: number,
+  actions: CoreGamepadActionBindingReport[],
+  sdlMappings: string[],
+};
+
+export type CoreGamepadDescribeReport = {
+  devices: CoreGamepadDescribeDevice[],
 };
 
 export type CoreProcessHandle = {
@@ -336,6 +386,11 @@ export type CoreApi = {
     disconnect(): CoreGamepadDevice[],
     poll(): CoreGamepadPollReport,
     reloadProfiles(profilesDir: string): number,
+    /** JSON пользовательской раскладки кнопок (файл `data/configs/gamepads/mapping.json`). */
+    setMapping(json: string): void,
+    describe(): CoreGamepadDescribeReport,
+    captureStart(action?: CoreGamepadAction): void,
+    captureCancel(): void,
   },
   /** Короткие звуковые эффекты меню; громкость 0..100% только внутри приложения. */
   sound: {

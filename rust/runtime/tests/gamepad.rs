@@ -50,6 +50,20 @@ fn gamepad_profile_reload_and_connect_through_js() {
           throw new Error('poll=' + JSON.stringify(poll));
         }}
 
+        core.gamepad.setMapping(JSON.stringify({{
+          version: 1,
+          devices: [{{key: '045e:028e', actions: {{accept: {{type: 'button', code: 318}}}}}}]
+        }}));
+        const described = core.gamepad.describe();
+        if (!Array.isArray(described.devices)) throw new Error('describe=' + JSON.stringify(described));
+
+        core.gamepad.captureStart('leftStickX');
+        const capture = core.gamepad.poll();
+        if (capture.capturing !== true) throw new Error('capturing=' + JSON.stringify(capture));
+        core.gamepad.captureCancel();
+        const canceled = core.gamepad.poll();
+        if (canceled.capturing !== false) throw new Error('canceled=' + JSON.stringify(canceled));
+
         const released = core.gamepad.disconnect();
         if (!Array.isArray(released)) throw new Error('released=' + JSON.stringify(released));
 

@@ -668,7 +668,7 @@
           // выбирает действие по `formData.getOperation()`, и без операции
           // список действий оставался пустым.
           formData.setOperation(GameOperation.WINETRICKS);
-        } else if (PopupNames.REGISTRY !== item.popup) {
+        } else if (PopupNames.REGISTRY !== item.popup && PopupNames.GAMEPAD_MAPPING !== item.popup) {
           /**
            * Закрытие редактора реестра не меняет runner. `updateWineVersion()`
            * при пустом кеше запускает `wine --version` и поднимает wineserver

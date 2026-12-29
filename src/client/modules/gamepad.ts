@@ -5,6 +5,7 @@ import {push_gamepad_notice} from './gamepad-tooltip.svelte.ts';
 import type {
   CoreGamepadAction,
   CoreGamepadActionEvent,
+  CoreGamepadBinding,
   CoreGamepadConnectReport,
   CoreGamepadDevice,
   CoreGamepadPollReport,
@@ -23,13 +24,17 @@ const REPEATABLE_ACTIONS: Set<CoreGamepadAction> = new Set([
   'right',
 ]);
 
-const ACTION_KEYS: Record<CoreGamepadAction, KeyboardKey> = {
+const ACTION_KEYS: Partial<Record<CoreGamepadAction, KeyboardKey>> = {
   up: KeyboardKey.UP,
   down: KeyboardKey.DOWN,
   left: KeyboardKey.LEFT,
   right: KeyboardKey.RIGHT,
   accept: KeyboardKey.ENTER,
   back: KeyboardKey.ESC,
+  // Start/Select сохраняют прежнее управление меню, но теперь могут быть
+  // переназначены независимо от A/B.
+  start: KeyboardKey.ENTER,
+  select: KeyboardKey.ESC,
   // Бамперы L1/R1 листают списки попапов страницами; меню и однокнопочные
   // попапы возвращают им прежнее LEFT/RIGHT по отсутствию источника события.
   leftShoulder: KeyboardKey.PAGE_UP,
@@ -60,6 +65,9 @@ export default class Gamepad extends AbstractModule {
   private profilesDir: string | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
   private readonly held: Map<CoreGamepadAction, HeldAction> = new Map();
+  /** Ожидание следующей нажатой кнопки для переназначения (попап кнопок). */
+  private capturing: boolean = false;
+  private capture_callback: ((binding?: CoreGamepadBinding) => void) | undefined;
 
   constructor(keyboard: Keyboard, api: Api) {
     super();
@@ -68,6 +76,58 @@ export default class Gamepad extends AbstractModule {
   }
 
   public async init(): Promise<void> {
+  }
+
+  /**
+   * Захватить следующее нажатие кнопки геймпада. Пока захват активен,
+   * действия не переводятся в клавиши, поэтому попап не получает Enter/Esc.
+   * Коллбек вызывается один раз: с кнопкой или `undefined` при отмене.
+   */
+  public beginCapture(
+    action: CoreGamepadAction,
+    callback: (binding?: CoreGamepadBinding) => void,
+  ): void {
+    this.cancelCapture();
+    this.capture_callback = callback;
+    this.capturing = true;
+    this.held.clear();
+
+    try {
+      core.gamepad.captureStart(action);
+    } catch (error: unknown) {
+      console.error('[ProteWine] gamepad capture start failed:', error);
+      this.finish_capture(undefined);
+    }
+  }
+
+  /** Снять захват кнопки; `notify=false` — без вызова коллбека (unmount). */
+  public cancelCapture(notify: boolean = false): void {
+    if (!this.capturing) {
+      return;
+    }
+
+    try {
+      core.gamepad.captureCancel();
+    } catch (error: unknown) {
+      console.error('[ProteWine] gamepad capture cancel failed:', error);
+    }
+
+    if (notify) {
+      this.finish_capture(undefined);
+    } else {
+      this.capturing = false;
+      this.capture_callback = undefined;
+    }
+  }
+
+  private finish_capture(binding?: CoreGamepadBinding): void {
+    const callback: ((binding?: CoreGamepadBinding) => void) | undefined = this.capture_callback;
+    this.capture_callback = undefined;
+    this.capturing = false;
+
+    if (callback) {
+      callback(binding);
+    }
   }
 
   /** Событие `windowState` из Rust-хоста: фокус и свёрнутость окна. */
@@ -139,6 +199,9 @@ export default class Gamepad extends AbstractModule {
   }
 
   private release(notify: boolean = true): void {
+    // Захват кнопки в попапе тоже должен завершиться, даже если опрос упал
+    // (notify=false отключает только подсказки connect/disconnect).
+    this.cancelCapture(true);
     this.stop_poll();
     this.held.clear();
 
@@ -198,6 +261,19 @@ export default class Gamepad extends AbstractModule {
       push_gamepad_notice(change.kind, change.device.name);
     }
 
+    const capture_active: boolean = this.capturing || Boolean(report.capturing);
+
+    if (report.captured && this.capturing) {
+      this.finish_capture(report.captured.binding);
+    }
+
+    // Во время захвата Rust не генерирует action-события; дополнительно
+    // очищаем удержания, чтобы отпустить ранее нажатые кнопки.
+    if (capture_active) {
+      this.held.clear();
+      return;
+    }
+
     const now: number = performance.now();
 
     for (const event of report.events) {
@@ -209,6 +285,12 @@ export default class Gamepad extends AbstractModule {
 
   private handle_action(event: CoreGamepadActionEvent, now: number): void {
     const action: CoreGamepadAction = event.action;
+
+    // Триггеры, клики стиков и оси (LeftStickX и т. п.) нужны для игр, а не
+    // для синтетических клавиш меню.
+    if (undefined === ACTION_KEYS[action]) {
+      return;
+    }
 
     if (event.pressed) {
       let entry: HeldAction | undefined = this.held.get(action);
@@ -261,6 +343,7 @@ export default class Gamepad extends AbstractModule {
     this.enabled = false;
     this.connected = false;
     this.generation += 1;
+    this.cancelCapture(false);
     this.stop_poll();
     this.held.clear();
 
