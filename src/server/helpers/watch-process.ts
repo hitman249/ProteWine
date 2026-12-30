@@ -60,6 +60,7 @@ export default class WatchProcess extends EventListener {
   }
 
   private finish: boolean = false;
+  private exitCodeValue: number | null = null;
   private readonly promise: Promise<string>;
   public resolve: ResolveType;
   private reject: RejectType;
@@ -99,6 +100,7 @@ export default class WatchProcess extends EventListener {
     watch.stderr(this.onStderr);
 
     watch.exit((code: number | null): void => {
+      this.exitCodeValue = code;
       this.resolve(this.outChunks.join('\n'));
     });
   }
@@ -109,6 +111,11 @@ export default class WatchProcess extends EventListener {
 
   public getGID(): number {
     return this.gid;
+  }
+
+  /** Код завершения процесса; `null`, пока процесс не завершился. */
+  public getExitCode(): number | null {
+    return this.exitCodeValue;
   }
 
   private onStdout(line: string): void {

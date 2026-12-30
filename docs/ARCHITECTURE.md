@@ -421,6 +421,15 @@ runner → prefix. Runtime не зависит от установленного
 - `rust/http-profile` — Chrome-профиль HTTP/HTTPS для `core.net` и GPUI
   `native_http`: браузерный UA, `Sec-CH-UA`/`Sec-Fetch-*`, порядок cipher
   suite/key share групп Chrome, ALPN `http/1.1`, IPv4-first резолвер.
+- `src/server/modules/games/launch-log.ts` и `Games.runById()` — журнал каждого
+  запуска игры из меню (`Play`, `Play & FPS`, `Debug`) в
+  `data/logs/<игра>_launch.log`; новый запуск перезаписывает журнал этой игры.
+  Заголовок содержит дату, режим, игру, путь, аргументы и команду; затем
+  пишутся разрешённая команда ядра, весь stdout/stderr процесса без лимита
+  строк, ошибки запуска, код выхода и итог. Записи батчатся (`appendFile` по
+  порогу 64 KB или раз в 1 s, в полёте одна запись) — сбой журнала не обрывает
+  запуск. `Play & FPS` дополнительно отмечает шаг MangoHud; `Debug` идёт с
+  `WINEDEBUG=fixme-all`.
 
 ### Прокси и обход провайдерских блокировок
 

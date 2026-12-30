@@ -10,8 +10,9 @@ import type WatchProcess from '../../helpers/watch-process';
 import type {ImageType} from '../gallery';
 import Config, {type ConfigType} from './config';
 import Resizer from '../../helpers/resizer';
-import {KernelOperation} from '../kernels/abstract-kernel';
+import {KernelEvent, KernelOperation} from '../kernels/abstract-kernel';
 import Utils from '../../helpers/utils';
+import GameLaunchLog, {GameLaunchMode} from './launch-log';
 import Time from '../../helpers/time';
 import type {App} from '../../app';
 import type Icon from '../icon';
@@ -56,6 +57,10 @@ export default class Games extends AbstractModule {
   private windowWatchTimer: ReturnType<typeof setTimeout> | undefined;
   /** Старые значения WineBus\map снимаются один раз за сессию перед игрой. */
   private gamepadRegistryCleaned: boolean = false;
+  /** Журнал текущего запуска: нужен `kill()` для отметки отмены. */
+  private activeLaunchLog: GameLaunchLog | undefined;
+  /** Снятие слушателей ядра для активного журнала запуска. */
+  private releaseKernelLaunchLog: (() => void) | undefined;
 
   constructor(appFolders: AppFolders, fs: FileSystem, settings: Settings, network: Network, tasks: Tasks, monitor: Monitor, app: App) {
     super();
@@ -103,14 +108,12 @@ export default class Games extends AbstractModule {
     executable: string,
     baseline: number[],
     onFound: () => void,
+    logLine: (line: string) => void,
   ): void {
     this.stopWindowWatch();
-    console.log(
-      '[ProteWine] watching game window:',
-      `pid=${pid}`,
-      `exe=${executable}`,
-      `baseline=${baseline.length}`,
-    );
+    const watching: string = `watching game window: pid=${pid} exe=${executable} baseline=${baseline.length}`;
+    console.log('[ProteWine]', watching);
+    logLine(`[ProteWine] ${watching}`);
 
     const poll = async (): Promise<void> => {
       if (!this.runningGame || this.runningGame.process?.getPID() !== pid) {
@@ -122,17 +125,20 @@ export default class Games extends AbstractModule {
         const windows = await core.window.forProcessTree(pid, executable, baseline);
 
         if (windows.length > 0) {
+          const title: string = windows[0].title || windows[0].class || `0x${windows[0].id.toString(16)}`;
           console.log(
             '[ProteWine] game window appeared:',
-            windows[0].title || windows[0].class || `0x${windows[0].id.toString(16)}`,
+            title,
             `${windows[0].width}x${windows[0].height}`,
           );
+          logLine(`[ProteWine] game window appeared: ${title} ${windows[0].width}x${windows[0].height}`);
           onFound();
           return;
         }
       } catch (error: unknown) {
         // Нет DISPLAY/XWayland — окно не найти; ниже сработает fallback-таймер.
         console.error('[ProteWine] game window watch failed:', Utils.formatError(error));
+        logLine(`[ProteWine] game window watch failed: ${Utils.formatError(error)}`);
       }
 
       this.windowWatchTimer = setTimeout(poll, GAME_WINDOW_POLL_DELAY);
@@ -148,11 +154,13 @@ export default class Games extends AbstractModule {
     }
   }
 
-  private async restoreMonitor(context: string): Promise<void> {
+  private async restoreMonitor(context: string, logLine?: (line: string) => void): Promise<void> {
     try {
       await this.monitor.restore();
     } catch (error: unknown) {
-      console.error(`[ProteWine] ${context}:`, Utils.formatError(error));
+      const message: string = Utils.formatError(error);
+      console.error(`[ProteWine] ${context}:`, message);
+      logLine?.(`[ProteWine] ${context}: ${message}`);
     }
   }
 
@@ -161,14 +169,16 @@ export default class Games extends AbstractModule {
    * baseline ловит его даже в PID namespace контейнера, где `_NET_WM_PID`
    * не совпадает с host PID, а `WM_CLASS` может быть от launcher'а.
    */
-  private async captureWindowBaseline(): Promise<number[]> {
+  private async captureWindowBaseline(logLine?: (line: string) => void): Promise<number[]> {
     try {
       const windows = await core.window.list();
       return windows.map((window): number => window.id);
     } catch (error: unknown) {
       // Без DISPLAY baseline пуст: останутся совпадения по PID/class и
       // fallback-таймер скрытия окна.
-      console.error('[ProteWine] window baseline failed:', Utils.formatError(error));
+      const message: string = Utils.formatError(error);
+      console.error('[ProteWine] window baseline failed:', message);
+      logLine?.(`[ProteWine] window baseline failed: ${message}`);
       return [];
     }
   }
@@ -177,6 +187,8 @@ export default class Games extends AbstractModule {
   private async cancelLaunch(
     timer: Timer,
     hideWindowTimer: ReturnType<typeof setTimeout> | undefined,
+    closeLog: (summary?: string) => Promise<void>,
+    logLine?: (line: string) => void,
   ): Promise<boolean> {
     timer.stop();
     this.runningGame = undefined;
@@ -187,7 +199,8 @@ export default class Games extends AbstractModule {
       clearTimeout(hideWindowTimer);
     }
 
-    await this.restoreMonitor('monitor restore failed');
+    await this.restoreMonitor('monitor restore failed', logLine);
+    await closeLog('Launch canceled.');
 
     return false;
   }
@@ -200,7 +213,7 @@ export default class Games extends AbstractModule {
    * создания prefix и не быть потомком шелла игры. `wineserver -k`
    * останавливает все клиенты этого prefix'а независимо от дерева.
    */
-  private async stopWineSession(): Promise<void> {
+  private async stopWineSession(logLine?: (line: string) => void): Promise<void> {
     try {
       const kernel = this.app.getKernels().getKernel();
       const prefix: string = await kernel.getPrefixDir();
@@ -217,9 +230,94 @@ export default class Games extends AbstractModule {
 
       await process.wait();
       console.log('[ProteWine] wineserver -k:', prefix);
+      logLine?.(`[ProteWine] wineserver -k: ${prefix}`);
     } catch (error: unknown) {
-      console.error('[ProteWine] wineserver kill failed:', Utils.formatError(error));
+      const message: string = Utils.formatError(error);
+      console.error('[ProteWine] wineserver kill failed:', message);
+      logLine?.(`[ProteWine] wineserver kill failed: ${message}`);
     }
+  }
+
+  private resolveLaunchMode(operation: KernelOperation, fps: boolean): GameLaunchMode {
+    if (KernelOperation.INSTALL === operation) {
+      return GameLaunchMode.DEBUG;
+    }
+
+    return fps ? GameLaunchMode.PLAY_FPS : GameLaunchMode.PLAY;
+  }
+
+  /**
+   * Журнал запуска в `data/logs`: файл по имени игры, перезаписывается
+   * каждым новым запуском. Ошибка создания журнала не должна мешать самой
+   * игре стартовать.
+   */
+  private async createLaunchLog(
+    config: Config,
+    operation: KernelOperation,
+    fps: boolean,
+  ): Promise<GameLaunchLog | undefined> {
+    try {
+      const logsDir: string = await this.appFolders.getLogsDir();
+
+      return await GameLaunchLog.create(this.fs, logsDir, {
+        mode: this.resolveLaunchMode(operation, fps),
+        title: config.title || 'game',
+        executable: config.getGamePath() || '',
+        arguments: config.getArguments(),
+        command: config.getCmd(),
+      });
+    } catch (error: unknown) {
+      console.error('[ProteWine] launch log creation failed:', Utils.formatError(error));
+      return undefined;
+    }
+  }
+
+  /**
+   * Подписка на события ядра на время запуска: команда, весь stdout/stderr,
+   * ошибки и завершение процесса. Возвращает функцию отписки.
+   */
+  private captureKernelLaunchLog(log: GameLaunchLog | undefined): () => void {
+    this.releaseKernelLaunchLog?.();
+    this.releaseKernelLaunchLog = undefined;
+
+    if (!log) {
+      return (): void => undefined;
+    }
+
+    const kernel = this.app.getKernels().getKernel();
+
+    const onRun = (event: KernelEvent.RUN, cmd: string): void => {
+      log.append(`[ProteWine] Executed command: ${cmd}`);
+    };
+    const onLog = (event: KernelEvent.LOG, line: string): void => {
+      log.append(line);
+    };
+    const onError = (event: KernelEvent.ERROR, error: string): void => {
+      log.append(`[ProteWine] Kernel error: ${error}`);
+    };
+    const onExit = (): void => {
+      log.append('[ProteWine] Kernel process exited.');
+    };
+
+    kernel.on(KernelEvent.RUN, onRun);
+    kernel.on(KernelEvent.LOG, onLog);
+    kernel.on(KernelEvent.ERROR, onError);
+    kernel.on(KernelEvent.EXIT, onExit);
+
+    const release = (): void => {
+      kernel.off(KernelEvent.RUN, onRun);
+      kernel.off(KernelEvent.LOG, onLog);
+      kernel.off(KernelEvent.ERROR, onError);
+      kernel.off(KernelEvent.EXIT, onExit);
+
+      if (this.releaseKernelLaunchLog === release) {
+        this.releaseKernelLaunchLog = undefined;
+      }
+    };
+
+    this.releaseKernelLaunchLog = release;
+
+    return release;
   }
 
   /**
@@ -268,6 +366,33 @@ export default class Games extends AbstractModule {
     this.launchCanceled = false;
     this.runningGame = {config, process: undefined};
 
+    // Журнал создаётся уже после runningGame: Esc во время записи заголовка
+    // должен попасть в отменённый запуск, а не потеряться до его установки.
+    const launchLog: GameLaunchLog | undefined = await this.createLaunchLog(config, operation, fps);
+    this.activeLaunchLog = launchLog;
+
+    let releaseKernelLog: (() => void) | undefined;
+    let closePromise: Promise<void> | undefined;
+
+    const logLine = (line: string): void => {
+      launchLog?.append(line);
+    };
+
+    const closeLog = async (summary?: string): Promise<void> => {
+      if (!closePromise) {
+        releaseKernelLog?.();
+        releaseKernelLog = undefined;
+
+        if (this.activeLaunchLog === launchLog) {
+          this.activeLaunchLog = undefined;
+        }
+
+        closePromise = launchLog ? launchLog.close(summary) : Promise.resolve();
+      }
+
+      await closePromise;
+    };
+
     if (watchWindow) {
       hideWindowTimer = setTimeout(() => {
         visibleWindow = false;
@@ -279,14 +404,18 @@ export default class Games extends AbstractModule {
       if (fps) {
         // Автоустановка последней версии MangoHud идёт через Network с
         // поддержкой прокси; без установленного оверлея игра не стартует.
+        logLine('[ProteWine] Preparing MangoHud overlay.');
         await this.app.getMangoHud().ensureInstalled();
       }
 
       await this.monitor.save();
       this.app.getPlugins().setConfig(config);
+      logLine('[ProteWine] Launch preparation complete.');
     } catch (error: unknown) {
       // Подготовка запуска сорвалась до появления процесса: снимаем
       // runningGame, иначе UI навсегда считает игру запущенной.
+      const message: string = Utils.formatError(error);
+      logLine(`[ProteWine] Launch preparation failed: ${message}`);
       this.runningGame = undefined;
       this.fpsRun = false;
 
@@ -294,7 +423,8 @@ export default class Games extends AbstractModule {
         clearTimeout(hideWindowTimer);
       }
 
-      await this.restoreMonitor('monitor restore failed');
+      await this.restoreMonitor('monitor restore failed', logLine);
+      await closeLog();
 
       throw error;
     }
@@ -304,14 +434,14 @@ export default class Games extends AbstractModule {
     timer.start();
 
     if (this.launchCanceled) {
-      return await this.cancelLaunch(timer, hideWindowTimer);
+      return await this.cancelLaunch(timer, hideWindowTimer, closeLog, logLine);
     }
 
-    const windowBaseline: number[] = watchWindow ? await this.captureWindowBaseline() : [];
+    const windowBaseline: number[] = watchWindow ? await this.captureWindowBaseline(logLine) : [];
 
     // Baseline — тоже асинхронная операция: Esc мог прийти, пока её читали.
     if (this.launchCanceled) {
-      return await this.cancelLaunch(timer, hideWindowTimer);
+      return await this.cancelLaunch(timer, hideWindowTimer, closeLog, logLine);
     }
 
     // winedevice.exe наследует окружение wineserver при старте: если сервер
@@ -319,18 +449,23 @@ export default class Games extends AbstractModule {
     // до WineBus SDL. Перед игрой с активными раскладками поднимаем сервер
     // заново, чтобы кастомные раскладки загрузились.
     if (this.app.getGamepads().hasActiveMappings()) {
+      logLine('[ProteWine] Restarting wineserver for gamepad mappings.');
+
       try {
         await this.app.getKernels().getKernel().stopWineserver();
       } catch (error: unknown) {
         console.warn('[ProteWine] gamepad wineserver restart failed:', Utils.formatError(error));
+        logLine(`[ProteWine] gamepad wineserver restart failed: ${Utils.formatError(error)}`);
       }
     }
 
     if (this.launchCanceled) {
-      return await this.cancelLaunch(timer, hideWindowTimer);
+      return await this.cancelLaunch(timer, hideWindowTimer, closeLog, logLine);
     }
 
     let process: WatchProcess;
+
+    releaseKernelLog = this.captureKernelLaunchLog(launchLog);
 
     try {
       process = await this.tasks.kernel(config.getCmd(), operation);
@@ -338,6 +473,7 @@ export default class Games extends AbstractModule {
       // Запуск сорвался до появления процесса: нельзя оставлять runningGame,
       // иначе UI навсегда считает игру запущенной, а таймер продолжает
       // накручивать время. Таймер скрытия окна тоже снимаем.
+      logLine(`[ProteWine] Kernel launch failed: ${Utils.formatError(error)}`);
       timer.stop();
       this.runningGame = undefined;
       this.fpsRun = false;
@@ -346,15 +482,17 @@ export default class Games extends AbstractModule {
         clearTimeout(hideWindowTimer);
       }
 
-      await this.restoreMonitor('monitor restore failed');
+      await this.restoreMonitor('monitor restore failed', logLine);
+      await closeLog();
 
       throw error;
     }
 
     if (this.launchCanceled) {
-      await this.stopWineSession();
+      logLine('[ProteWine] Launch canceled after process start.');
+      await this.stopWineSession(logLine);
       await process.kill();
-      return await this.cancelLaunch(timer, hideWindowTimer);
+      return await this.cancelLaunch(timer, hideWindowTimer, closeLog, logLine);
     }
 
     this.runningGame.process = process;
@@ -375,7 +513,7 @@ export default class Games extends AbstractModule {
         }
 
         this.app.getHost().minimize();
-      });
+      }, logLine);
     }
 
     process.wait().then(async () => {
@@ -384,9 +522,13 @@ export default class Games extends AbstractModule {
       this.runningGame = undefined;
       this.fpsRun = false;
 
+      const exitCode: number | null = process.getExitCode();
+      logLine(`[ProteWine] Process exited with code ${exitCode ?? 'unknown'}.`);
+
       // `EXIT` обязателен даже при сбое восстановления монитора: иначе попап
       // остаётся открытым, а окно не возвращается из minimize.
-      await this.restoreMonitor('monitor restore failed');
+      await this.restoreMonitor('monitor restore failed', logLine);
+      await closeLog('[ProteWine] Launch finished.');
 
       this.fireEvent(GamesEvent.EXIT);
 
@@ -450,15 +592,19 @@ export default class Games extends AbstractModule {
       return;
     }
 
+    const activeLog: GameLaunchLog | undefined = this.activeLaunchLog;
+
     if (runningGame.process) {
       // Сначала `wineserver -k` (prefix), затем дерево shell → bwrap →
       // pv-adverb. `killTree` убивает всё дерево wine/proton: группы процессов
       // `pv-adverb` и игры живут в отдельных сессиях и не входят в группу шелла.
-      await this.stopWineSession();
+      activeLog?.append('[ProteWine] Kill requested.');
+      await this.stopWineSession((line: string): void => activeLog?.append(line));
       await runningGame.process.kill();
       return;
     }
 
+    activeLog?.append('[ProteWine] Launch canceled before process start.');
     // Процесс ещё не создан: `runById` увидит флаг и не оставит игру работать.
     this.launchCanceled = true;
   }

@@ -193,6 +193,10 @@ ${container}`;
     return this.config?.game.path;
   }
 
+  public getArguments(): string {
+    return this.config?.game.arguments || '';
+  }
+
   /**
    * Путь к файлу игры на диске хоста.
    *

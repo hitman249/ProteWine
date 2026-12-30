@@ -197,11 +197,15 @@ export default class FileSystem extends AbstractModule {
 
   public async filePutContents(filepath: string, data: string | Uint8Array, flag?: string): Promise<void> {
     if (flag === this.FILE_APPEND) {
-      await core.fs.appendFile(filepath, data);
+      await this.appendFile(filepath, data);
       return;
     }
 
     await core.fs.saveFile(filepath, data);
+  }
+
+  public async appendFile(filepath: string, data: string | Uint8Array): Promise<void> {
+    await core.fs.appendFile(filepath, data);
   }
 
   public async relativePath(absPath: string, path?: string): Promise<string> {
