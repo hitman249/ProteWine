@@ -30,6 +30,11 @@ export default class Proton extends AbstractKernel {
 
     this.env = await this.app.createEnv();
     this.env.set('STEAM_COMPAT_CLIENT_INSTALL_PATH', await this.getSteamDir());
+    // Xalia — оверлей-подсказки Proton для лончеров Steam/Uplay/EA. ProteWine
+    // запускает игры напрямую, а при DXVK на llvmpipe xalia.exe падает с
+    // «No displays available» (DXGI не находит монитор у lavapipe) и обрывает
+    // запуск игры, поэтому отключаем его.
+    this.env.set('PROTON_USE_XALIA', '0');
     await this.env.fixDriver();
   }
 

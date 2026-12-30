@@ -51,6 +51,14 @@ export type ConfigType = {
   },
 }
 
+/**
+ * Имя виртуального рабочего стола Wine (`explorer /desktop=<name>,<size>`).
+ * Пробелы и запятые ломают аргумент: лончер Proton передаёт его без кавычек,
+ * а запятая отделяет размер. Буквы/цифры и `._-` сохраняем для узнаваемости.
+ */
+const DESKTOP_UNSAFE_NAME: RegExp = /[^\p{L}\p{N}._-]+/gu;
+const DESKTOP_DEFAULT_NAME: string = 'ProteWine';
+
 /** Расширения картинок, с которыми постер мог попасть в каталог конфига. */
 const POSTER_EXTENSIONS: string[] = ['png', 'jpeg', 'jpg', 'webp', 'gif'];
 /** Имя постера: `poster.png` или `poster-<ms>.png`. */
@@ -401,7 +409,9 @@ ${container}`;
       return '';
     }
 
-    const title: string = `${this.config.game.name}`;
+    const title: string = (`${this.config.game.name}`
+      .replace(DESKTOP_UNSAFE_NAME, '_')
+      .replace(/^_+|_+$/g, '')) || DESKTOP_DEFAULT_NAME;
     const {width, height}: Resolution = await this.app.getMonitor().getResolution();
     const resolution: string = `${width}x${height}`;
 
