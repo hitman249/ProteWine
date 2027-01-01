@@ -655,7 +655,10 @@ static void on_remote_desc_set(void *promise, void *user) {
 static void on_ice_candidate(void *webrtc, unsigned int mline, char *candidate, void *user) {
     (void)webrtc;
     PwsWebrtcSession *s = (PwsWebrtcSession *)user;
-    event_push(s, PWS_EVENT_ICE, 0, 0, (int)mline, 0, -1, 0, NULL, 0, candidate ? candidate : "");
+    /* Пустая строка — маркер end-of-candidates (сбор завершён), а не кандидат:
+     * не отдаём его наружу, чтобы он не попадал в счётчики и в лог. */
+    if (!candidate || candidate[0] == '\0') return;
+    event_push(s, PWS_EVENT_ICE, 0, 0, (int)mline, 0, -1, 0, NULL, 0, candidate);
 }
 
 static int channel_index(PwsWebrtcSession *s, void *channel, char *label_out, size_t label_cap) {
