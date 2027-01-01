@@ -66,6 +66,47 @@ pub enum PeerState {
     Closed,
 }
 
+/// Тип ICE-кандидата из его SDP-строки (`typ host|srflx|prflx|relay`).
+pub fn candidate_kind(candidate: &str) -> &'static str {
+    let tokens: Vec<&str> = candidate.split_whitespace().collect();
+    for pair in tokens.windows(2) {
+        if pair[0] == "typ" {
+            return match pair[1] {
+                "host" => "host",
+                "srflx" => "srflx",
+                "prflx" => "prflx",
+                "relay" => "relay",
+                _ => "unknown",
+            };
+        }
+    }
+    "unknown"
+}
+
+/// Состояние ICE-соединения (GstWebRTCICEConnectionState) в читаемом виде.
+pub fn ice_connection_label(value: i32) -> &'static str {
+    match value {
+        0 => "new",
+        1 => "checking",
+        2 => "connected",
+        3 => "completed",
+        4 => "failed",
+        5 => "disconnected",
+        6 => "closed",
+        _ => "unknown",
+    }
+}
+
+/// Состояние сбора ICE-кандидатов (GstWebRTCICEGatheringState).
+pub fn ice_gathering_label(value: i32) -> &'static str {
+    match value {
+        0 => "new",
+        1 => "gathering",
+        2 => "complete",
+        _ => "unknown",
+    }
+}
+
 impl PeerState {
     pub fn from_i32(value: i32) -> Self {
         match value {
@@ -619,6 +660,26 @@ mod tests {
         assert_eq!(adaptive_latency_ms(8.0, 0.0, 40.0), 12);
         assert_eq!(adaptive_latency_ms(30.0, 5.0, 100.0), 20);
         assert!(adaptive_latency_ms(4.0, 0.0, 80.0) >= 5);
+    }
+
+    #[test]
+    fn candidate_kind_and_ice_labels() {
+        assert_eq!(
+            candidate_kind("candidate:1 1 UDP 2122252543 192.168.1.2 5000 typ host"),
+            "host"
+        );
+        assert_eq!(
+            candidate_kind("candidate:2 1 udp 1694498815 203.0.113.7 40000 typ srflx raddr 192.168.1.2 rport 5000"),
+            "srflx"
+        );
+        assert_eq!(
+            candidate_kind("candidate:3 1 tcp 1518280447 10.0.0.5 9 typ relay raddr 0.0.0.0 rport 0"),
+            "relay"
+        );
+        assert_eq!(candidate_kind("garbage"), "unknown");
+        assert_eq!(ice_connection_label(4), "failed");
+        assert_eq!(ice_gathering_label(2), "complete");
+        assert_eq!(ice_connection_label(99), "unknown");
     }
 
     #[test]

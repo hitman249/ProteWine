@@ -725,6 +725,56 @@ struct ClientTelemetry {
     bitrate_kbps: u32,
 }
 
+/// Счётчики ICE-кандидатов стороны для диагностики неудачного соединения.
+#[derive(Debug, Clone, Copy, Default)]
+struct IceCounters {
+    local_host: u32,
+    local_srflx: u32,
+    local_relay: u32,
+    local_other: u32,
+    remote: u32,
+}
+
+impl IceCounters {
+    /// Учесть свой (собранный webrtcbin) кандидат и вернуть его тип.
+    fn note_local(&mut self, candidate: &str) -> &'static str {
+        let kind = webrtc::candidate_kind(candidate);
+        match kind {
+            "host" => self.local_host += 1,
+            "srflx" => self.local_srflx += 1,
+            "relay" => self.local_relay += 1,
+            _ => self.local_other += 1,
+        }
+        kind
+    }
+
+    /// Учесть кандидат, полученный от пира по сигнализации.
+    fn note_remote(&mut self, candidate: &str) -> &'static str {
+        self.remote += 1;
+        webrtc::candidate_kind(candidate)
+    }
+
+    fn summary(&self) -> String {
+        format!(
+            "local host={} srflx={} relay={} other={}, remote={}",
+            self.local_host,
+            self.local_srflx,
+            self.local_relay,
+            self.local_other,
+            self.remote
+        )
+    }
+
+    /// Текст ошибки ICE-провала с подсказкой, что проверить.
+    fn failure_hint(&self) -> &'static str {
+        if self.local_srflx == 0 && self.local_relay == 0 {
+            "no STUN/TURN candidates and no direct route: open UDP or set PROTEWINE_STUN / PROTEWINE_TURN on the Host"
+        } else {
+            "candidates exist but no working pair: check UDP firewall / TURN reachability"
+        }
+    }
+}
+
 struct HostPeer {
     info: PeerInfo,
     slot: u8,
@@ -752,6 +802,7 @@ struct HostPeer {
     answer_received: bool,
     pending_candidates: Vec<(u32, String)>,
     last_latency_ms: u32,
+    ice: IceCounters,
 }
 
 struct HostRuntime {
@@ -1207,6 +1258,7 @@ impl HostRuntime {
             telemetry: None,
             audio_started: false,
             answer_received: false,
+            ice: IceCounters::default(),
             pending_candidates: Vec::new(),
             last_latency_ms: webrtc_config.latency_ms,
         };
@@ -1435,6 +1487,14 @@ impl HostRuntime {
                     candidate,
                 } => {
                     if let Some(peer) = self.active.get_mut(&client_id) {
+                        let kind = peer.ice.note_remote(&candidate);
+                        diagnostics::stream_log(
+                            "webrtc",
+                            &format!(
+                                "host: remote candidate {kind} (mline {mline_index}) from {client_id}: {}",
+                                candidate.trim()
+                            ),
+                        );
                         if !peer.answer_received {
                             if peer.pending_candidates.len() < 64 {
                                 peer.pending_candidates.push((mline_index, candidate));
@@ -1510,6 +1570,16 @@ impl HostRuntime {
                         );
                     }
                     TransportEvent::IceCandidate { mline, candidate } => {
+                        if let Some(peer) = self.active.get_mut(&client_id) {
+                            let kind = peer.ice.note_local(&candidate);
+                            diagnostics::stream_log(
+                                "webrtc",
+                                &format!(
+                                    "host: local candidate {kind} (mline {mline}) for {client_id}: {}",
+                                    candidate.trim()
+                                ),
+                            );
+                        }
                         let _ = self.signaling.send_to(
                             &client_id,
                             SignalingCommand::Candidate {
@@ -1520,6 +1590,33 @@ impl HostRuntime {
                     }
                     TransportEvent::ConnectionState(state) => {
                         let peer_state = PeerState::from_i32(state);
+                        let summary = {
+                            let Some(peer) = self.active.get(&client_id) else {
+                                continue;
+                            };
+                            let metrics = peer.webrtc.lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .metrics();
+                            let ice_text = format!(
+                                "{} (ice {}, gathering {}; {})",
+                                match peer_state {
+                                    PeerState::New => "new",
+                                    PeerState::Connecting => "connecting",
+                                    PeerState::Connected => "connected",
+                                    PeerState::Disconnected => "disconnected",
+                                    PeerState::Failed => "failed",
+                                    PeerState::Closed => "closed",
+                                },
+                                webrtc::ice_connection_label(metrics.ice_state),
+                                webrtc::ice_gathering_label(metrics.ice_gathering),
+                                peer.ice.summary()
+                            );
+                            (ice_text, peer.ice.failure_hint())
+                        };
+                        diagnostics::stream_log(
+                            "webrtc",
+                            &format!("host: connection {client_id} → {}", summary.0),
+                        );
                         let remove = {
                             let Some(peer) = self.active.get_mut(&client_id) else {
                                 continue;
@@ -1551,7 +1648,12 @@ impl HostRuntime {
                             });
                         }
                         if remove {
-                            self.cleanup_peer(&client_id, "webrtc failed", true);
+                            let reason = if peer_state == PeerState::Failed {
+                                format!("webrtc ice failed: {}; {}", summary.0, summary.1)
+                            } else {
+                                format!("webrtc closed: {}", summary.0)
+                            };
+                            self.cleanup_peer(&client_id, &reason, true);
                             break;
                         }
                     }
@@ -3276,6 +3378,7 @@ struct ClientNetwork {
     webrtc: Option<WebRtcSession>,
     ice_servers: Vec<IceServer>,
     buffered_candidates: Vec<(i32, String)>,
+    ice: IceCounters,
     depacketizer: H264RtpDepacketizer,
     status: Arc<Mutex<ClientStatus>>,
     diagnostics: Arc<Mutex<DiagnosticsCollector>>,
@@ -3352,6 +3455,7 @@ impl ClientNetwork {
             webrtc: None,
             ice_servers: Vec::new(),
             buffered_candidates: Vec::new(),
+            ice: IceCounters::default(),
             depacketizer: H264RtpDepacketizer::new(),
             status,
             diagnostics,
@@ -3623,6 +3727,14 @@ impl ClientNetwork {
                     candidate,
                 } => {
                     let mline = mline_index.min(i32::MAX as u32) as i32;
+                    let kind = self.ice.note_remote(&candidate);
+                    diagnostics::stream_log(
+                        "webrtc",
+                        &format!(
+                            "client: remote candidate {kind} (mline {mline}): {}",
+                            candidate.trim()
+                        ),
+                    );
                     if self.offer_applied {
                         if let Some(webrtc) = self.webrtc.as_ref() {
                             let _ = webrtc.add_ice(mline, &candidate);
@@ -3681,6 +3793,14 @@ impl ClientNetwork {
                     status.state = "negotiating".to_string();
                 }
                 TransportEvent::IceCandidate { mline, candidate } => {
+                    let kind = self.ice.note_local(&candidate);
+                    diagnostics::stream_log(
+                        "webrtc",
+                        &format!(
+                            "client: local candidate {kind} (mline {mline}): {}",
+                            candidate.trim()
+                        ),
+                    );
                     let _ = self.signaling.send(ClientSignalCommand::Candidate {
                         mline_index: mline.max(0) as u32,
                         candidate,
@@ -3688,6 +3808,20 @@ impl ClientNetwork {
                 }
                 TransportEvent::ConnectionState(state) => {
                     let peer_state = PeerState::from_i32(state);
+                    let metrics = match self.webrtc.as_ref() {
+                        Some(webrtc) => webrtc.metrics(),
+                        None => webrtc::WebRtcMetrics::default(),
+                    };
+                    let detail = format!(
+                        "ice {}, gathering {}; {}",
+                        webrtc::ice_connection_label(metrics.ice_state),
+                        webrtc::ice_gathering_label(metrics.ice_gathering),
+                        self.ice.summary()
+                    );
+                    diagnostics::stream_log(
+                        "webrtc",
+                        &format!("client: connection {peer_state:?} ({detail})"),
+                    );
                     self.connected = peer_state == PeerState::Connected;
                     {
                         let mut status = self
@@ -3707,10 +3841,16 @@ impl ClientNetwork {
                         }
                     }
                     if matches!(peer_state, PeerState::Failed | PeerState::Closed) {
-                        self.finish(
-                            "error",
-                            Some(format!("WebRTC connection closed: {:?}", peer_state)),
-                        );
+                        let message = if peer_state == PeerState::Failed {
+                            format!(
+                                "WebRTC ICE failed: no connection to host ({detail}); {}",
+                                self.ice.failure_hint()
+                            )
+                        } else {
+                            format!("WebRTC connection closed ({detail})")
+                        };
+                        diagnostics::stream_error("webrtc", &message);
+                        self.finish("error", Some(message));
                         return true;
                     }
                     if peer_state == PeerState::Connected {
