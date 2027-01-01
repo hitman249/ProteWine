@@ -1985,7 +1985,7 @@
 
       <div class="note stream-note reveal">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
-        <span data-i18n="stream.note">Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.</span>
+        <span data-i18n="stream.note">Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin (с rtpbin из gst-plugins-good) подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.</span>
       </div>
     </div>
   </section>
@@ -3628,7 +3628,7 @@ void main() {
       'stream.h3.l': 'аппаратное кодирование и декодирование на AMD, NVIDIA и Intel',
       'stream.h4.v': '~10 МБ',
       'stream.h4.l': 'весь дистрибутив вместе со стримингом: библиотеки берутся из системы',
-      'stream.note': 'Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.',
+      'stream.note': 'Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin (с rtpbin из gst-plugins-good) подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.',
       'install.kicker': 'Быстрый старт',
       'install.title': 'Установка за одну команду',
       'install.lead': 'Скачайте один файл start, положите в новую пустую папку и запустите. На Steam Deck — в режиме рабочего стола.',
@@ -3795,7 +3795,7 @@ void main() {
       'stream.h3.l': 'hardware encoding and decoding on AMD, NVIDIA and Intel',
       'stream.h4.v': '~10 MB',
       'stream.h4.l': 'the whole distribution including streaming: libraries come from the system',
-      'stream.note': 'Streaming does not bundle OBS, FFmpeg or the full GStreamer stack: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan and webrtcbin are loaded from the system. When a component is missing, the panel shows a clear reason and what to install — ProteWine keeps working.',
+      'stream.note': 'Streaming does not bundle OBS, FFmpeg or the full GStreamer stack: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan and webrtcbin (with rtpbin from gst-plugins-good) are loaded from the system. When a component is missing, the panel shows a clear reason and what to install — ProteWine keeps working.',
       'install.kicker': 'Quick start',
       'install.title': 'Install with one command',
       'install.lead': 'Download the single start file, put it in a new empty folder and run it. On Steam Deck, use Desktop Mode.',

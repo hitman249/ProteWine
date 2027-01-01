@@ -128,6 +128,7 @@ typedef void *(*GstElementRequestPadFn)(void *, const char *);
 typedef int (*GstPadLinkFn)(void *, void *);
 typedef int (*GstPadGetDirectionFn)(void *);
 typedef void (*GstObjectUnrefFn)(void *);
+typedef void *(*GstObjectRefSinkFn)(void *);
 typedef void *(*GstBufferNewMemdupFn)(const void *, size_t);
 typedef size_t (*GstBufferGetSizeFn)(void *);
 typedef int (*GstBufferExtractDupFn)(void *, size_t, size_t, void **, size_t *);
@@ -212,6 +213,7 @@ typedef struct WebRtcApi {
     GstPadLinkFn gst_pad_link;
     GstPadGetDirectionFn gst_pad_get_direction;
     GstObjectUnrefFn gst_object_unref;
+    GstObjectRefSinkFn gst_object_ref_sink;
     GstBufferNewMemdupFn gst_buffer_new_memdup;
     GstBufferGetSizeFn gst_buffer_get_size;
     GstBufferExtractDupFn gst_buffer_extract_dup;
@@ -293,6 +295,52 @@ static void *open_lib(const char *a, const char *b, const char *c) {
     return h;
 }
 
+/* Элементы, без которых webrtcbin неработоспособен: часть из них он создаёт
+ * сам внутри себя (rtpbin в gst_webrtc_bin_init, rtpfunnel для max-bundle,
+ * dtls/sctp/nice для транспорта) и при их отсутствии не проверяет NULL, а
+ * падает с критическими ошибками GLib и segfault. Поэтому проверяем все
+ * элементы заранее — и наличие фабрики, и реальное создание (фабрика может
+ * остаться в реестре, а плагин не загрузиться из-за зависимостей). */
+typedef struct {
+    const char *element;
+    const char *package;
+} PwsRequiredElement;
+
+static int check_required_elements(void) {
+    static const PwsRequiredElement required[] = {
+        /* rtpbin/rtpfunnel — gstreamer1.0-plugins-good (libgstrtpmanager) */
+        {"rtpbin", "gstreamer1.0-plugins-good (Arch: gst-plugins-good)"},
+        {"rtpfunnel", "gstreamer1.0-plugins-good (Arch: gst-plugins-good)"},
+        {"nicesrc", "gstreamer1.0-nice / libnice"},
+        {"nicesink", "gstreamer1.0-nice / libnice"},
+        {"dtlsenc", "gstreamer1.0-plugins-bad (dtls)"},
+        {"dtlsdec", "gstreamer1.0-plugins-bad (dtls)"},
+        {"sctpenc", "gstreamer1.0-plugins-bad (sctp)"},
+        {"sctpdec", "gstreamer1.0-plugins-bad (sctp)"},
+        {"webrtcbin", "gstreamer1.0-plugins-bad (webrtcbin)"},
+    };
+    for (size_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
+        void *factory = g_api.gst_element_factory_find(required[i].element);
+        if (!factory) {
+            snprintf(g_api.error, sizeof(g_api.error),
+                     "webrtcbin: GStreamer element %s not found (install %s)",
+                     required[i].element, required[i].package);
+            return -1;
+        }
+        g_api.gst_object_unref(factory);
+        void *element = g_api.gst_element_factory_make(required[i].element, NULL);
+        if (!element) {
+            snprintf(g_api.error, sizeof(g_api.error),
+                     "webrtcbin: GStreamer element %s could not be loaded (install %s)",
+                     required[i].element, required[i].package);
+            return -1;
+        }
+        g_api.gst_object_ref_sink(element);
+        g_api.gst_object_unref(element);
+    }
+    return 0;
+}
+
 static int webrtc_api_load(char *err, size_t len) {
     pthread_mutex_lock(&g_api_lock);
     if (g_api.loaded == 2) {
@@ -336,6 +384,7 @@ static int webrtc_api_load(char *err, size_t len) {
     REQ(g_api.lib_gst, gst_pad_link, "gst_pad_link");
     REQ(g_api.lib_gst, gst_pad_get_direction, "gst_pad_get_direction");
     REQ(g_api.lib_gst, gst_object_unref, "gst_object_unref");
+    REQ(g_api.lib_gst, gst_object_ref_sink, "gst_object_ref_sink");
     REQ(g_api.lib_gst, gst_buffer_new_memdup, "gst_buffer_new_memdup");
     REQ(g_api.lib_gst, gst_buffer_get_size, "gst_buffer_get_size");
     REQ(g_api.lib_gst, gst_buffer_extract_dup, "gst_buffer_extract_dup");
@@ -395,29 +444,7 @@ static int webrtc_api_load(char *err, size_t len) {
     REQ(g_api.lib_glib, g_quark_to_string, "g_quark_to_string");
 #undef REQ
     g_api.gst_init(NULL, NULL);
-    {
-        void *factory = g_api.gst_element_factory_find("webrtcbin");
-        if (!factory) {
-            snprintf(g_api.error, sizeof(g_api.error),
-                     "webrtcbin not found: install gstreamer1.0-plugins-bad and libnice/libsrtp2");
-            goto fail;
-        }
-        g_api.gst_object_unref(factory);
-        /* webrtcbin без nicesrc/nicesink и sctpenc/sctpdec не может
-         * установить ICE-транспорт и открыть DataChannel; проверяем фабрики
-         * заранее, чтобы UI показал понятную диагностику вместо сбоя сессии. */
-        static const char *const required[] = {"nicesrc", "nicesink", "sctpenc", "sctpdec"};
-        for (size_t i = 0; i < sizeof(required) / sizeof(required[0]); i++) {
-            void *part = g_api.gst_element_factory_find(required[i]);
-            if (!part) {
-                snprintf(g_api.error, sizeof(g_api.error),
-                         "webrtcbin: element %s not found (install gstreamer1.0-nice and gstreamer1.0-plugins-bad)",
-                         required[i]);
-                goto fail;
-            }
-            g_api.gst_object_unref(part);
-        }
-    }
+    if (check_required_elements() != 0) goto fail;
     g_api.loaded = 2;
     pthread_mutex_unlock(&g_api_lock);
     return 0;

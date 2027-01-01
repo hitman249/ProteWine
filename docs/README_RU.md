@@ -496,7 +496,7 @@ Host захватывает окно игры, весь монитор или э
 
 Стриминг не добавляет медиабиблиотеки в дистрибутив: они подключаются из системы в рантайме.
 
-- транспорт WebRTC: `gstreamer1.0`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-bad` (`webrtcbin`), `gstreamer1.0-nice`, libnice и libsrtp2;
+- транспорт WebRTC: `gstreamer1.0`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` (`rtpbin`/`rtpfunnel`), `gstreamer1.0-plugins-bad` (`webrtcbin`, dtls, sctp), `gstreamer1.0-nice`, libnice и libsrtp2;
 - звук: Opus (`libopus.so.0`), PipeWire (`libpipewire-0.3.so.0`) и PulseAudio или ALSA для вывода;
 - аппаратные кодеки: VA-API (`libva2`) или драйвер NVIDIA (`libnvidia-encode`, `libnvcuvid`);
 - масштабирование: Vulkan для FSR.

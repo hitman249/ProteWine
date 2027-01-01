@@ -573,9 +573,13 @@ impl Drop for WebRtcSession {
 }
 
 /// Подсказка по установке минимальных зависимостей для WAN/STUN/TURN.
+/// `gstreamer1.0-plugins-good` обязателен: без rtpbin/rtpfunnel webrtcbin
+/// падает при создании (плагины rtpmanager).
 pub fn webrtc_dependency_hint() -> &'static str {
     "Install the minimal set: gstreamer1.0, gstreamer1.0-plugins-base, \
-     gstreamer1.0-plugins-bad (webrtcbin), libnice, libsrtp2. \
+     gstreamer1.0-plugins-good (rtpbin/rtpfunnel), \
+     gstreamer1.0-plugins-bad (webrtcbin, dtls, sctp), \
+     gstreamer1.0-nice, libnice, libsrtp2. \
      GStreamer video/audio codecs are not required."
 }
 

@@ -498,7 +498,7 @@ Each client has its own WebRTC connection, quality profile and bitrate; disconne
 
 Streaming does not add media libraries to the distribution: they are loaded from the system at runtime.
 
-- WebRTC transport: `gstreamer1.0`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-bad` (`webrtcbin`), `gstreamer1.0-nice`, libnice and libsrtp2;
+- WebRTC transport: `gstreamer1.0`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-good` (`rtpbin`/`rtpfunnel`), `gstreamer1.0-plugins-bad` (`webrtcbin`, dtls, sctp), `gstreamer1.0-nice`, libnice and libsrtp2;
 - sound: Opus (`libopus.so.0`), PipeWire (`libpipewire-0.3.so.0`) and PulseAudio or ALSA for playback;
 - hardware codecs: VA-API (`libva2`) or the NVIDIA driver (`libnvidia-encode`, `libnvcuvid`);
 - upscaling: Vulkan for FSR.
