@@ -503,7 +503,7 @@ Streaming does not add media libraries to the distribution: they are loaded from
 - hardware codecs: VA-API (`libva2`) or the NVIDIA driver (`libnvidia-encode`, `libnvcuvid`);
 - upscaling: Vulkan for FSR.
 
-If a component is missing, the panel shows a clear reason and what to install instead of failing. For WAN play, STUN and TURN servers are taken from the `PROTEWINE_STUN` and `PROTEWINE_TURN` environment variables.
+If a component is missing, the panel shows a clear reason and what to install instead of failing. For WAN play, STUN and TURN servers are taken from the `PROTEWINE_STUN` and `PROTEWINE_TURN` environment variables: the Host passes them to the Client in the session welcome, so it is enough to set them on the Host only (for example `PROTEWINE_STUN=stun:stun.cloudflare.com:3478 ./start`). Forwarding TCP/UDP on the router covers only the fixed signaling port (TCP 8555 by default) — media runs over ICE on ephemeral UDP ports, so behind NAT the Host needs STUN (or TURN for symmetric NAT) rather than port forwarding. When ICE cannot find a working candidate pair, the client panel reports `WebRTC ICE failed` with gathered candidate counts and the same `data/logs/streaming.log` lists every local and remote candidate.
 
 ## Where your files are
 

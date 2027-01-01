@@ -294,3 +294,47 @@ fn main_test() {
 fn live_signaling_handshake() {
     main_test();
 }
+
+/// Проверка, что STUN из `PROTEWINE_STUN` реально даёт srflx-кандидаты
+/// (нужно для соединения через NAT: проброс портов на роутере покрывает
+/// только сигнализацию TCP 8555, медиа идёт по эфемерным UDP-портам ICE).
+///
+/// PROTEWINE_STUN=stun:stun.cloudflare.com:3478 \
+///   cargo test -p protewine-core --offline --test streaming_handshake_live \
+///   live_stun_gathers_srflx_candidate -- --ignored --nocapture
+#[test]
+#[ignore = "requires a reachable STUN server over UDP"]
+fn live_stun_gathers_srflx_candidate() {
+    if let Err(error) = webrtc_available() {
+        eprintln!("live_stun_gathers_srflx_candidate SKIP: {error}");
+        return;
+    }
+    let config = WebRtcConfig::host(0x1111, 0x2222);
+    let Some(stun) = config.stun_server.clone() else {
+        eprintln!("live_stun_gathers_srflx_candidate SKIP: PROTEWINE_STUN is not set");
+        return;
+    };
+    println!("stun_server: {stun}");
+    let session = WebRtcSession::create(&config).expect("host session");
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut kinds = std::collections::BTreeMap::new();
+    while Instant::now() < deadline {
+        while let Ok(Some(event)) = session.poll_event(0) {
+            if let TransportEvent::IceCandidate { candidate, .. } = event {
+                println!("candidate: {}", candidate.trim());
+                *kinds
+                    .entry(protewine_core::streaming::webrtc::candidate_kind(&candidate))
+                    .or_insert(0u32) += 1;
+            }
+        }
+        if kinds.get("srflx").copied().unwrap_or(0) > 0 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("candidate kinds: {kinds:?}");
+    assert!(
+        kinds.get("srflx").copied().unwrap_or(0) > 0,
+        "no srflx candidate gathered with STUN {stun}: {kinds:?}"
+    );
+}
