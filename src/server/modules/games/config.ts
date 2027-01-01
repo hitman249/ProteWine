@@ -26,6 +26,8 @@ export type ConfigType = {
     path: string,
     arguments: string,
     name: string,
+    /** Рабочий каталог запуска внутри drive_c (`/Games/<каталог>`); пусто — каталог exe. */
+    workDir?: string,
     sort?: number,
     time?: number,
     timeFormatted?: string,
@@ -165,9 +167,13 @@ export default class Config extends AbstractModule {
       pluginLaunchFileHost: `${this.fs.dirname(this.path)}/plugin-launch.txt`,
     });
 
+    // `steam.sh` запускается Steam из StartDir, поэтому переход в Work Dir
+    // должен быть частью самого скрипта: игра ищет файлы относительно cwd.
+    const workDir: string | undefined = await this.getWorkDir();
+    const cd: string = workDir ? `cd "${workDir}" && ` : '';
     const script: string = `#!/usr/bin/env bash
 
-${container}`;
+${cd}${container}`;
 
     await this.fs.filePutContents(this.steamPath, script);
     await this.fs.chmod(this.steamPath);
@@ -271,11 +277,54 @@ ${container}`;
     _.set(this.config, path, value);
   }
 
-  public async setPath(path: string): Promise<void> {
+  /**
+   * Путь на диске хоста в формате drive_c (`/Games/<...>`). Каталог игр
+   * заменяется на `Games`, как в `setPath`: `/Games` в prefix — symlink на
+   * `<root>/data/games`, поэтому хранить абсолютный путь хоста нельзя.
+   */
+  private async toDrivePath(path: string): Promise<string> {
     let chunks: string[] = path.split('/drive_c/');
     const gamesDir: string = await this.appFolders.getGamesDir();
     chunks = chunks[chunks.length - 1].split(gamesDir).join('Games').split(gamesDir);
-    this.set('game.path', `/${_.trimStart(chunks[chunks.length - 1], '/')}`);
+    const normalized: string = `/${_.trimStart(chunks[chunks.length - 1], '/')}`;
+    return normalized.length > 1 ? normalized.replace(/\/+$/, '') : normalized;
+  }
+
+  public async setPath(path: string): Promise<void> {
+    this.set('game.path', await this.toDrivePath(path));
+  }
+
+  public async setWorkDir(path: string): Promise<void> {
+    this.set('game.workDir', path ? await this.toDrivePath(path) : '');
+  }
+
+  /**
+   * Рабочий каталог запуска игры на диске хоста. Явный `game.workDir` имеет
+   * приоритет; без него это каталог, в котором лежит exe игры.
+   */
+  public async getWorkDir(): Promise<string | undefined> {
+    const workDir: string = String(this.config?.game?.workDir ?? '')
+      .replace(/\\/g, '/')
+      .trim();
+
+    if (workDir) {
+      if (!_.startsWith(workDir, '/')) {
+        return workDir;
+      }
+
+      const chunks: string[] = _.trimStart(workDir, '/').split('/').filter(Boolean);
+
+      if ('Games' === chunks[0]) {
+        const gamesDir: string = await this.appFolders.getGamesDir();
+        const rest: string = chunks.slice(1).join('/');
+        return rest ? `${gamesDir}/${rest}` : gamesDir;
+      }
+
+      return `${await this.app.getKernels().getKernel().getDriveCDir()}/${chunks.join('/')}`;
+    }
+
+    const exeFile: string | undefined = await this.getExeFile();
+    return exeFile ? this.fs.dirname(exeFile) : undefined;
   }
 
   public async setArguments(cmd: string): Promise<void> {
@@ -429,6 +478,7 @@ ${container}`;
         path: '',
         arguments: '',
         name: '',
+        workDir: '',
         sort: 500,
         time: 0,
       },

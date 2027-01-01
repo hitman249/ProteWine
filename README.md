@@ -47,8 +47,8 @@ These figures are for the Rust build of ProteWine.
 
 | What | Approximate size or memory |
 |---|---|
-| Download file (`start`, AppImage) | **about 9 MB** |
-| Unpacked executable inside it | about 26 MB |
+| Download file (`start`, AppImage) | **about 10 MB** |
+| Unpacked executable inside it | about 28 MB |
 | Wine runner after unpacking | about 280 MB |
 | Proton runner after unpacking | 1–2 GB |
 | Steam runtime (`steamrt4`), used by every Wine and Proton build | about 700 MB |
@@ -128,6 +128,7 @@ After that, the main menu appears. Later launches are much faster and do not nee
 | **Storage** | Your games: play them, manage them, add new ones, exit the program |
 | **Prefix** | Change the Wine/Proton build, install plugins, change settings, open Wine tools, reset the Windows environment |
 | **Layers** | Save a prepared Windows environment and reuse it for other games |
+| **Streaming** | Host a game session for up to four remote players or connect to a Host by invite code |
 | **Updates** | Update ProteWine itself and the graphics components DXVK (including DXVK-Sarek for Vulkan 1.2 and older and the async DXVK-SAO/DXVK-GPLALL variants), VKD3D Proton, D7VK and GXVK |
 
 ### Prefix
@@ -340,6 +341,8 @@ Each game can also have its own settings, arguments, poster, icon and title.
 
 The **Storage → Manage** section changes these and creates desktop, menu or Steam shortcuts.
 
+**Storage → Manage → Change work dir** selects the working directory for the game inside `data/games`. If Work Dir is not set, the directory containing the executable is used. ProteWine changes into this directory before launching the game.
+
 Per-game **Storage → Manage → Settings** also selects the Direct3D backend:
 
 - **Direct3D 8/9/10/11** — **DXVK** or **OpenGL**.
@@ -452,6 +455,56 @@ Launching a game from **Storage → Games** never creates a layer.
 
 - Update ProteWine itself and the graphics components from the `Updates` section.
 
+### Streaming
+
+- Host a running game for up to four remote players without OBS, Discord, FFmpeg or a cloud service (see [Streaming games](#streaming-games)).
+- Capture the game window, monitor or a Wayland screen, encode H.264 on the GPU (VA-API or NVENC), decode on the client GPU (VA-API or NVDEC) and upscale with AMD FSR 1.x.
+- Send each player's own gamepad over a WebRTC DataChannel as a separate virtual controller on the Host.
+
+## Streaming games
+
+ProteWine has a built-in streaming subsystem: one computer runs the game as the **Host**, and up to four remote players (**Clients**) join it directly. OBS, Discord, FFmpeg and cloud streaming services are not needed.
+
+### Host
+
+1. Open **Storage → Games**, select the game and choose **Play & Stream** in its actions menu. The game starts and the Host panel opens on top of it. You can also start a capture session without a game from **Streaming → Host session**.
+2. Send the players the **invite code** and the Host **address** shown in the panel.
+3. In the panel you can accept or reject incoming requests, kick a player, assign a gamepad slot 1–4, create a new invite code, open diagnostics and end the session.
+
+The Host captures the game window, the whole monitor or a Wayland screen (through the xdg-desktop-portal), encodes H.264 with a hardware encoder — VA-API for AMD and Intel, NVENC for NVIDIA — and sends video and Opus 48 kHz stereo audio over WebRTC. Capture and encoding are shared: clients with the same quality profile use one encoder stream.
+
+### Client
+
+On the other computer open **Streaming → Connect to Host**, enter the Host address, port (8555 by default), invite code and player name, choose a quality profile, a local gamepad and FSR settings, then press **Connect**. When the Host accepts, the game opens in fullscreen; Esc shows or hides the panel with quality, gamepad, FSR and diagnostics controls.
+
+### Quality profiles
+
+| Profile | Resolution | FPS | Default bitrate | Max bitrate |
+|---|---:|---:|---:|---:|
+| Low | 1280×720 | 60 | 2500 kbps | 3500 kbps |
+| Medium | 1920×1080 | 60 | 6000 kbps | 8000 kbps |
+| High | 2560×1440 | 60 | 10 000 kbps | 14 000 kbps |
+| Ultra | 3840×2160 | 60 | 18 000 kbps | 24 000 kbps |
+
+Each client has its own WebRTC connection, quality profile and bitrate; disconnecting one player does not interrupt the others. The Quality Controller lowers the bitrate first, then the resolution, then FPS when the connection degrades, and restores quality gradually with hysteresis.
+
+### Remote gamepad, FSR and diagnostics
+
+- The client gamepad is captured by the existing ProteWine gamepad subsystem (evdev and RetroArch layouts) and sent over a WebRTC DataChannel at up to 250 Hz as a full state snapshot. On the Host it becomes a separate virtual `/dev/uinput` controller (XInput/DirectInput compatible) for the assigned slot. If the connection drops, all buttons, sticks and triggers are released at once. Keyboard and mouse are not sent.
+- Video is decoded by the client GPU (VA-API or NVDEC) and handed directly to the ProteWine renderer without going through JavaScript. **AMD FidelityFX FSR 1.x** (EASU + RCAS in Vulkan compute) upscales the picture to the screen resolution, is independent of the GPU vendor and accepts sharpness 0–100% and a target (auto by screen, 720p, 1080p, 1440p, 4K).
+- **Diagnostics** in both panels shows p50/p95 latency for capture, encode, transport, decode, FSR, render and input, plus RTT, jitter, packet loss, dropped frames and the current queue. Errors and session events are written to `data/logs/streaming.log`.
+
+### System components
+
+Streaming does not add media libraries to the distribution: they are loaded from the system at runtime.
+
+- WebRTC transport: `gstreamer1.0`, `gstreamer1.0-plugins-base`, `gstreamer1.0-plugins-bad` (`webrtcbin`), `gstreamer1.0-nice`, libnice and libsrtp2;
+- sound: Opus (`libopus.so.0`), PipeWire (`libpipewire-0.3.so.0`) and PulseAudio or ALSA for playback;
+- hardware codecs: VA-API (`libva2`) or the NVIDIA driver (`libnvidia-encode`, `libnvcuvid`);
+- upscaling: Vulkan for FSR.
+
+If a component is missing, the panel shows a clear reason and what to install instead of failing. For WAN play, STUN and TURN servers are taken from the `PROTEWINE_STUN` and `PROTEWINE_TURN` environment variables.
+
 ## Where your files are
 
 Everything lives in the same folder as the program:
@@ -466,7 +519,7 @@ Everything lives in the same folder as the program:
 | `prefix` | The Windows environment |
 | `wine` | The installed Wine or Proton build |
 | `data/cache` | Temporary downloads and the update log |
-| `data/logs` | Logs that help find out why something failed; every game launch writes its own launch log here |
+| `data/logs` | Logs that help find out why something failed; every game launch writes its own launch log here and the streaming subsystem writes `streaming.log` |
 | `~/.local/share/ProteWine/layers` | Saved layers database. It lives outside the app folder |
 | `~/.local/share/ProteWine/steamrt` | Steam runtime container (`steamrt4` or `steamrt4-arm64`) used to run every Wine and Proton build. It lives outside the app folder |
 
@@ -523,7 +576,7 @@ ProteWine uses two languages:
 
 The window is drawn by GPUI, a Rust UI engine. There is no Electron and no Node.js at runtime: Node.js is only used while building the interface.
 
-That is why ProteWine is a single portable file of about 9 MB instead of a large framework installation.
+That is why ProteWine is a single portable file of about 10 MB instead of a large framework installation.
 
 Technical notes for developers are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (currently in Russian).
 

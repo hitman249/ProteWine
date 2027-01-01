@@ -18,6 +18,8 @@ export enum PopupNames {
   FILE_EDITOR = 'file-editor',
   ARCHIVE = 'archive',
   GAMEPAD_MAPPING = 'gamepad-mapping',
+  STREAM_HOST = 'stream-host',
+  STREAM_CLIENT = 'stream-client',
 }
 
 export enum PopupEvents {

@@ -50,6 +50,9 @@ declare module 'gpuix-svelte' {
 
   /** Текущее состояние fullscreen; `null`, когда окно уже закрыто. */
   export function is_fullscreen(): boolean | null;
+
+  /** Записать текст в системный буфер обмена; `false`, если это не удалось. */
+  export function write_to_clipboard(text: string): boolean;
 }
 
 /**
@@ -72,6 +75,7 @@ declare global {
         disabled?: boolean | 'true' | 'false' | '' | null | undefined;
         type?: string | null | undefined;
         role?: string | null | undefined;
+        'aria-label'?: string | null | undefined;
         tabindex?: number | `${number}` | true | '' | null | undefined;
         testid?: string | null | undefined;
         children?: import('svelte').Snippet;

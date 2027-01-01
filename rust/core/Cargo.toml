@@ -33,7 +33,9 @@ http-profile = { path = "../http-profile" }
 # TLS для туннелей через прокси: проверка сертификата целевого сервера.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 base64 = "0.22"
-x11rb = "0.13"
+x11rb = { version = "0.13", features = ["shm", "dri3", "composite", "xfixes"] }
+# Vulkan-постобработка FSR на клиенте: ash грузит libvulkan.so.1 в рантайме.
+ash = "0.38"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 cipher = "0.4"
@@ -45,6 +47,10 @@ sha1 = { version = "0.11", features = ["oid"] }
 seahash = "4"
 # MP3-декодер для коротких звуков меню (чистый Rust, без ассетов и C).
 mp3dec = "0.1"
+
+[build-dependencies]
+# Сборка небольших C-мостов для динамической загрузки VA-API/NVENC/NVDEC/PipeWire.
+cc = "1.11"
 
 [dev-dependencies]
 # Логи живого прогона прокси-теста.

@@ -930,7 +930,7 @@ mod tests {
     #[test]
     fn real_wine_registry_files_round_trip() {
         let Some(prefix) = prefix_dir() else {
-            eprintln!("dist/prefix отсутствует: тест паритета пропущен");
+            eprintln!("dist/prefix missing: parity test skipped");
             return;
         };
 
@@ -943,12 +943,12 @@ mod tests {
 
             assert_eq!(
                 written, text,
-                "{name}: запись реестра не совпадает с исходным файлом"
+                "{name}: registry entry does not match the source file"
             );
             assert_eq!(
                 written.as_bytes(),
                 raw.as_slice(),
-                "{name}: байты отличаются"
+                "{name}: bytes differ"
             );
         }
     }

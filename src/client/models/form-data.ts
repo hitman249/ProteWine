@@ -9,6 +9,7 @@ export enum GameOperation {
   PREFIX = 'prefix',
   SELECT_IMAGE = 'select-image',
   SELECT_EXE = 'select-exe',
+  SELECT_DIRECTORY = 'select-directory',
   DEBUG = 'debug',
   RUNNER_INSTALL = 'runner-install',
 }
@@ -57,7 +58,7 @@ export default class FormData<T> {
       this.fileManagerMode = FileManagerMode.DISK_IMAGE;
     } else if (GameOperation.SELECT_IMAGE === operation) {
       this.fileManagerMode = FileManagerMode.IMAGE;
-    } else if (GameOperation.COPY_GAME === operation || GameOperation.MOVE_GAME === operation || GameOperation.SYMLINK_GAME === operation) {
+    } else if (GameOperation.COPY_GAME === operation || GameOperation.MOVE_GAME === operation || GameOperation.SYMLINK_GAME === operation || GameOperation.SELECT_DIRECTORY === operation) {
       this.fileManagerMode = FileManagerMode.DIRECTORY;
     } else {
       this.fileManagerMode = undefined;

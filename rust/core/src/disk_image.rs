@@ -99,7 +99,7 @@ impl DiskImage {
         }
 
         let details = if errors.is_empty() { String::new() } else { format!(" ({})", errors.join("; ")) };
-        bail!("CUE {}: подходящая data-дорожка с ISO9660/UDF не найдена{details}", path.display())
+        bail!("CUE {}: no suitable data track with ISO9660/UDF{details}", path.display())
     }
 
     /// Количество логических секторов образа (данные без pregap/заголовков).
@@ -355,7 +355,7 @@ fn detect_layout(file: &File, len: u64) -> Result<SectorLayout> {
         }
     }
 
-    bail!("CD001/BEA01 не найден: формат образа не поддерживается")
+    bail!("CD001/BEA01 not found: unsupported image format")
 }
 
 /// Ближайший маркер стандартного ID (CD001 или BEA01) начиная с `start`.
@@ -481,7 +481,7 @@ fn parse_cue(path: &Path) -> Result<Vec<CueTrack>> {
     let mut tracks = parse_cue_tracks(&text);
     tracks.retain(|track| mode_layout(&track.mode).is_some());
     if tracks.is_empty() {
-        bail!("CUE {}: нет data-дорожки MODE1/MODE2", path.display());
+        bail!("CUE {}: no MODE1/MODE2 data track", path.display());
     }
     Ok(tracks)
 }

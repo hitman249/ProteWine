@@ -52,6 +52,7 @@ export enum ValueTypes {
 
 export enum GameAction {
   RUN = 'run',
+  RUN_STREAM = 'run-stream',
   RUN_FPS = 'run-fps',
   DEBUG = 'debug',
   INFO = 'info',
@@ -63,6 +64,7 @@ export enum ManageAction {
   CHANGE_POSTER = 'change-poster',
   CHANGE_ICON = 'change-icon',
   CHANGE_EXE = 'change-exe',
+  CHANGE_WORK_DIR = 'change-work-dir',
   CHANGE_ARGUMENTS = 'change-arguments',
   CHANGE_TITLE = 'change-title',
   DESKTOP_LINK = 'desktop-link',
@@ -199,6 +201,7 @@ export default class Value {
     ],
     [ValueLabels.GAME]: [
       {value: GameAction.RUN, title: 'Play'},
+      {value: GameAction.RUN_STREAM, title: 'Play & Stream'},
       {value: GameAction.RUN_FPS, title: 'Play & FPS'},
       {value: GameAction.DEBUG, title: 'Debug'},
       {value: GameAction.INFO, title: 'Info'},
@@ -209,6 +212,7 @@ export default class Value {
       {value: ManageAction.CHANGE_POSTER, title: 'Change poster'},
       {value: ManageAction.CHANGE_ICON, title: 'Change icon'},
       {value: ManageAction.CHANGE_EXE, title: 'Change exe'},
+      {value: ManageAction.CHANGE_WORK_DIR, title: 'Change work dir'},
       {value: ManageAction.CHANGE_ARGUMENTS, title: 'Change arguments'},
       {value: ManageAction.CHANGE_TITLE, title: 'Change title'},
       {value: ManageAction.DESKTOP_LINK, title: 'Create desktop link'},

@@ -93,3 +93,19 @@ export function selected_text(): string | null {
 }
 
 export const clear_selection = (): void => win()?.clearSelection?.();
+
+/**
+ * Записать текст в системный буфер обмена. `false`, если окно уже закрыто
+ * или нативный рендерер не поддерживает запись в буфер.
+ */
+export function write_to_clipboard(text: string): boolean {
+	const native = win();
+	if (!native?.writeToClipboard) return false;
+	try {
+		native.writeToClipboard(text);
+		return true;
+	} catch (error) {
+		console.error('[gpuix-svelte] write_to_clipboard failed:', error);
+		return false;
+	}
+}

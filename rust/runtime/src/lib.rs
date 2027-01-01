@@ -6,6 +6,7 @@
 
 mod bindings;
 mod jobs;
+mod streaming;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -621,6 +622,15 @@ fn register_window_functions<'js>(
             let engine = engine.clone();
             move |ctx: Ctx<'_>, id: f64| -> rquickjs::Result<()> {
                 engine.clear_selection(id as u64).map_err(|error| throw(&ctx, error))
+            }
+        })?,
+    )?;
+    gpui.set(
+        "writeToClipboard",
+        Function::new(ctx.clone(), {
+            let engine = engine.clone();
+            move |ctx: Ctx<'_>, id: f64, text: String| -> rquickjs::Result<()> {
+                engine.write_to_clipboard(id as u64, text).map_err(|error| throw(&ctx, error))
             }
         })?,
     )?;

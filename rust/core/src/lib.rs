@@ -23,6 +23,7 @@ pub mod snapshot;
 pub mod sort;
 pub mod sound;
 pub mod steam;
+pub mod streaming;
 pub mod text;
 mod udfs;
 pub mod window;

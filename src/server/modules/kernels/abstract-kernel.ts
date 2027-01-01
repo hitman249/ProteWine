@@ -141,6 +141,25 @@ export default abstract class AbstractKernel extends EventListener {
     return this.process;
   }
 
+  /**
+   * Переход в Work Dir игры перед командой запуска. `Config.getWorkDir()`
+   * возвращает выбранный пользователем каталог, а без него — каталог exe.
+   */
+  protected async workDirPrefix(session: SessionType): Promise<string> {
+    if (SessionType.RUN !== session) {
+      return '';
+    }
+
+    const config = this.app.getGames().getRunningGame();
+
+    if (!config) {
+      return '';
+    }
+
+    const workDir: string | undefined = await config.getWorkDir();
+    return workDir ? `cd "${workDir}" && ` : '';
+  }
+
   protected envToCmd(cmd: string, env: {[field: string]: string | number} = {}): string {
     const lines: string[] = Object.keys(env).map((field: string): string => `${field}="${env[field]}"`);
 

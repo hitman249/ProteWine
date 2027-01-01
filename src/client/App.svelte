@@ -17,6 +17,8 @@
   import PopupEditor from './components/popups/PopupEditor.svelte';
   import PopupArchive from './components/popups/PopupArchive.svelte';
   import PopupGamepadMapping from './components/popups/PopupGamepadMapping.svelte';
+  import PopupStreamHost from './components/popups/PopupStreamHost.svelte';
+  import PopupStreamClient from './components/popups/PopupStreamClient.svelte';
   import SystemInfo from './components/SystemInfo.svelte';
   import GamepadTooltip from './components/GamepadTooltip.svelte';
   import {client} from './modules/runtime.ts';
@@ -162,6 +164,10 @@
       <PopupArchive />
     {:else if PopupNames.GAMEPAD_MAPPING === name_popup}
       <PopupGamepadMapping />
+    {:else if PopupNames.STREAM_HOST === name_popup}
+      <PopupStreamHost />
+    {:else if PopupNames.STREAM_CLIENT === name_popup}
+      <PopupStreamClient />
     {/if}
   {/if}
 

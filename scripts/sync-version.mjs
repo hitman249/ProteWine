@@ -17,7 +17,7 @@ const packagePath = join(root, 'package.json');
 const version = JSON.parse(readFileSync(packagePath, 'utf8')).version;
 
 if (typeof version !== 'string' || version.length === 0) {
-  throw new Error(`${packagePath}: отсутствует строковое поле version`);
+  throw new Error(`${packagePath}: missing string version field`);
 }
 
 /** Первое `version = "..."` в Cargo.toml — версия крейта, метаданные сборки. */
@@ -27,7 +27,7 @@ function syncCargoToml() {
   const pattern = /^version\s*=\s*"[^"]*"$/m;
 
   if (!pattern.test(source)) {
-    throw new Error(`${path}: не найдено поле version`);
+    throw new Error(`${path}: version field not found`);
   }
 
   const updated = source.replace(pattern, `version = "${version}"`);

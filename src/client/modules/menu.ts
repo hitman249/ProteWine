@@ -37,6 +37,9 @@ export enum MenuItemId {
   LAYERS_LIST = 'layers-list',
   LAYERS_ADD = 'layers-add',
   DATABASE = 'database',
+  STREAMING = 'streaming',
+  STREAM_CONNECT = 'stream-connect',
+  STREAM_HOST = 'stream-host',
 }
 
 export type MenuItemType = {
@@ -493,6 +496,27 @@ export default class Menu extends EventListener {
       icon: 'updates',
       title: 'Updates',
       items: this.fetchUpdates,
+    },
+    {
+      id: MenuItemId.STREAMING,
+      icon: 'video',
+      title: 'Streaming',
+      items: (): Promise<MenuItemType[]> => Promise.resolve([
+        {
+          id: MenuItemId.STREAM_CONNECT,
+          icon: 'video',
+          title: 'Connect to Host',
+          description: 'Join a remote game session by invite code',
+          popup: PopupNames.STREAM_CLIENT,
+        },
+        {
+          id: MenuItemId.STREAM_HOST,
+          icon: 'gamepad',
+          title: 'Host session',
+          description: 'Stream this monitor to up to four remote players',
+          popup: PopupNames.STREAM_HOST,
+        },
+      ]),
     },
   ] as MenuItemType[]).map((item: MenuItemType, index: number): MenuItem => new MenuItem(item, this, index));
 

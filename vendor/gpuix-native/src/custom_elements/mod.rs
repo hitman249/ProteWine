@@ -461,7 +461,6 @@ impl CustomElementRegistry {
     }
 
     /// Store a decoded image on an `<img>` host node, creating the adapter if needed.
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn set_live_image(
         &mut self,
         id: u64,

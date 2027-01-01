@@ -1271,7 +1271,7 @@ mod tests {
         assert_eq!(&echoed, b"ping");
         assert!(
             router.failed.load(Ordering::Acquire),
-            "прямой сбой обязан пометить домен проблемным"
+            "a direct failure must mark the domain as problematic"
         );
 
         drop(hold_tx);
@@ -1333,7 +1333,7 @@ mod tests {
         assert_eq!(&echoed, b"ping");
         assert!(
             started.elapsed() < Duration::from_secs(3),
-            "failover не должен ждать 30-секундный таймаут клиента"
+            "failover must not wait for the 30-second client timeout"
         );
 
         server.stop();

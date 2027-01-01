@@ -14,12 +14,12 @@ fn main() {
     println!("cargo:rerun-if-changed={manifest_path}");
 
     let source: String = fs::read_to_string(manifest_path)
-        .expect("package.json должен лежать в корне репозитория");
+        .expect("package.json must be in the repository root");
     let package: serde_json::Value = serde_json::from_str(&source)
-        .expect("package.json должен быть валидным JSON");
+        .expect("package.json must be valid JSON");
     let version: &str = package["version"]
         .as_str()
-        .expect("package.json должен содержать строковое поле version");
+        .expect("package.json must contain a string version field");
 
     println!("cargo:rustc-env=PROTEWINE_VERSION={version}");
 }

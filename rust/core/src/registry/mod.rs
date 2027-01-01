@@ -1002,7 +1002,7 @@ mod tests {
         let machine = &system.root;
 
         let windows = key(machine, &["System", "ControlSet001", "Control", "Windows"])
-            .expect("CurrentControlSet разрешён в ControlSet001");
+            .expect("CurrentControlSet is allowed in ControlSet001");
         assert_eq!(
             value(windows, "CSDVersion").unwrap().data,
             utf16("Service Pack 1")
@@ -1027,7 +1027,7 @@ mod tests {
 
         assert!(
             key(machine, &["Software", "Wine"]).is_none(),
-            "[-HKEY_LOCAL_MACHINE\\Software\\Wine] удаляет поддерево"
+            "[-HKEY_LOCAL_MACHINE\\Software\\Wine] deletes the subtree"
         );
 
         let user =
@@ -1150,7 +1150,7 @@ mod tests {
             .find(|path| Path::new(path).exists())
             .map(|path| path.to_string())
         else {
-            eprintln!("python3 отсутствует: проверка wineserver пропущена");
+            eprintln!("python3 missing: wineserver check skipped");
             fs::remove_dir_all(&directory).unwrap();
             return;
         };
@@ -1173,7 +1173,7 @@ time.sleep(30)\n";
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert_eq!(owner, Some(child.id()), "блокировка lock не видна");
+        assert_eq!(owner, Some(child.id()), "lock is not visible");
 
         let report = apply(&ApplyOptions {
             prefix_dir: prefix.to_string_lossy().to_string(),
@@ -1323,7 +1323,7 @@ time.sleep(30)\n";
                 &["System", "ControlSet001", "Services", "winebus", "Child"],
             )
             .is_none(),
-            "[-HKEY_LOCAL_MACHINE\\...\\WineBus\\Child] удаляет подключ через симлинк"
+            "[-HKEY_LOCAL_MACHINE\\...\\WineBus\\Child] deletes the connection through a symlink"
         );
     }
 

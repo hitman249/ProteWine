@@ -147,6 +147,7 @@ interface CoreGpuiApi {
 	setWindowSelectionChange(id: number, enabled: boolean, eventId: number): void;
 	getSelectedText(id: number): string;
 	clearSelection(id: number): void;
+	writeToClipboard(id: number, text: string): void;
 	registerFont(id: number, bytesBase64: string): void;
 }
 
@@ -190,6 +191,11 @@ export class GpuixRenderer {
 
 	init(options?: WindowOptions | null): void {
 		runtime_core.gpui.init(this.id, JSON.stringify(options ?? {}));
+	}
+
+	/** Идентификатор рендерера для нативных привязок (например, видео `<img>`). */
+	nativeId(): number {
+		return this.id;
 	}
 
 	applyBatch(json: string): number[] {
@@ -300,6 +306,10 @@ export class GpuixRenderer {
 
 	clearSelection(): void {
 		runtime_core.gpui.clearSelection(this.id);
+	}
+
+	writeToClipboard(text: string): void {
+		runtime_core.gpui.writeToClipboard(this.id, text);
 	}
 
 	registerFont(bytes: Uint8Array): void {

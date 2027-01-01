@@ -167,6 +167,7 @@ export type WindowNative = Partial<
 		| 'focusPrevious'
 		| 'getSelectedText'
 		| 'clearSelection'
+		| 'writeToClipboard'
 		| 'registerFont'
 		| 'getWindowSize'
 		| 'getWindowInsets'

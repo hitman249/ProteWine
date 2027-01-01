@@ -22,6 +22,13 @@ import type {
   CoreGamepadBinding,
   CoreGamepadDescribeDevice,
   CoreRegistryQueryReport,
+  CoreStreamingCapabilities,
+  CoreStreamingClientConfig,
+  CoreStreamingClientStatus,
+  CoreStreamingFsrSettings,
+  CoreStreamingHostConfig,
+  CoreStreamingHostStatus,
+  CoreStreamingProfile,
 } from '../../types/core';
 import type {SystemInfoType} from '../../server/modules/system-info';
 import type {ProxyStatus} from '../../server/modules/proxy';
@@ -272,8 +279,8 @@ class GamesApi {
     return new Config(config);
   }
 
-  public async runById(id: string | number, fps: boolean = false): Promise<void> {
-    await app.getGames().runById(id, KernelOperation.RUN, fps);
+  public async runById(id: string | number, fps: boolean = false, keepWindow: boolean = false): Promise<void> {
+    await app.getGames().runById(id, KernelOperation.RUN, fps, keepWindow);
   }
 
   public async debugById(id: string | number): Promise<void> {
@@ -294,12 +301,21 @@ class GamesApi {
     return new Config(await config.getConfig());
   }
 
+  /** PID запущенного процесса игры (для Play & Stream). */
+  public async getRunningPid(): Promise<number | undefined> {
+    return app.getGames().getRunningPid();
+  }
+
   public async updateImage(image: ImageType, id: string, type: 'poster' | 'icon'): Promise<void> {
     return app.getGames().updateImage(image, id, type);
   }
 
   public async updateExe(id: string, path: string): Promise<void> {
     return app.getGames().updateExeById(id, path);
+  }
+
+  public async updateWorkDir(id: string, path: string): Promise<void> {
+    return app.getGames().updateWorkDirById(id, path);
   }
 
   public async updateArguments(id: string, cmd: string): Promise<void> {
@@ -993,6 +1009,91 @@ class GamepadsApi {
 }
 
 /** Настройки MangoHud и окно Test из раздела `Prefix → FPS Settings`. */
+class StreamingApi {
+  public async init(): Promise<void> {
+  }
+
+  public capabilities(): CoreStreamingCapabilities {
+    return JSON.parse(core.streaming.capabilities()) as CoreStreamingCapabilities;
+  }
+
+  public profiles(): CoreStreamingProfile[] {
+    return JSON.parse(core.streaming.profiles()) as CoreStreamingProfile[];
+  }
+
+  public hostStart(config: CoreStreamingHostConfig): number {
+    return core.streaming.hostStart(JSON.stringify(config));
+  }
+
+  public hostStatus(id: number): CoreStreamingHostStatus {
+    return JSON.parse(core.streaming.hostStatus(id)) as CoreStreamingHostStatus;
+  }
+
+  public hostAccept(id: number, clientId: string, slot: number = -1): void {
+    core.streaming.hostAccept(id, clientId, slot);
+  }
+
+  public hostReject(id: number, clientId: string): void {
+    core.streaming.hostReject(id, clientId);
+  }
+
+  public hostKick(id: number, clientId: string): void {
+    core.streaming.hostKick(id, clientId);
+  }
+
+  public hostReassign(id: number, clientId: string, slot: number): void {
+    core.streaming.hostReassign(id, clientId, slot);
+  }
+
+  public hostNewInvite(id: number): string {
+    return core.streaming.hostNewInvite(id);
+  }
+
+  public hostDiagnostics(id: number, extended: boolean): void {
+    core.streaming.hostDiagnostics(id, extended);
+  }
+
+  public hostStop(id: number): void {
+    core.streaming.hostStop(id);
+  }
+
+  public clientStart(config: CoreStreamingClientConfig): number {
+    return core.streaming.clientStart(JSON.stringify(config));
+  }
+
+  public clientStatus(id: number): CoreStreamingClientStatus {
+    return JSON.parse(core.streaming.clientStatus(id)) as CoreStreamingClientStatus;
+  }
+
+  public clientAttachVideo(id: number, rendererId: number, elementId: number): void {
+    core.streaming.clientAttachVideo(id, rendererId, elementId);
+  }
+
+  public clientSetFsr(id: number, settings: CoreStreamingFsrSettings): void {
+    core.streaming.clientSetFsr(id, JSON.stringify(settings));
+  }
+
+  public clientSetQuality(id: number, profile: string, bitrateKbps?: number, fps?: number): void {
+    core.streaming.clientSetQuality(id, JSON.stringify({profile, bitrateKbps, fps}));
+  }
+
+  public clientSetGamepad(id: number, deviceId: string): void {
+    core.streaming.clientSetGamepad(id, deviceId);
+  }
+
+  public clientSetScreenSize(id: number, width: number, height: number): void {
+    core.streaming.clientSetScreenSize(id, width, height);
+  }
+
+  public clientDiagnostics(id: number, extended: boolean): void {
+    core.streaming.clientDiagnostics(id, extended);
+  }
+
+  public clientStop(id: number): void {
+    core.streaming.clientStop(id);
+  }
+}
+
 class FpsApi {
   public async init(): Promise<void> {
   }
@@ -1055,6 +1156,7 @@ export default class Api {
   private readonly GAMEPADS: GamepadsApi = new GamepadsApi();
   private readonly REGISTRY: RegistryApi = new RegistryApi();
   private readonly FPS: FpsApi = new FpsApi();
+  private readonly STREAMING: StreamingApi = new StreamingApi();
 
   public async init(): Promise<void> {
     const modules: Array<{init(): Promise<void>}> = [
@@ -1076,6 +1178,7 @@ export default class Api {
       this.NATIVE_KEYBOARD,
       this.GAMEPADS,
       this.FPS,
+      this.STREAMING,
       this.REGISTRY,
     ];
 
@@ -1104,4 +1207,5 @@ export default class Api {
   public getRegistry(): RegistryApi { return this.REGISTRY; }
   public getAppFolders(): AppFoldersApi { return this.APP_FOLDERS; }
   public getFps(): FpsApi { return this.FPS; }
+  public getStreaming(): StreamingApi { return this.STREAMING; }
 }

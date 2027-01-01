@@ -330,7 +330,6 @@ impl CustomElement for ImgElement {
 }
 
 /// Byte order of a packed `setImagePixels` buffer. Alpha is straight in both.
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
     Rgba,
@@ -338,7 +337,6 @@ pub enum PixelFormat {
     Bgra,
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 impl PixelFormat {
     pub fn parse(format: Option<&str>) -> std::result::Result<Self, String> {
         match format {
@@ -358,7 +356,6 @@ impl PixelFormat {
     }
 }
 
-#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub fn render_image_from_pixels(
     width: u32,
     height: u32,

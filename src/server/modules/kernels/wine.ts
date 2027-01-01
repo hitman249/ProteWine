@@ -86,12 +86,17 @@ export default class Wine extends AbstractKernel {
   }
 
   public async run(cmd: string = '', session: SessionType = SessionType.RUN, env: {[field: string]: string} = {}): Promise<WatchProcess> {
-    const regex: RegExp = /["']?C:[/\\]Games[/\\]([^/\\]+)/i;
-    const match: RegExpMatchArray = cmd.match(regex);
-    let gameDir: string = '';
+    let gameDir: string = await this.workDirPrefix(session);
 
-    if (match && SessionType.RUN === session) {
-      gameDir = `cd "${await this.getGamesDir()}/${match[1]}" && `
+    // Запасной путь для запусков без runningGame (установщики из C:\Games):
+    // переход в каталог игры, как раньше.
+    if (!gameDir && SessionType.RUN === session) {
+      const regex: RegExp = /["']?C:[/\\]Games[/\\]([^/\\]+)/i;
+      const match: RegExpMatchArray = cmd.match(regex);
+
+      if (match) {
+        gameDir = `cd "${await this.getGamesDir()}/${match[1]}" && `;
+      }
     }
 
     return this.commandHandler(gameDir + await this.getCmd(cmd, session, env));

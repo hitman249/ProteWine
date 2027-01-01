@@ -1,9 +1,18 @@
-//! Clipboard text for the text editor's paste.
+//! Clipboard text for explicit copy actions and the text editor's paste.
 //!
 //! Only string entries are modelled. Images, files and metadata stay inside
 //! GPUI: an app that copied a file should not receive a path to paste.
 
 use gpui::{ClipboardEntry, ClipboardItem};
+
+/// Write `text` as the only clipboard entry.
+///
+/// An empty string is a real entry, so it clears the clipboard instead of
+/// leaving the previous contents behind.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub fn write_text(cx: &gpui::App, text: String) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+}
 
 /// Text to paste into a text field. A file-only clipboard has no text: pasting
 /// its paths would insert something the user never copied.

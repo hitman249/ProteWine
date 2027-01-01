@@ -723,7 +723,7 @@ mod tests {
         assert!(cache.stale(0, url).is_some());
         assert!(
             cache.skip_network(0, url).is_none(),
-            "пустой stale-кеш не должен блокировать сетевую попытку"
+            "an empty stale cache must not block a network attempt"
         );
 
         // Непустой stale-кеш по-прежнему переживает окно повтора.

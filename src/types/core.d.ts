@@ -343,6 +343,228 @@ export type CoreProcessHandle = {
 
 export type CoreSpawnOptions = {cwd?: string, env?: {[name: string]: string}, shell?: boolean, detached?: boolean, pdeathsig?: boolean};
 
+
+export type CoreStreamingStageMetrics = {
+  captureUs: number,
+  encodeUs: number,
+  transportUs: number,
+  decodeUs: number,
+  fsrUs: number,
+  renderUs: number,
+  inputUs: number,
+};
+
+export type CoreStreamingNetworkMetrics = {
+  rttMs: number,
+  jitterMs: number,
+  lossPercent: number,
+  availableKbps: number,
+  framesPerSecond: number,
+  bitrateKbps: number,
+  queueFrames: number,
+};
+
+export type CoreStreamingStageTimestamp = {
+  stage: string,
+  atUs: number,
+  durationUs: number,
+  frameId: number,
+};
+
+export type CoreStreamingDiagnostics = {
+  stages: CoreStreamingStageMetrics,
+  p50: CoreStreamingStageMetrics,
+  p95: CoreStreamingStageMetrics,
+  network: CoreStreamingNetworkMetrics,
+  samples: number,
+  droppedFrames: number,
+  extended: CoreStreamingStageTimestamp[],
+};
+
+export type CoreStreamingProfile = {
+  id: number,
+  label: string,
+  width: number,
+  height: number,
+  fps: number,
+  defaultBitrateKbps: number,
+  maxBitrateKbps: number,
+};
+
+export type CoreStreamingCapabilities = {
+  webrtc: boolean,
+  webrtcError: string | null,
+  encoder: string,
+  encoderReason: string | null,
+  decoder: string,
+  decoderReason: string | null,
+  opus: boolean,
+  pipewire: boolean,
+  waylandSession: boolean,
+  captureBackends: string[],
+  gamepadUinput: boolean,
+  fsrDevice: string | null,
+  fsrError: string | null,
+  profiles: CoreStreamingProfile[],
+};
+
+export type CoreStreamingFsrSettings = {
+  enabled: boolean,
+  sharpness: number,
+  target: {mode: 'auto'} | {mode: 'custom', width: number, height: number},
+};
+
+export type CoreStreamingCaptureTarget =
+  | {kind: 'x11Window', id: number}
+  | {kind: 'x11Monitor', index: number}
+  | {kind: 'portalScreen', preferWindow?: boolean}
+  | {kind: 'gameWindow', pid: number, executable: string, allowMonitorFallback?: boolean};
+
+export type CoreStreamingHostConfig = {
+  target?: CoreStreamingCaptureTarget,
+  width?: number,
+  height?: number,
+  fps?: number,
+  port?: number,
+  inviteCode?: string | null,
+  audio?: boolean,
+  stunServer?: string | null,
+  turnServer?: string | null,
+  maxUploadKbps?: number | null,
+  preferDmabuf?: boolean,
+};
+
+export type CoreStreamingPendingClient = {
+  clientId: string,
+  name: string,
+  address: string,
+  version: string,
+  profile: string,
+  requestedAtMs: number,
+};
+
+export type CoreStreamingHostClientStatus = {
+  clientId: string,
+  name: string,
+  address: string,
+  slot: number | null,
+  state: string,
+  pingMs: number,
+  lossPercent: number,
+  jitterMs: number,
+  bitrateKbps: number,
+  width: number,
+  height: number,
+  fps: number,
+  profile: string,
+  profileId: number,
+  inputReady: boolean,
+  inputEvents: number,
+  inputError: string | null,
+  error: string | null,
+  connectedAtMs: number,
+  statsAgeMs: number,
+};
+
+export type CoreStreamingHostStatus = {
+  running: boolean,
+  sessionId: string,
+  inviteCode: string,
+  port: number,
+  addresses: string[],
+  encoder: string,
+  captureWidth: number,
+  captureHeight: number,
+  captureTarget: string,
+  audioOk: boolean,
+  audioError: string | null,
+  uinputAvailable: boolean,
+  webrtcAvailable: boolean,
+  pending: CoreStreamingPendingClient[],
+  clients: CoreStreamingHostClientStatus[],
+  lastError: string | null,
+  diagnostics: CoreStreamingDiagnostics,
+};
+
+export type CoreStreamingClientConfig = {
+  host: string,
+  port?: number,
+  inviteCode: string,
+  name?: string,
+  clientId?: string,
+  version?: string,
+  profile?: string,
+  gamepadId?: string | null,
+  gamepadProfilesDir?: string | null,
+  fsr?: CoreStreamingFsrSettings,
+  screenWidth?: number,
+  screenHeight?: number,
+  audio?: boolean,
+};
+
+export type CoreStreamingClientStatus = {
+  running: boolean,
+  state: string,
+  clientId: string,
+  name: string,
+  host: string,
+  port: number,
+  sessionId: string,
+  slot: number | null,
+  pingMs: number,
+  lossPercent: number,
+  jitterMs: number,
+  bitrateKbps: number,
+  fps: number,
+  width: number,
+  height: number,
+  profile: string,
+  profileId: number,
+  profileRequested: string,
+  decoder: string,
+  decoderAvailable: boolean,
+  fsrEnabled: boolean,
+  fsrSharpness: number,
+  fsrTarget: string,
+  fsrOutputWidth: number,
+  fsrOutputHeight: number,
+  fsrUpscaled: boolean,
+  fsrDevice: string | null,
+  audioOk: boolean,
+  audioError: string | null,
+  gamepadId: string | null,
+  gamepadName: string | null,
+  inputChannelOpen: boolean,
+  controlChannelOpen: boolean,
+  videoDisplayed: number,
+  diagnosticsExtended: boolean,
+  error: string | null,
+  diagnostics: CoreStreamingDiagnostics,
+};
+
+export type CoreStreamingApi = {
+  capabilities(): string,
+  profiles(): string,
+  hostStart(configJson: string): number,
+  hostStatus(id: number): string,
+  hostAccept(id: number, clientId: string, slot: number): void,
+  hostReject(id: number, clientId: string): void,
+  hostKick(id: number, clientId: string): void,
+  hostReassign(id: number, clientId: string, slot: number): void,
+  hostNewInvite(id: number): string,
+  hostDiagnostics(id: number, extended: boolean): void,
+  hostStop(id: number): void,
+  clientStart(configJson: string): number,
+  clientStatus(id: number): string,
+  clientAttachVideo(id: number, rendererId: number, elementId: number): void,
+  clientSetFsr(id: number, settingsJson: string): void,
+  clientSetQuality(id: number, requestJson: string): void,
+  clientSetGamepad(id: number, deviceId: string): void,
+  clientSetScreenSize(id: number, width: number, height: number): void,
+  clientDiagnostics(id: number, extended: boolean): void,
+  clientStop(id: number): void,
+};
+
 export type CoreGpuiApi = {
   create(callback: (payloadJson: string) => void): number,
   init(id: number, optionsJson: string): void,
@@ -381,6 +603,7 @@ export type CoreGpuiApi = {
 
 export type CoreApi = {
   gpui: CoreGpuiApi,
+  streaming: CoreStreamingApi,
   gamepad: {
     connect(profilesDir: string): CoreGamepadConnectReport,
     disconnect(): CoreGamepadDevice[],

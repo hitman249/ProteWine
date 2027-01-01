@@ -156,6 +156,7 @@ pub fn register<'js>(
     register_sort(ctx, &core)?;
     register_process(ctx, &core, shared)?;
     register_quit(ctx, &core, shared)?;
+    crate::streaming::register(ctx, &core, &shared.engine)?;
 
     globals.set("core", core)?;
     Ok(())

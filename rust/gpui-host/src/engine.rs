@@ -6,7 +6,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use gpuix_native::{
-    EventCallback, EventPayload, GpuixRenderer, HostError, HostResult, WindowInsets,
+    EventCallback, EventPayload, GpuixRenderer, HostError, HostResult, PixelFormat, WindowInsets,
     WindowOptions, WindowSize,
 };
 use serde_json::Value;
@@ -321,6 +321,35 @@ impl Engine {
         self.slot(id, |slot| {
             slot.renderer().and_then(|renderer| renderer.clear_selection())
         })
+    }
+
+    pub fn write_to_clipboard(&self, id: RendererId, text: String) -> HostResult<()> {
+        self.slot(id, |slot| {
+            slot.renderer().and_then(|renderer| renderer.write_to_clipboard(text))
+        })
+    }
+
+    /// Обновить кадр нативного `<img>` кадрами из Rust-стриминга (без JS).
+    /// `rgba = true` означает порядок R,G,B,A; false — готовый BGRA.
+    pub fn set_live_image_pixels(
+        &self,
+        id: RendererId,
+        element_id: u64,
+        width: u32,
+        height: u32,
+        bytes: Vec<u8>,
+        rgba: bool,
+    ) -> HostResult<()> {
+        let renderer = self.slot(id, |slot| slot.renderer())?;
+        renderer
+            .set_live_image_pixels(
+                element_id as f64,
+                width,
+                height,
+                bytes,
+                if rgba { PixelFormat::Rgba } else { PixelFormat::Bgra },
+            )
+            .map_err(|error| HostError::from_reason(error.to_string()))
     }
 
     pub fn register_font(&self, id: RendererId, bytes: Vec<u8>) -> HostResult<()> {

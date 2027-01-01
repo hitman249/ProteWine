@@ -1,0 +1,21 @@
+#version 450
+// NV12 (BT.709 limited range) -> BGRA8 для GPUI RenderImage (без CPU swap).
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D lumaTex;
+layout(set = 0, binding = 1) uniform sampler2D uvTex;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2D outImg;
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 sz = imageSize(outImg);
+    if (any(greaterThanEqual(p, sz))) return;
+    float y = texelFetch(lumaTex, p, 0).r;
+    vec2 uv = texelFetch(uvTex, ivec2(p.x >> 1, p.y >> 1), 0).rg;
+    float yy = (y * 255.0 - 16.0) / 219.0;
+    float uu = (uv.x * 255.0 - 128.0) / 224.0;
+    float vv = (uv.y * 255.0 - 128.0) / 224.0;
+    float r = yy + 1.5748 * vv;
+    float g = yy - 0.1873 * uu - 0.4681 * vv;
+    float b = yy + 1.8556 * uu;
+    imageStore(outImg, p, vec4(clamp(vec3(b, g, r), 0.0, 1.0), 1.0));
+}

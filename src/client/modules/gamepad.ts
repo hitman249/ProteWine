@@ -61,6 +61,7 @@ export default class Gamepad extends AbstractModule {
 
   private enabled: boolean = false;
   private connected: boolean = false;
+  private synthetic_enabled: boolean = true;
   private generation: number = 0;
   private profilesDir: string | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -275,6 +276,13 @@ export default class Gamepad extends AbstractModule {
       return;
     }
 
+    // В режиме стриминга геймпад принадлежит удалённой игре: локальные
+    // синтетические клавиши меню не должны закрывать/переключать оверлей.
+    if (!this.synthetic_enabled) {
+      this.held.clear();
+      return;
+    }
+
     const now: number = performance.now();
 
     for (const event of report.events) {
@@ -336,6 +344,18 @@ export default class Gamepad extends AbstractModule {
 
     if (undefined !== key) {
       this.keyboard.pressKey(key);
+    }
+  }
+
+  /**
+   * Включить/выключить преобразование действий геймпада в клавиши меню.
+   * Чтение evdev при этом продолжается — стриминговый клиент берёт состояние
+   * контроллера из того же менеджера.
+   */
+  public setSyntheticEnabled(enabled: boolean): void {
+    this.synthetic_enabled = enabled;
+    if (!enabled) {
+      this.held.clear();
     }
   }
 

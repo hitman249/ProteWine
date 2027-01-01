@@ -9,12 +9,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ProteWine — Windows-игры и программы на Linux</title>
-<meta name="description" content="ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Один файл start около 9 МБ.">
+<meta name="description" content="ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Встроенный стриминг игр до четырёх игроков, один файл start около 10 МБ.">
 <meta name="theme-color" content="#06142e">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://hitman249.github.io/ProteWine/">
 <meta property="og:title" content="ProteWine — Windows-игры и программы на Linux">
-<meta property="og:description" content="Запуск Windows-игр и программ на Linux без ручной настройки Wine. Один файл около 9 МБ, 22 анимированных фона, слои окружения, DXVK/VKD3D и геймпад.">
+<meta property="og:description" content="Запуск Windows-игр и программ на Linux без ручной настройки Wine. Встроенный стриминг игр: до 4 игроков, аппаратный H.264 (VA-API/NVENC/NVDEC), FSR, удалённый геймпад. Один файл около 10 МБ.">
 <link rel="icon" type="image/webp" href="data:image/webp;base64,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">
 <script>document.documentElement.classList.add('js');</script>
 <style>
@@ -817,6 +817,613 @@
 
   .link-card.primary .link-desc { color: #bfdaff; }
 
+  /* ---------- Streaming ---------- */
+  .streaming { padding-top: 56px; }
+
+  .hero-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 22px;
+  }
+
+  .hero-badges .eyebrow { margin-bottom: 0; }
+
+  .eyebrow.new {
+    border-color: rgba(255, 110, 140, .34);
+    background: linear-gradient(135deg, rgba(255, 70, 110, .18), rgba(139, 123, 255, .16));
+    color: #ffd4dd;
+    transition: border-color .2s ease, transform .2s ease, box-shadow .2s ease;
+  }
+
+  .eyebrow.new:hover {
+    border-color: rgba(255, 130, 160, .62);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 22px rgba(255, 70, 110, .22);
+  }
+
+  .eyebrow.new .dot {
+    background: #ff5d7e;
+    box-shadow: 0 0 12px #ff5d7e;
+  }
+
+  .stream-head { max-width: 900px; }
+
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+    padding: 6px 12px;
+    border: 1px solid rgba(255, 120, 150, .3);
+    border-radius: 999px;
+    background: rgba(255, 70, 110, .12);
+    color: #ffb9c7;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+  }
+
+  .live-pill i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff5d7e;
+    box-shadow: 0 0 12px #ff5d7e;
+    animation: pulse 1.7s ease-in-out infinite;
+  }
+
+  .stream-showcase {
+    position: relative;
+    padding: 18px 18px 14px;
+    border: 1px solid rgba(120, 170, 255, .22);
+    border-radius: 24px;
+    background:
+      radial-gradient(120% 120% at 0% 0%, rgba(139, 123, 255, .16), transparent 55%),
+      radial-gradient(120% 120% at 100% 0%, rgba(69, 214, 255, .13), transparent 55%),
+      linear-gradient(180deg, rgba(14, 32, 66, .84), rgba(5, 14, 34, .9));
+    box-shadow: 0 34px 90px rgba(2, 10, 30, .62), inset 0 0 0 1px rgba(255, 255, 255, .04);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+
+  .stream-tabs {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 2px 2px 10px;
+    scrollbar-width: none;
+  }
+
+  .stream-tabs::-webkit-scrollbar { display: none; }
+
+  .stream-tab {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+    padding: 9px 15px;
+    border: 1px solid rgba(120, 170, 255, .2);
+    border-radius: 999px;
+    background: rgba(10, 26, 56, .64);
+    color: var(--muted);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 750;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color .2s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease;
+  }
+
+  .stream-tab:hover { color: var(--text); border-color: var(--line-hover); }
+
+  .stream-tab .num {
+    color: #6ea9ff;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .06em;
+  }
+
+  .stream-tab.active {
+    color: #fff;
+    border-color: rgba(150, 205, 255, .6);
+    background: linear-gradient(135deg, rgba(47, 125, 255, .36), rgba(139, 123, 255, .26));
+    box-shadow: 0 10px 26px rgba(35, 110, 255, .26);
+  }
+
+  .stream-tab:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  .stream-tab .bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    display: block;
+    width: 100%;
+    height: 2px;
+    background: linear-gradient(90deg, #38c9ff, #a78bff);
+    transform-origin: left center;
+    transform: scaleX(0);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .stream-showcase.stream-live .stream-tab.active .bar {
+    opacity: 1;
+    animation: stream-progress 9s linear both;
+  }
+
+  .stream-showcase.paused .stream-tab.active .bar { animation-play-state: paused; }
+
+  @keyframes stream-progress {
+    from { transform: scaleX(0); }
+    to { transform: scaleX(1); }
+  }
+
+  .stream-viewport {
+    box-sizing: content-box;
+    overflow: hidden;
+    padding: 8px 4px 12px;
+    transition: height .4s cubic-bezier(.2, .7, .2, 1);
+  }
+
+  .stream-slide {
+    display: grid;
+    grid-template-columns: .9fr 1.1fr;
+    gap: 28px;
+    align-items: center;
+    animation: stream-in .5s cubic-bezier(.2, .7, .2, 1) both;
+  }
+
+  .stream-slide[hidden] { display: none; }
+
+  .stream-copy, .stream-demo { min-width: 0; }
+
+  @keyframes stream-in {
+    from { opacity: 0; transform: translateY(12px); }
+    to { opacity: 1; transform: none; }
+  }
+
+  .stream-step {
+    display: inline-block;
+    margin-bottom: 10px;
+    color: #8fc2ff;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+
+  .stream-copy h3 {
+    margin: 0 0 10px;
+    font-size: clamp(21px, 2vw, 29px);
+    line-height: 1.12;
+    font-weight: 830;
+    letter-spacing: -.03em;
+  }
+
+  .stream-copy p {
+    margin: 0 0 14px;
+    color: #b9cbe8;
+    font-size: 14px;
+    line-height: 1.62;
+  }
+
+  .stream-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .stream-list li {
+    position: relative;
+    padding-left: 20px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.55;
+  }
+
+  .stream-list li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 2px;
+    transform: rotate(45deg);
+    background: linear-gradient(135deg, #38c9ff, #a78bff);
+    box-shadow: 0 0 10px rgba(69, 214, 255, .45);
+  }
+
+  .stream-demo {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .stream-caption {
+    margin: 0;
+    color: var(--dim);
+    font-size: 11.5px;
+    line-height: 1.5;
+    text-align: center;
+  }
+
+  .mock {
+    overflow: hidden;
+    border: 1px solid rgba(130, 190, 255, .22);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(9, 22, 48, .94), rgba(4, 12, 28, .96));
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .03);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .mock-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: linear-gradient(180deg, rgba(28, 52, 96, .94), rgba(12, 28, 58, .88));
+    border-bottom: 1px solid rgba(120, 180, 255, .15);
+    color: #dbe8ff;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .01em;
+  }
+
+  .mock-head .tag {
+    color: #8fc2ff;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+
+  .mock-body {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 13px 14px 15px;
+  }
+
+  .mock-label {
+    color: #7f9dc8;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+
+  .mock-code {
+    color: #fff;
+    font-family: var(--mono);
+    font-size: clamp(20px, 2.2vw, 26px);
+    font-weight: 700;
+    letter-spacing: .16em;
+    line-height: 1.15;
+    text-shadow: 0 0 18px rgba(69, 214, 255, .45);
+  }
+
+  .mock-meta {
+    color: #93b3dc;
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.45;
+  }
+
+  .mock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 9px;
+    border: 1px solid rgba(120, 180, 255, .1);
+    border-radius: 10px;
+    background: rgba(0, 0, 0, .22);
+  }
+
+  .mock-row-top { align-items: flex-start; }
+  .mock-row-col { flex-direction: column; align-items: flex-start; }
+
+  .mock-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .mock-side {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex: 0 0 112px;
+  }
+
+  .mock-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+  }
+
+  .mock-sep { height: 1px; background: rgba(140, 190, 255, .22); }
+
+  .mock-btn {
+    padding: 4px 9px;
+    border: 1px solid rgba(140, 200, 255, .42);
+    border-radius: 999px;
+    background: rgba(61, 139, 255, .16);
+    color: #e8f2ff;
+    font-size: 9.5px;
+    font-weight: 750;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  .mock-btn.ok {
+    border-color: rgba(130, 255, 170, .55);
+    background: rgba(80, 220, 120, .18);
+    color: #dcffe8;
+  }
+
+  .mock-btn.danger {
+    border-color: rgba(255, 140, 140, .55);
+    background: rgba(255, 90, 90, .16);
+  }
+
+  .mock-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mock-chip {
+    padding: 4px 9px;
+    border: 1px solid rgba(120, 170, 255, .26);
+    border-radius: 999px;
+    background: rgba(61, 139, 255, .1);
+    color: #c4dcff;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    white-space: nowrap;
+  }
+
+  .mock-chip.on {
+    border-color: rgba(120, 235, 190, .5);
+    background: rgba(60, 200, 140, .16);
+    color: #d9ffee;
+  }
+
+  .mock-chip.warn {
+    border-color: rgba(255, 190, 120, .5);
+    background: rgba(255, 150, 60, .14);
+    color: #ffe2c0;
+  }
+
+  .mock-node {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 11px;
+    border: 1px solid rgba(120, 180, 255, .18);
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(47, 125, 255, .14), rgba(69, 214, 255, .05));
+  }
+
+  .mock-node svg {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: #8dc4ff;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mock-node b { color: #e7f1ff; font-size: 11px; font-weight: 750; }
+
+  .mock-node span {
+    color: #93b3dc;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    line-height: 1.45;
+  }
+
+  .mock-arrow {
+    color: #62a8ff;
+    font-family: var(--mono);
+    font-size: 10px;
+    text-align: center;
+    letter-spacing: .04em;
+  }
+
+  .mock-packet {
+    padding: 8px 10px;
+    border: 1px solid rgba(139, 123, 255, .28);
+    border-radius: 10px;
+    background: rgba(139, 123, 255, .1);
+    color: #d7ccff;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    line-height: 1.65;
+  }
+
+  .mock-fields {
+    display: grid;
+    grid-template-columns: 1.25fr .65fr 1fr .8fr;
+    gap: 6px;
+  }
+
+  .mock-field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid rgba(190, 220, 255, .55);
+    border-radius: 7px;
+    background: #fff;
+    color: #0c1a33;
+    font-family: var(--mono);
+    font-size: 10px;
+  }
+
+  .mock-field b {
+    color: #5b7599;
+    font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+
+  .mock-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mock-key {
+    flex: 0 0 62px;
+    color: #8fb4de;
+    font-size: 10px;
+  }
+
+  .mock-client {
+    display: grid;
+    grid-template-columns: minmax(72px, .9fr) minmax(96px, 1fr) minmax(0, 1.6fr);
+    gap: 6px;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, .22);
+  }
+
+  .mock-table { display: grid; gap: 3px; }
+
+  .mock-tr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, .2);
+    color: #b9d2f2;
+    font-family: var(--mono);
+    font-size: 9.5px;
+  }
+
+  .mock-tr span:last-child { color: #eaf3ff; white-space: nowrap; }
+
+  .stream-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 2px;
+    padding: 6px 4px 0;
+    border-top: 1px solid rgba(120, 180, 255, .12);
+  }
+
+  .stream-nav {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: rgba(10, 25, 54, .68);
+    color: #cfe3ff;
+    cursor: pointer;
+    transition: border-color .2s ease, background .2s ease, transform .2s ease;
+  }
+
+  .stream-nav:hover {
+    border-color: var(--line-hover);
+    background: rgba(24, 52, 102, .8);
+    transform: translateY(-1px);
+  }
+
+  .stream-nav:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+
+  .stream-nav svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .stream-count {
+    min-width: 58px;
+    color: #8fb4de;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .08em;
+    text-align: center;
+  }
+
+  .stream-highlights {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-top: 18px;
+  }
+
+  .stream-highlight {
+    padding: 18px;
+    border: 1px solid rgba(120, 170, 255, .2);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(18, 37, 74, .62), rgba(8, 20, 44, .54));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: transform .25s ease, border-color .25s ease, box-shadow .25s ease;
+  }
+
+  .stream-highlight:hover {
+    transform: translateY(-4px);
+    border-color: var(--line-hover);
+    box-shadow: 0 18px 44px rgba(6, 25, 70, .5);
+  }
+
+  .stream-highlight b {
+    display: block;
+    margin-bottom: 4px;
+    font-size: clamp(19px, 1.9vw, 25px);
+    line-height: 1.2;
+    font-weight: 830;
+    letter-spacing: -.035em;
+    color: transparent;
+    background: linear-gradient(90deg, #ffffff, #8fb0ff 55%, #a78bff);
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+
+  .stream-highlight span {
+    display: block;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .stream-note { margin-top: 16px; }
+
   /* ---------- Footer ---------- */
   .site-footer {
     margin-top: 20px;
@@ -941,7 +1548,7 @@
 
   /* ---------- Responsive ---------- */
   @media (max-width: 1080px) {
-    .features-grid, .community-grid { grid-template-columns: repeat(2, 1fr); }
+    .features-grid, .community-grid, .stream-highlights { grid-template-columns: repeat(2, 1fr); }
     .nav-links { gap: 20px; }
   }
 
@@ -953,7 +1560,11 @@
     .app-window { transform: none; }
     .stats { grid-template-columns: repeat(2, 1fr); margin-top: 48px; }
     .install-grid { grid-template-columns: 1fr; }
+    .stream-slide { grid-template-columns: 1fr; gap: 20px; }
+    .stream-showcase { padding: 14px 14px 12px; }
+    .stream-tabs { flex-wrap: wrap; overflow-x: visible; }
     section { padding: 70px 0; }
+    .streaming { padding-top: 30px; }
   }
 
   @media (max-width: 620px) {
@@ -967,6 +1578,13 @@
     .size-row dd { text-align: left; white-space: normal; }
     .footer-inner { flex-direction: column; align-items: flex-start; }
     pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .stream-tabs { flex-wrap: wrap; overflow-x: visible; }
+    .stream-tab { padding: 8px 12px; font-size: 11.5px; }
+    .stream-highlights { grid-template-columns: 1fr; gap: 12px; }
+    .stream-controls { justify-content: space-between; }
+    .mock-fields { grid-template-columns: repeat(2, 1fr); }
+    .mock-side { flex: 0 0 96px; }
+    .mock-client { grid-template-columns: 1fr; }
   }
 
   @media (max-width: 360px) {
@@ -984,6 +1602,8 @@
       transition-duration: .001ms !important;
     }
     html.js .reveal { opacity: 1; transform: none; }
+    .stream-tab .bar { display: none; }
+    .stream-viewport { transition: none; }
   }
 </style>
 </head>
@@ -998,6 +1618,7 @@
     </a>
 
     <nav class="nav-links" aria-label="Navigation">
+      <a href="#streaming" data-i18n="nav.streaming">Стриминг</a>
       <a href="#features" data-i18n="nav.features">Возможности</a>
       <a href="#install" data-i18n="nav.install">Установка</a>
       <a href="#community" data-i18n="nav.community">Сообщество</a>
@@ -1019,17 +1640,20 @@
     <div class="container">
       <div class="hero-grid">
         <div class="hero-copy reveal">
-          <span class="eyebrow"><span class="dot"></span><span data-i18n="hero.badge">Linux x86_64 · Steam Deck · MIT</span></span>
+          <div class="hero-badges">
+            <span class="eyebrow"><span class="dot"></span><span data-i18n="hero.badge">Linux x86_64 · Steam Deck · MIT</span></span>
+            <a class="eyebrow new" href="#streaming"><span class="dot"></span><span data-i18n="hero.new">Новое: встроенный стриминг игр до 4 игроков</span></a>
+          </div>
           <h1>
             <span data-i18n="hero.title1">Windows-игры на Linux —</span>
             <span class="grad" data-i18n="hero.title2">без ручной настройки Wine.</span>
           </h1>
           <p class="hero-lead" data-i18n="hero.lead">ProteWine берёт скучную часть на себя: скачивает сборку Wine или Proton, создаёт отдельное окружение Windows и запускает ваши игры из одного простого меню.</p>
-          <p class="hero-sub" data-i18n="hero.sub">Один файл около 9 МБ. Без Electron и Node.js. Работает и без Steam.</p>
+          <p class="hero-sub" data-i18n="hero.sub">Один файл около 10 МБ. Без Electron и Node.js. Встроенный стриминг игр до четырёх игроков.</p>
           <div class="hero-actions">
             <a class="btn btn-primary" href="https://github.com/hitman249/ProteWine/releases/latest" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span data-i18n="hero.download">Скачать start · 9 МБ</span>
+              <span data-i18n="hero.download">Скачать start · 10 МБ</span>
             </a>
             <a class="btn btn-ghost" href="https://github.com/hitman249/ProteWine" target="_blank" rel="noopener" data-i18n="hero.github">GitHub проекта</a>
           </div>
@@ -1053,7 +1677,7 @@
 
       <div class="stats reveal">
         <div class="stat">
-          <b data-i18n="stats.s1.value">~9 МБ</b>
+          <b data-i18n="stats.s1.value">~10 МБ</b>
           <span data-i18n="stats.s1.label">скачиваемый файл start (AppImage)</span>
         </div>
         <div class="stat">
@@ -1068,6 +1692,300 @@
           <b data-i18n="stats.s4.value">Rust + Svelte</b>
           <span data-i18n="stats.s4.label">ядро на GPUI и интерфейс в QuickJS</span>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="streaming" class="streaming">
+    <div class="container">
+      <div class="section-head stream-head reveal">
+        <span class="live-pill"><i aria-hidden="true"></i><span data-i18n="stream.live">Новое · встроенный стриминг</span></span>
+        <h2 data-i18n="stream.title">Стриминг игр, которому не нужны OBS и облако</h2>
+        <p data-i18n="stream.lead">Запустите игру на своём компьютере и позовите до четырёх игроков: у каждого свой геймпад, своя настройка качества и свой FSR. Всё уже внутри одного файла start.</p>
+      </div>
+
+      <div class="stream-showcase reveal" id="stream-showcase">
+        <div class="stream-tabs" role="tablist" data-i18n-aria="stream.tablist.aria" aria-label="Аспекты встроенного стриминга">
+          <button type="button" class="stream-tab active" id="stream-tab-0" role="tab" aria-selected="true" aria-controls="stream-panel-0" data-stream-tab="0"><span class="num">01</span><span data-i18n="stream.tab1">Запуск</span><i class="bar" aria-hidden="true"></i></button>
+          <button type="button" class="stream-tab" id="stream-tab-1" role="tab" aria-selected="false" aria-controls="stream-panel-1" tabindex="-1" data-stream-tab="1"><span class="num">02</span><span data-i18n="stream.tab2">Захват и кодек</span><i class="bar" aria-hidden="true"></i></button>
+          <button type="button" class="stream-tab" id="stream-tab-2" role="tab" aria-selected="false" aria-controls="stream-panel-2" tabindex="-1" data-stream-tab="2"><span class="num">03</span><span data-i18n="stream.tab3">Клиент и FSR</span><i class="bar" aria-hidden="true"></i></button>
+          <button type="button" class="stream-tab" id="stream-tab-3" role="tab" aria-selected="false" aria-controls="stream-panel-3" tabindex="-1" data-stream-tab="3"><span class="num">04</span><span data-i18n="stream.tab4">Геймпад</span><i class="bar" aria-hidden="true"></i></button>
+          <button type="button" class="stream-tab" id="stream-tab-4" role="tab" aria-selected="false" aria-controls="stream-panel-4" tabindex="-1" data-stream-tab="4"><span class="num">05</span><span data-i18n="stream.tab5">Игроки и диагностика</span><i class="bar" aria-hidden="true"></i></button>
+        </div>
+
+        <div class="stream-viewport">
+          <article class="stream-slide" id="stream-panel-0" role="tabpanel" aria-labelledby="stream-tab-0">
+            <div class="stream-copy">
+              <span class="stream-step" data-i18n="stream.s1.step">01 · Запуск из меню</span>
+              <h3 data-i18n="stream.s1.title">Play &amp; Stream в меню игры</h3>
+              <p data-i18n="stream.s1.desc">В действиях игры появился пункт Play &amp; Stream: игра запускается, а поверх открывается панель Host с кодом приглашения, адресом и списком игроков.</p>
+              <ul class="stream-list">
+                <li data-i18n="stream.s1.b1">Захват окна игры, монитора или экрана Wayland через портал</li>
+                <li data-i18n="stream.s1.b2">Код приглашения и адрес Host в одном окне</li>
+                <li data-i18n="stream.s1.b3">Заявки: Accept или Reject, Kick и назначение слота 1–4</li>
+                <li data-i18n="stream.s1.b4">Новый код приглашения одной кнопкой</li>
+                <li data-i18n="stream.s1.b5">На другом компьютере — раздел Streaming → Connect to Host</li>
+              </ul>
+            </div>
+            <div class="stream-demo">
+              <div class="mock" aria-hidden="true">
+                <div class="mock-head"><span>Play &amp; Stream</span><span class="tag">Host</span></div>
+                <div class="mock-body">
+                  <div class="mock-row mock-row-top">
+                    <div class="mock-col">
+                      <span class="mock-label">Invite code</span>
+                      <span class="mock-code">K7QX2M9D</span>
+                      <span class="mock-meta">192.168.1.24:8555</span>
+                      <span class="mock-meta">VA-API · capture 1920×1080 · audio: OK · uinput: OK · clients 1/4</span>
+                    </div>
+                    <div class="mock-side">
+                      <span class="mock-btn">New invite code</span>
+                      <span class="mock-btn">Show diagnostics</span>
+                      <span class="mock-btn danger">End session</span>
+                    </div>
+                  </div>
+                  <div class="mock-sep"></div>
+                  <span class="mock-label">Connection requests (1)</span>
+                  <div class="mock-row">
+                    <span class="mock-meta">Living Room · 7d3a91c4 · 192.168.1.57 · profile medium</span>
+                    <span class="mock-actions"><span class="mock-btn ok">Accept</span><span class="mock-btn danger">Reject</span></span>
+                  </div>
+                  <span class="mock-label">Connected clients (1/4)</span>
+                  <div class="mock-row mock-row-col">
+                    <span class="mock-meta">slot 1 · Alex · ping 4.2 ms · loss 0.0% · jitter 0.8 ms · 6000 kbps · 1920×1080@60</span>
+                    <span class="mock-actions">
+                      <span class="mock-chip on">Slot 1</span><span class="mock-chip">Slot 2</span><span class="mock-chip">Slot 3</span><span class="mock-chip">Slot 4</span>
+                      <span class="mock-btn danger">Kick</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <p class="stream-caption" data-i18n="stream.s1.caption">Панель Host: код приглашения, заявки и подключённые игроки</p>
+            </div>
+          </article>
+
+          <article class="stream-slide" id="stream-panel-1" role="tabpanel" aria-labelledby="stream-tab-1" hidden>
+            <div class="stream-copy">
+              <span class="stream-step" data-i18n="stream.s2.step">02 · Захват и кодирование</span>
+              <h3 data-i18n="stream.s2.title">Нативный захват и аппаратный H.264</h3>
+              <p data-i18n="stream.s2.desc">Кадр захватывается нативно — MIT-SHM или DMA-BUF в X11 и PipeWire ScreenCast в Wayland — и уходит в системный аппаратный кодировщик: без OBS, FFmpeg и GStreamer-кодеков.</p>
+              <ul class="stream-list">
+                <li data-i18n="stream.s2.b1">X11 и XWayland: MIT-SHM и DMA-BUF через DRI3; Wayland: PipeWire ScreenCast</li>
+                <li data-i18n="stream.s2.b2">Автовыбор кодировщика: VA-API для AMD и Intel, NVENC для NVIDIA</li>
+                <li data-i18n="stream.s2.b3">H.264 low-latency: B-frames 0, один ожидающий кадр, без очередей</li>
+                <li data-i18n="stream.s2.b4">Общая точка захвата и пул кодировщиков: одинаковые профили делят один поток</li>
+                <li data-i18n="stream.s2.b5">Звук игры: PipeWire → Opus 48 кГц стерео, один поток для всех клиентов</li>
+              </ul>
+            </div>
+            <div class="stream-demo">
+              <div class="mock" aria-hidden="true">
+                <div class="mock-head"><span>Capture → Encode → WebRTC</span><span class="tag">Host</span></div>
+                <div class="mock-body">
+                  <div class="mock-node">
+                    <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                    <div class="mock-col"><b>Game window · monitor</b><span>Play &amp; Stream picks the capture target automatically</span></div>
+                  </div>
+                  <div class="mock-arrow">↓ native capture</div>
+                  <div class="mock-node">
+                    <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg>
+                    <div class="mock-col"><b>Native capture</b><span>X11 MIT-SHM · DRI3 DMA-BUF (Xorg / XWayland)</span><span>PipeWire ScreenCast portal (Wayland)</span></div>
+                  </div>
+                  <div class="mock-arrow">↓ 1 pending frame</div>
+                  <div class="mock-node">
+                    <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+                    <div class="mock-col"><b>Hardware H.264 · low latency</b><span>VA-API (AMD / Intel) · NVENC (NVIDIA)</span></div>
+                  </div>
+                  <div class="mock-chips">
+                    <span class="mock-chip on">B-frames 0</span>
+                    <span class="mock-chip">shared capture &amp; encoder pool</span>
+                    <span class="mock-chip">Opus 48 kHz stereo</span>
+                    <span class="mock-chip">RTP · MTU 1200</span>
+                    <span class="mock-chip">DTLS-SRTP</span>
+                  </div>
+                </div>
+              </div>
+              <p class="stream-caption" data-i18n="stream.s2.caption">Путь кадра на Host: от окна игры до RTP-пакетов WebRTC</p>
+            </div>
+          </article>
+
+          <article class="stream-slide" id="stream-panel-2" role="tabpanel" aria-labelledby="stream-tab-2" hidden>
+            <div class="stream-copy">
+              <span class="stream-step" data-i18n="stream.s3.step">03 · Клиент, декодер и FSR</span>
+              <h3 data-i18n="stream.s3.title">Аппаратный декодер и FSR на любом GPU</h3>
+              <p data-i18n="stream.s3.desc">Клиент декодирует видео на своей видеокарте и отдаёт кадр прямо в нативный рендерер ProteWine, а FSR восстанавливает разрешение экрана.</p>
+              <ul class="stream-list">
+                <li data-i18n="stream.s3.b1">Аппаратное декодирование: VA-API и NVDEC; кадры не проходят через JavaScript</li>
+                <li data-i18n="stream.s3.b2">AMD FidelityFX FSR 1.x: EASU и RCAS в Vulkan compute</li>
+                <li data-i18n="stream.s3.b3">FSR не зависит от производителя GPU: работает и на NVIDIA, и на Intel</li>
+                <li data-i18n="stream.s3.b4">Sharpness 0–100% и цель: авто по экрану, 720p, 1080p, 1440p или 4K</li>
+                <li data-i18n="stream.s3.b5">Передача 720p → FSR → 1080p/1440p/4K экономит трафик, настройки применяются на лету</li>
+              </ul>
+            </div>
+            <div class="stream-demo">
+              <div class="mock" aria-hidden="true">
+                <div class="mock-head"><span>Streaming Client</span><span class="tag">Connection</span></div>
+                <div class="mock-body">
+                  <div class="mock-fields">
+                    <div class="mock-field"><b>Host address</b><span>192.168.1.24</span></div>
+                    <div class="mock-field"><b>Port</b><span>8555</span></div>
+                    <div class="mock-field"><b>Invite code</b><span>K7QX2M9D</span></div>
+                    <div class="mock-field"><b>Player</b><span>Alex</span></div>
+                  </div>
+                  <div class="mock-line">
+                    <span class="mock-key">Quality:</span>
+                    <span class="mock-chip">Low 1280×720</span><span class="mock-chip on">Medium 1920×1080</span><span class="mock-chip">High 2560×1440</span><span class="mock-chip">Ultra 3840×2160</span>
+                  </div>
+                  <div class="mock-line">
+                    <span class="mock-key">Gamepad:</span>
+                    <span class="mock-chip">Xbox 360 Controller</span>
+                  </div>
+                  <div class="mock-line">
+                    <span class="mock-key">FSR:</span>
+                    <span class="mock-chip on">Enabled</span>
+                    <span class="mock-chip">0%</span><span class="mock-chip">25%</span><span class="mock-chip">50%</span><span class="mock-chip on">75%</span><span class="mock-chip">100%</span>
+                  </div>
+                  <div class="mock-line">
+                    <span class="mock-key">FSR target:</span>
+                    <span class="mock-chip">Auto screen</span><span class="mock-chip">720p</span><span class="mock-chip on">1080p</span><span class="mock-chip">1440p</span><span class="mock-chip">4K</span>
+                  </div>
+                  <div class="mock-row">
+                    <span class="mock-meta">decode 1280×720 → FSR 1.x EASU + RCAS → 1920×1080 · VA-API</span>
+                    <span class="mock-btn ok">Connect</span>
+                  </div>
+                </div>
+              </div>
+              <p class="stream-caption" data-i18n="stream.s3.caption">Панель клиента: профиль качества, геймпад и FSR</p>
+            </div>
+          </article>
+
+          <article class="stream-slide" id="stream-panel-3" role="tabpanel" aria-labelledby="stream-tab-3" hidden>
+            <div class="stream-copy">
+              <span class="stream-step" data-i18n="stream.s4.step">04 · Удалённый геймпад</span>
+              <h3 data-i18n="stream.s4.title">Свой геймпад — как будто он подключён к хосту</h3>
+              <p data-i18n="stream.s4.desc">Локальный геймпад клиента превращается в отдельный виртуальный XInput/DirectInput-контроллер на Host. Клавиатура и мышь не передаются.</p>
+              <ul class="stream-list">
+                <li data-i18n="stream.s4.b1">Захват через штатную подсистему ProteWine: evdev и раскладки RetroArch</li>
+                <li data-i18n="stream.s4.b2">DataChannel до 250 Гц: полный снимок кнопок, стиков и триггеров</li>
+                <li data-i18n="stream.s4.b3">На каждого игрока — своё виртуальное устройство /dev/uinput и свой слот</li>
+                <li data-i18n="stream.s4.b4">При обрыве связи кнопки и стики мгновенно отпускаются — ничего не залипает</li>
+                <li data-i18n="stream.s4.b5">Игра видит геймпады как независимые физические контроллеры</li>
+              </ul>
+            </div>
+            <div class="stream-demo">
+              <div class="mock" aria-hidden="true">
+                <div class="mock-head"><span>Remote gamepad</span><span class="tag">Client → Host</span></div>
+                <div class="mock-body">
+                  <div class="mock-node">
+                    <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="5"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
+                    <div class="mock-col"><b>Local gamepad</b><span>evdev · RetroArch layout · buttons, sticks, triggers</span></div>
+                  </div>
+                  <div class="mock-arrow">↓ DataChannel · unordered · max-retransmits 0 · up to 250 Hz</div>
+                  <div class="mock-packet">PWG1 · client 3 · session 8f2a41c9 · seq 14829 · ts 1712 ms<br>buttons 0x0180 · L 0.00 / 0.00 · R 0.41 / -0.12 · LT 0.00 · RT 0.73</div>
+                  <div class="mock-arrow">↓ uinput</div>
+                  <div class="mock-node">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+                    <div class="mock-col"><b>Virtual Gamepad · slot 2</b><span>/dev/uinput · XInput / DirectInput compatible · seen by Wine and Proton</span></div>
+                  </div>
+                  <div class="mock-chips">
+                    <span class="mock-chip on">separate device per player</span>
+                    <span class="mock-chip">full state snapshot</span>
+                    <span class="mock-chip">release on disconnect</span>
+                  </div>
+                </div>
+              </div>
+              <p class="stream-caption" data-i18n="stream.s4.caption">Путь ввода: геймпад клиента → DataChannel → виртуальное устройство Host</p>
+            </div>
+          </article>
+
+          <article class="stream-slide" id="stream-panel-4" role="tabpanel" aria-labelledby="stream-tab-4" hidden>
+            <div class="stream-copy">
+              <span class="stream-step" data-i18n="stream.s5.step">05 · Игроки, качество и диагностика</span>
+              <h3 data-i18n="stream.s5.title">До четырёх игроков с независимым качеством</h3>
+              <p data-i18n="stream.s5.desc">Топология «звезда»: каждый клиент идёт своим WebRTC-соединением, а Quality Controller следит за сетью и настройками каждого отдельно.</p>
+              <ul class="stream-list">
+                <li data-i18n="stream.s5.b1">До 4 клиентов, отдельный PeerConnection; отключение одного не рвёт остальных</li>
+                <li data-i18n="stream.s5.b2">Профили Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60</li>
+                <li data-i18n="stream.s5.b3">Адаптация: сначала битрейт, затем разрешение, затем FPS — с гистерезисом</li>
+                <li data-i18n="stream.s5.b4">Jitter buffer 2 мс в LAN вместо 200 мс по умолчанию и 5–20 мс в WAN с STUN/TURN</li>
+                <li data-i18n="stream.s5.b5">Диагностика p50/p95 по этапам, RTT, jitter, потери и журнал data/logs/streaming.log</li>
+              </ul>
+            </div>
+            <div class="stream-demo">
+              <div class="mock" aria-hidden="true">
+                <div class="mock-head"><span>Players · quality control</span><span class="tag">Host</span></div>
+                <div class="mock-body">
+                  <div class="mock-client">
+                    <span class="mock-meta">Slot 1 · Alex</span>
+                    <span class="mock-chip on">Medium 1080p60</span>
+                    <span class="mock-meta">6000 kbps · ping 4.2 ms · loss 0.0%</span>
+                  </div>
+                  <div class="mock-client">
+                    <span class="mock-meta">Slot 2 · Sam</span>
+                    <span class="mock-chip on">High 1440p60</span>
+                    <span class="mock-meta">9800 kbps · ping 18.4 ms · loss 0.2%</span>
+                  </div>
+                  <div class="mock-client">
+                    <span class="mock-meta">Slot 3 · Kim</span>
+                    <span class="mock-chip warn">Medium 1080p60</span>
+                    <span class="mock-meta">4200 kbps · ping 84.0 ms · loss 1.8%</span>
+                  </div>
+                  <div class="mock-chips">
+                    <span class="mock-chip">bitrate 8000 → 4200 kbps</span>
+                    <span class="mock-chip">profile High → Medium</span>
+                    <span class="mock-chip">fps 60 → 48</span>
+                  </div>
+                  <div class="mock-sep"></div>
+                  <div class="mock-table">
+                    <div class="mock-tr"><span>Capture p50/p95</span><span>1.2 / 2.6 ms</span></div>
+                    <div class="mock-tr"><span>Encode p50/p95</span><span>3.1 / 5.4 ms</span></div>
+                    <div class="mock-tr"><span>Transport p50/p95</span><span>8.4 / 12.1 ms</span></div>
+                    <div class="mock-tr"><span>Decode p50/p95</span><span>2.2 / 3.8 ms</span></div>
+                    <div class="mock-tr"><span>FSR p50/p95</span><span>1.1 / 1.9 ms</span></div>
+                    <div class="mock-tr"><span>Render p50/p95</span><span>0.9 / 1.4 ms</span></div>
+                    <div class="mock-tr"><span>Input p50/p95</span><span>0.8 / 1.6 ms</span></div>
+                    <div class="mock-tr"><span>RTT / jitter / loss</span><span>4.2 ms / 0.8 ms / 0.0%</span></div>
+                  </div>
+                  <span class="mock-meta">journal → data/logs/streaming.log</span>
+                </div>
+              </div>
+              <p class="stream-caption" data-i18n="stream.s5.caption">Панель игроков и диагностики (пример значений)</p>
+            </div>
+          </article>
+        </div>
+
+        <div class="stream-controls">
+          <button type="button" class="stream-nav" id="stream-prev" data-i18n-aria="stream.prev" aria-label="Предыдущий слайд">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+          </button>
+          <span class="stream-count" id="stream-count">01 / 05</span>
+          <button type="button" class="stream-nav" id="stream-next" data-i18n-aria="stream.next" aria-label="Следующий слайд">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stream-highlights">
+        <div class="stream-highlight reveal">
+          <b data-i18n="stream.h1.v">до 4</b>
+          <span data-i18n="stream.h1.l">удалённых игроков на одну игру — у каждого свой геймпад и качество</span>
+        </div>
+        <div class="stream-highlight reveal">
+          <b data-i18n="stream.h2.v">250 Гц</b>
+          <span data-i18n="stream.h2.l">частота передачи состояния геймпада по WebRTC DataChannel</span>
+        </div>
+        <div class="stream-highlight reveal">
+          <b data-i18n="stream.h3.v">VA-API · NVENC · NVDEC</b>
+          <span data-i18n="stream.h3.l">аппаратное кодирование и декодирование на AMD, NVIDIA и Intel</span>
+        </div>
+        <div class="stream-highlight reveal">
+          <b data-i18n="stream.h4.v">~10 МБ</b>
+          <span data-i18n="stream.h4.l">весь дистрибутив вместе со стримингом: библиотеки берутся из системы</span>
+        </div>
+      </div>
+
+      <div class="note stream-note reveal">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
+        <span data-i18n="stream.note">Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.</span>
       </div>
     </div>
   </section>
@@ -1146,7 +2064,7 @@
             <div class="step-num">1</div>
             <div>
               <h3 data-i18n="step1.title">Скачайте start</h3>
-              <p data-i18n="step1.desc">Файл start — вся программа в одном AppImage, около 9 МБ. Ссылка ведёт на последний релиз.</p>
+              <p data-i18n="step1.desc">Файл start — вся программа в одном AppImage, около 10 МБ. Ссылка ведёт на последний релиз.</p>
             </div>
           </div>
           <div class="step reveal">
@@ -1195,7 +2113,7 @@ chmod +x start
           <div class="size-card">
             <h3 data-i18n="size.title">Размер и память</h3>
             <dl>
-              <div class="size-row"><dt data-i18n="size.r1.t">start (AppImage)</dt><dd data-i18n="size.r1.v">около 9 МБ</dd></div>
+              <div class="size-row"><dt data-i18n="size.r1.t">start (AppImage)</dt><dd data-i18n="size.r1.v">около 10 МБ</dd></div>
               <div class="size-row"><dt data-i18n="size.r2.t">Wine после распаковки</dt><dd data-i18n="size.r2.v">около 280 МБ</dd></div>
               <div class="size-row"><dt data-i18n="size.r3.t">Proton после распаковки</dt><dd data-i18n="size.r3.v">1–2 ГБ</dd></div>
               <div class="size-row"><dt data-i18n="size.r4.t">Steam runtime steamrt4</dt><dd data-i18n="size.r4.v">около 700 МБ</dd></div>
@@ -1222,7 +2140,7 @@ chmod +x start
             <span class="link-title" data-i18n="l1.title">Скачать ProteWine</span>
             <span class="link-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg></span>
           </span>
-          <span class="link-desc" data-i18n="l1.desc">Последний релиз · файл start · около 9 МБ</span>
+          <span class="link-desc" data-i18n="l1.desc">Последний релиз · файл start · около 10 МБ</span>
         </a>
 
         <a class="link-card reveal" href="https://github.com/hitman249/ProteWine/releases" target="_blank" rel="noopener">
@@ -2319,9 +3237,177 @@ void main() {
     startWaveBackground(fallbackCanvas);
   }
 
+  /* ---------- Streaming showcase slider ---------- */
+  var streamShowcase = document.getElementById('stream-showcase');
+  var streamViewport = streamShowcase ? streamShowcase.querySelector('.stream-viewport') : null;
+  var streamSlides = Array.prototype.slice.call(document.querySelectorAll('.stream-slide'));
+  var streamTabs = Array.prototype.slice.call(document.querySelectorAll('.stream-tab'));
+  var streamPrev = document.getElementById('stream-prev');
+  var streamNext = document.getElementById('stream-next');
+  var streamCount = document.getElementById('stream-count');
+  var streamReduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var STREAM_INTERVAL = 9000;
+  var streamIndex = 0;
+  var streamTimer = null;
+  var streamPaused = false;
+  var streamInView = false;
+
+  function streamPad(value) {
+    return value < 10 ? '0' + value : String(value);
+  }
+
+  function streamRestartProgress() {
+    if (!streamShowcase) {
+      return;
+    }
+    var bar = streamTabs[streamIndex] ? streamTabs[streamIndex].querySelector('.bar') : null;
+    if (bar) {
+      bar.style.animation = 'none';
+      void bar.offsetWidth;
+      bar.style.animation = '';
+    }
+    streamShowcase.classList.remove('paused');
+    streamShowcase.classList.add('stream-live');
+  }
+
+  function streamSyncHeight() {
+    if (!streamViewport) {
+      return;
+    }
+    var active = streamSlides[streamIndex];
+    if (!active) {
+      return;
+    }
+    if (!active.hasAttribute('hidden')) {
+      streamViewport.style.height = active.getBoundingClientRect().height + 'px';
+    }
+  }
+
+  function streamSchedule() {
+    if (streamTimer) {
+      clearTimeout(streamTimer);
+      streamTimer = null;
+    }
+    if (!streamShowcase || streamSlides.length < 2) {
+      return;
+    }
+    if (streamPaused || !streamInView || streamReduceQuery.matches || document.hidden) {
+      streamShowcase.classList.add('paused');
+      return;
+    }
+    streamRestartProgress();
+    streamTimer = setTimeout(function () {
+      streamTimer = null;
+      streamSet(streamIndex + 1, false);
+    }, STREAM_INTERVAL);
+  }
+
+  function streamSet(index, focusTab) {
+    if (streamSlides.length === 0) {
+      return;
+    }
+    var total = streamSlides.length;
+    var next = ((index % total) + total) % total;
+    streamIndex = next;
+    streamSlides.forEach(function (slide, position) {
+      if (position === next) {
+        slide.removeAttribute('hidden');
+      } else {
+        slide.setAttribute('hidden', '');
+      }
+    });
+    streamTabs.forEach(function (tab, position) {
+      var active = position === next;
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.setAttribute('tabindex', active ? '0' : '-1');
+    });
+    if (focusTab && streamTabs[next]) {
+      streamTabs[next].focus();
+    }
+    if (streamCount) {
+      streamCount.textContent = streamPad(next + 1) + ' / ' + streamPad(total);
+    }
+    streamSyncHeight();
+    streamSchedule();
+  }
+
+  function streamPause() {
+    streamPaused = true;
+    streamSchedule();
+  }
+
+  function streamResume() {
+    streamPaused = false;
+    streamSchedule();
+  }
+
+  if (streamShowcase && streamSlides.length > 0) {
+    streamTabs.forEach(function (tab, position) {
+      tab.addEventListener('click', function () {
+        streamSet(position, false);
+      });
+      tab.addEventListener('keydown', function (event) {
+        var key = event.key;
+        if (key === 'ArrowRight' || key === 'ArrowDown') {
+          event.preventDefault();
+          streamSet(streamIndex + 1, true);
+        } else if (key === 'ArrowLeft' || key === 'ArrowUp') {
+          event.preventDefault();
+          streamSet(streamIndex - 1, true);
+        } else if (key === 'Home') {
+          event.preventDefault();
+          streamSet(0, true);
+        } else if (key === 'End') {
+          event.preventDefault();
+          streamSet(streamTabs.length - 1, true);
+        }
+      });
+    });
+
+    if (streamPrev) {
+      streamPrev.addEventListener('click', function () {
+        streamSet(streamIndex - 1, false);
+      });
+    }
+    if (streamNext) {
+      streamNext.addEventListener('click', function () {
+        streamSet(streamIndex + 1, false);
+      });
+    }
+
+    streamShowcase.addEventListener('mouseenter', streamPause);
+    streamShowcase.addEventListener('mouseleave', streamResume);
+    streamShowcase.addEventListener('focusin', streamPause);
+    streamShowcase.addEventListener('focusout', function (event) {
+      if (!streamShowcase.contains(event.relatedTarget)) {
+        streamResume();
+      }
+    });
+
+    if ('IntersectionObserver' in window) {
+      var streamObserver = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          streamInView = entry.isIntersecting;
+          streamSchedule();
+        });
+      }, {threshold: .2});
+      streamObserver.observe(streamShowcase);
+    } else {
+      streamInView = true;
+    }
+
+    document.addEventListener('visibilitychange', streamSchedule);
+    if (typeof streamReduceQuery.addEventListener === 'function') {
+      streamReduceQuery.addEventListener('change', streamSchedule);
+    }
+    window.addEventListener('resize', streamSyncHeight);
+    streamSet(0, false);
+  }
+
   /* ---------- Scroll reveal ---------- */
   var reveals = Array.prototype.slice.call(document.querySelectorAll('.reveal'));
-  var groups = document.querySelectorAll('.features-grid, .community-grid, .stats, .steps');
+  var groups = document.querySelectorAll('.features-grid, .community-grid, .stats, .steps, .stream-highlights');
 
   Array.prototype.forEach.call(groups, function (group) {
     Array.prototype.forEach.call(group.children, function (child, index) {
@@ -2434,22 +3520,24 @@ void main() {
   var i18n = {
     ru: {
       'doc.title': 'ProteWine — Windows-игры и программы на Linux',
-      'doc.desc': 'ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Один файл start около 9 МБ.',
+      'doc.desc': 'ProteWine запускает Windows-игры и программы на Linux: сам скачивает Wine или Proton, создаёт окружение и собирает игры в одном меню. Встроенный стриминг игр до четырёх игроков, один файл start около 10 МБ.',
+      'nav.streaming': 'Стриминг',
       'nav.features': 'Возможности',
       'nav.install': 'Установка',
       'nav.community': 'Сообщество',
       'nav.github': 'GitHub',
       'nav.download': 'Скачать',
       'hero.badge': 'Linux x86_64 · Steam Deck · MIT',
+      'hero.new': 'Новое: встроенный стриминг игр до 4 игроков',
       'hero.title1': 'Windows-игры на Linux —',
       'hero.title2': 'без ручной настройки Wine.',
       'hero.lead': 'ProteWine берёт скучную часть на себя: скачивает сборку Wine или Proton, создаёт отдельное окружение Windows и запускает ваши игры из одного простого меню.',
-      'hero.sub': 'Один файл около 9 МБ. Без Electron и Node.js. Работает и без Steam.',
-      'hero.download': 'Скачать start · 9 МБ',
+      'hero.sub': 'Один файл около 10 МБ. Без Electron и Node.js. Встроенный стриминг игр до четырёх игроков.',
+      'hero.download': 'Скачать start · 10 МБ',
       'hero.github': 'GitHub проекта',
       'hero.note': 'Бесплатно · MIT · при первом запуске ProteWine скачает нужные компоненты',
       'screenshot.alt': 'Главное меню ProteWine: слева разделы Storage, Games, Manage, Add game и Exit, справа галерея обложек игр на синем анимированном фоне',
-      'stats.s1.value': '~9 МБ',
+      'stats.s1.value': '~10 МБ',
       'stats.s1.label': 'скачиваемый файл start (AppImage)',
       'stats.s2.value': '~200 МБ',
       'stats.s2.label': 'оперативной памяти в главном меню',
@@ -2476,11 +3564,76 @@ void main() {
       'f7.desc': 'Локальный SOCKS5, автоматический поиск прокси HTTPS → HTTP → SOCKS5 → SOCKS4, балансировка и failover.',
       'f8.title': 'Один файл и перенос',
       'f8.desc': 'Программа, настройки, игры, сохранения и окружение лежат в одной папке. Обновления ProteWine и графики — из меню.',
+      'stream.live': 'Новое · встроенный стриминг',
+      'stream.title': 'Стриминг игр, которому не нужны OBS и облако',
+      'stream.lead': 'Запустите игру на своём компьютере и позовите до четырёх игроков: у каждого свой геймпад, своя настройка качества и свой FSR. Всё уже внутри одного файла start.',
+      'stream.tablist.aria': 'Аспекты встроенного стриминга',
+      'stream.tab1': 'Запуск',
+      'stream.tab2': 'Захват и кодек',
+      'stream.tab3': 'Клиент и FSR',
+      'stream.tab4': 'Геймпад',
+      'stream.tab5': 'Игроки и диагностика',
+      'stream.prev': 'Предыдущий слайд',
+      'stream.next': 'Следующий слайд',
+      'stream.s1.step': '01 · Запуск из меню',
+      'stream.s1.title': 'Play & Stream в меню игры',
+      'stream.s1.desc': 'В действиях игры появился пункт Play & Stream: игра запускается, а поверх открывается панель Host с кодом приглашения, адресом и списком игроков.',
+      'stream.s1.b1': 'Захват окна игры, монитора или экрана Wayland через портал',
+      'stream.s1.b2': 'Код приглашения и адрес Host в одном окне',
+      'stream.s1.b3': 'Заявки: Accept или Reject, Kick и назначение слота 1–4',
+      'stream.s1.b4': 'Новый код приглашения одной кнопкой',
+      'stream.s1.b5': 'На другом компьютере — раздел Streaming → Connect to Host',
+      'stream.s1.caption': 'Панель Host: код приглашения, заявки и подключённые игроки',
+      'stream.s2.step': '02 · Захват и кодирование',
+      'stream.s2.title': 'Нативный захват и аппаратный H.264',
+      'stream.s2.desc': 'Кадр захватывается нативно — MIT-SHM или DMA-BUF в X11 и PipeWire ScreenCast в Wayland — и уходит в системный аппаратный кодировщик: без OBS, FFmpeg и GStreamer-кодеков.',
+      'stream.s2.b1': 'X11 и XWayland: MIT-SHM и DMA-BUF через DRI3; Wayland: PipeWire ScreenCast',
+      'stream.s2.b2': 'Автовыбор кодировщика: VA-API для AMD и Intel, NVENC для NVIDIA',
+      'stream.s2.b3': 'H.264 low-latency: B-frames 0, один ожидающий кадр, без очередей',
+      'stream.s2.b4': 'Общая точка захвата и пул кодировщиков: одинаковые профили делят один поток',
+      'stream.s2.b5': 'Звук игры: PipeWire → Opus 48 кГц стерео, один поток для всех клиентов',
+      'stream.s2.caption': 'Путь кадра на Host: от окна игры до RTP-пакетов WebRTC',
+      'stream.s3.step': '03 · Клиент, декодер и FSR',
+      'stream.s3.title': 'Аппаратный декодер и FSR на любом GPU',
+      'stream.s3.desc': 'Клиент декодирует видео на своей видеокарте и отдаёт кадр прямо в нативный рендерер ProteWine, а FSR восстанавливает разрешение экрана.',
+      'stream.s3.b1': 'Аппаратное декодирование: VA-API и NVDEC; кадры не проходят через JavaScript',
+      'stream.s3.b2': 'AMD FidelityFX FSR 1.x: EASU и RCAS в Vulkan compute',
+      'stream.s3.b3': 'FSR не зависит от производителя GPU: работает и на NVIDIA, и на Intel',
+      'stream.s3.b4': 'Sharpness 0–100% и цель: авто по экрану, 720p, 1080p, 1440p или 4K',
+      'stream.s3.b5': 'Передача 720p → FSR → 1080p/1440p/4K экономит трафик, настройки применяются на лету',
+      'stream.s3.caption': 'Панель клиента: профиль качества, геймпад и FSR',
+      'stream.s4.step': '04 · Удалённый геймпад',
+      'stream.s4.title': 'Свой геймпад — как будто он подключён к хосту',
+      'stream.s4.desc': 'Локальный геймпад клиента превращается в отдельный виртуальный XInput/DirectInput-контроллер на Host. Клавиатура и мышь не передаются.',
+      'stream.s4.b1': 'Захват через штатную подсистему ProteWine: evdev и раскладки RetroArch',
+      'stream.s4.b2': 'DataChannel до 250 Гц: полный снимок кнопок, стиков и триггеров',
+      'stream.s4.b3': 'На каждого игрока — своё виртуальное устройство /dev/uinput и свой слот',
+      'stream.s4.b4': 'При обрыве связи кнопки и стики мгновенно отпускаются — ничего не залипает',
+      'stream.s4.b5': 'Игра видит геймпады как независимые физические контроллеры',
+      'stream.s4.caption': 'Путь ввода: геймпад клиента → DataChannel → виртуальное устройство Host',
+      'stream.s5.step': '05 · Игроки, качество и диагностика',
+      'stream.s5.title': 'До четырёх игроков с независимым качеством',
+      'stream.s5.desc': 'Топология «звезда»: каждый клиент идёт своим WebRTC-соединением, а Quality Controller следит за сетью и настройками каждого отдельно.',
+      'stream.s5.b1': 'До 4 клиентов, отдельный PeerConnection; отключение одного не рвёт остальных',
+      'stream.s5.b2': 'Профили Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60',
+      'stream.s5.b3': 'Адаптация: сначала битрейт, затем разрешение, затем FPS — с гистерезисом',
+      'stream.s5.b4': 'Jitter buffer 2 мс в LAN вместо 200 мс по умолчанию и 5–20 мс в WAN с STUN/TURN',
+      'stream.s5.b5': 'Диагностика p50/p95 по этапам, RTT, jitter, потери и журнал data/logs/streaming.log',
+      'stream.s5.caption': 'Панель игроков и диагностики (пример значений)',
+      'stream.h1.v': 'до 4',
+      'stream.h1.l': 'удалённых игроков на одну игру — у каждого свой геймпад и качество',
+      'stream.h2.v': '250 Гц',
+      'stream.h2.l': 'частота передачи состояния геймпада по WebRTC DataChannel',
+      'stream.h3.v': 'VA-API · NVENC · NVDEC',
+      'stream.h3.l': 'аппаратное кодирование и декодирование на AMD, NVIDIA и Intel',
+      'stream.h4.v': '~10 МБ',
+      'stream.h4.l': 'весь дистрибутив вместе со стримингом: библиотеки берутся из системы',
+      'stream.note': 'Стриминг не тащит в дистрибутив OBS, FFmpeg и полный GStreamer: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan и webrtcbin подключаются из системы. Если нужного компонента нет, панель покажет понятную причину и что установить, — ProteWine продолжит работать.',
       'install.kicker': 'Быстрый старт',
       'install.title': 'Установка за одну команду',
       'install.lead': 'Скачайте один файл start, положите в новую пустую папку и запустите. На Steam Deck — в режиме рабочего стола.',
       'step1.title': 'Скачайте start',
-      'step1.desc': 'Файл start — вся программа в одном AppImage, около 9 МБ. Ссылка ведёт на последний релиз.',
+      'step1.desc': 'Файл start — вся программа в одном AppImage, около 10 МБ. Ссылка ведёт на последний релиз.',
       'step2.title': 'Создайте папку',
       'step2.desc': 'Например, ~/ProteWine. Программа, игры, сохранения и окружение будут лежать рядом.',
       'step3.title': 'Сделайте исполняемым',
@@ -2494,7 +3647,7 @@ void main() {
       'install.note': 'Нужны 64-битный Linux (x86_64), интернет при первом запуске, рабочий драйвер видеокарты (Vulkan рекомендуется) и несколько ГБ свободного места. На Windows и macOS ProteWine не запускается.',
       'size.title': 'Размер и память',
       'size.r1.t': 'start (AppImage)',
-      'size.r1.v': 'около 9 МБ',
+      'size.r1.v': 'около 10 МБ',
       'size.r2.t': 'Wine после распаковки',
       'size.r2.v': 'около 280 МБ',
       'size.r3.t': 'Proton после распаковки',
@@ -2509,7 +3662,7 @@ void main() {
       'community.title': 'Где скачать и обсудить',
       'community.lead': 'Релизы, сообщения об ошибках, чаты и поддержка проекта.',
       'l1.title': 'Скачать ProteWine',
-      'l1.desc': 'Последний релиз · файл start · около 9 МБ',
+      'l1.desc': 'Последний релиз · файл start · около 10 МБ',
       'l2.title': 'GitHub Releases',
       'l2.desc': 'Скачивание и история версий',
       'l3.title': 'GitHub Issues',
@@ -2534,22 +3687,24 @@ void main() {
     },
     en: {
       'doc.title': 'ProteWine — Windows games and programs on Linux',
-      'doc.desc': 'ProteWine runs Windows games and programs on Linux: it downloads Wine or Proton, creates the Windows environment and keeps your games in one simple menu. One start file, about 9 MB.',
+      'doc.desc': 'ProteWine runs Windows games and programs on Linux: it downloads Wine or Proton, creates the Windows environment, keeps your games in one simple menu and streams them to up to four remote players. One start file, about 10 MB.',
+      'nav.streaming': 'Streaming',
       'nav.features': 'Features',
       'nav.install': 'Install',
       'nav.community': 'Community',
       'nav.github': 'GitHub',
       'nav.download': 'Download',
       'hero.badge': 'Linux x86_64 · Steam Deck · MIT',
+      'hero.new': 'New: built-in game streaming for up to 4 players',
       'hero.title1': 'Windows games on Linux —',
       'hero.title2': 'no manual Wine setup.',
       'hero.lead': 'ProteWine takes care of the boring part: it downloads a Wine or Proton build, creates a separate Windows environment and launches your games from one simple menu.',
-      'hero.sub': 'One file of about 9 MB. No Electron, no Node.js at runtime. Works without Steam too.',
-      'hero.download': 'Download start · 9 MB',
+      'hero.sub': 'One file of about 10 MB. No Electron, no Node.js at runtime. Built-in game streaming for up to four players.',
+      'hero.download': 'Download start · 10 MB',
       'hero.github': 'GitHub repository',
       'hero.note': 'Free · MIT · first launch downloads the required components',
       'screenshot.alt': 'ProteWine main menu: Storage, Games, Manage, Add game and Exit sections on the left, game cover gallery on the right over a blue animated background',
-      'stats.s1.value': '~9 MB',
+      'stats.s1.value': '~10 MB',
       'stats.s1.label': 'start download (AppImage)',
       'stats.s2.value': '~200 MB',
       'stats.s2.label': 'RAM in the main menu',
@@ -2576,11 +3731,76 @@ void main() {
       'f7.desc': 'Local SOCKS5, automatic proxy discovery HTTPS → HTTP → SOCKS5 → SOCKS4, load balancing and failover.',
       'f8.title': 'One file, easy to move',
       'f8.desc': 'Program, settings, games, saves and Windows environment live in one folder. ProteWine and graphics updates come from the menu.',
+      'stream.live': 'New · built-in streaming',
+      'stream.title': 'Game streaming that needs no OBS and no cloud',
+      'stream.lead': 'Start a game on your computer and invite up to four players: each one brings a gamepad, picks a quality profile and can turn on FSR. Everything is already inside the single start file.',
+      'stream.tablist.aria': 'Built-in streaming aspects',
+      'stream.tab1': 'Launch',
+      'stream.tab2': 'Capture & codec',
+      'stream.tab3': 'Client & FSR',
+      'stream.tab4': 'Gamepad',
+      'stream.tab5': 'Players & diagnostics',
+      'stream.prev': 'Previous slide',
+      'stream.next': 'Next slide',
+      'stream.s1.step': '01 · Launch from the menu',
+      'stream.s1.title': 'Play & Stream in the game menu',
+      'stream.s1.desc': 'The game actions list now has Play & Stream: the game starts and the Host panel opens on top with the invite code, address and player list.',
+      'stream.s1.b1': 'Capture the game window, the whole monitor or a Wayland screen through the portal',
+      'stream.s1.b2': 'Invite code and Host address in one panel',
+      'stream.s1.b3': 'Requests: Accept or Reject, Kick and slot assignment 1–4',
+      'stream.s1.b4': 'One click for a new invite code',
+      'stream.s1.b5': 'On another computer — Streaming → Connect to Host',
+      'stream.s1.caption': 'Host panel: invite code, requests and connected players',
+      'stream.s2.step': '02 · Capture and encoding',
+      'stream.s2.title': 'Native capture and hardware H.264',
+      'stream.s2.desc': 'The frame is captured natively — MIT-SHM or DMA-BUF on X11 and PipeWire ScreenCast on Wayland — and goes into the system hardware encoder: no OBS, no FFmpeg, no GStreamer encoders.',
+      'stream.s2.b1': 'X11 and XWayland: MIT-SHM and DMA-BUF through DRI3; Wayland: PipeWire ScreenCast',
+      'stream.s2.b2': 'Automatic encoder choice: VA-API for AMD and Intel, NVENC for NVIDIA',
+      'stream.s2.b3': 'Low-latency H.264: B-frames 0, one pending frame, no queues',
+      'stream.s2.b4': 'One capture point and an encoder pool: identical profiles share a single stream',
+      'stream.s2.b5': 'Game sound: PipeWire → Opus 48 kHz stereo, one stream for all clients',
+      'stream.s2.caption': 'Frame path on the Host: from the game window to WebRTC RTP packets',
+      'stream.s3.step': '03 · Client, decoder and FSR',
+      'stream.s3.title': 'Hardware decoding and FSR on any GPU',
+      'stream.s3.desc': 'The client decodes video on its own graphics card and hands the frame directly to the native ProteWine renderer, while FSR restores the screen resolution.',
+      'stream.s3.b1': 'Hardware decoding: VA-API and NVDEC; frames never pass through JavaScript',
+      'stream.s3.b2': 'AMD FidelityFX FSR 1.x: EASU and RCAS in Vulkan compute',
+      'stream.s3.b3': 'FSR is vendor-independent: it runs on NVIDIA and Intel too',
+      'stream.s3.b4': 'Sharpness 0–100% and target: auto by screen, 720p, 1080p, 1440p or 4K',
+      'stream.s3.b5': 'Sending 720p → FSR → 1080p/1440p/4K saves traffic; settings apply live',
+      'stream.s3.caption': 'Client panel: quality profile, gamepad and FSR',
+      'stream.s4.step': '04 · Remote gamepad',
+      'stream.s4.title': 'Your own gamepad — as if it were plugged into the Host',
+      'stream.s4.desc': 'The local gamepad of a client becomes a separate virtual XInput/DirectInput controller on the Host. Keyboard and mouse are not transmitted.',
+      'stream.s4.b1': 'Capture through the existing ProteWine subsystem: evdev and RetroArch layouts',
+      'stream.s4.b2': 'DataChannel up to 250 Hz: a full snapshot of buttons, sticks and triggers',
+      'stream.s4.b3': 'Every player gets a separate /dev/uinput virtual device and a slot',
+      'stream.s4.b4': 'On disconnect all buttons and sticks are released instantly — nothing sticks',
+      'stream.s4.b5': 'The game sees the gamepads as independent physical controllers',
+      'stream.s4.caption': 'Input path: client gamepad → DataChannel → Host virtual device',
+      'stream.s5.step': '05 · Players, quality and diagnostics',
+      'stream.s5.title': 'Up to four players with independent quality',
+      'stream.s5.desc': 'Star topology: every client has its own WebRTC connection, and the Quality Controller watches the network and settings of each one separately.',
+      'stream.s5.b1': 'Up to 4 clients, a separate PeerConnection each; one disconnect does not affect the others',
+      'stream.s5.b2': 'Profiles Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60',
+      'stream.s5.b3': 'Adaptation: bitrate first, then resolution, then FPS — with hysteresis',
+      'stream.s5.b4': '2 ms jitter buffer on LAN instead of the 200 ms default, and 5–20 ms on WAN with STUN/TURN',
+      'stream.s5.b5': 'Per-stage p50/p95 diagnostics, RTT, jitter, loss and the data/logs/streaming.log journal',
+      'stream.s5.caption': 'Players and diagnostics panel (sample values)',
+      'stream.h1.v': 'up to 4',
+      'stream.h1.l': 'remote players on one game — each with its own gamepad and quality',
+      'stream.h2.v': '250 Hz',
+      'stream.h2.l': 'gamepad state rate over the WebRTC DataChannel',
+      'stream.h3.v': 'VA-API · NVENC · NVDEC',
+      'stream.h3.l': 'hardware encoding and decoding on AMD, NVIDIA and Intel',
+      'stream.h4.v': '~10 MB',
+      'stream.h4.l': 'the whole distribution including streaming: libraries come from the system',
+      'stream.note': 'Streaming does not bundle OBS, FFmpeg or the full GStreamer stack: libva, NVENC/NVDEC, PipeWire, Opus, Vulkan and webrtcbin are loaded from the system. When a component is missing, the panel shows a clear reason and what to install — ProteWine keeps working.',
       'install.kicker': 'Quick start',
       'install.title': 'Install with one command',
       'install.lead': 'Download the single start file, put it in a new empty folder and run it. On Steam Deck, use Desktop Mode.',
       'step1.title': 'Download start',
-      'step1.desc': 'The start file is the whole application in one AppImage, about 9 MB. The link opens the latest release.',
+      'step1.desc': 'The start file is the whole application in one AppImage, about 10 MB. The link opens the latest release.',
       'step2.title': 'Create a folder',
       'step2.desc': 'For example ~/ProteWine. The program, games, saves and Windows environment will live next to it.',
       'step3.title': 'Make it executable',
@@ -2594,7 +3814,7 @@ void main() {
       'install.note': 'Requirements: 64-bit Linux (x86_64), an internet connection on first launch, a working graphics driver (Vulkan recommended) and a few GB of free disk space. ProteWine does not run on Windows or macOS.',
       'size.title': 'Size and memory',
       'size.r1.t': 'start (AppImage)',
-      'size.r1.v': 'about 9 MB',
+      'size.r1.v': 'about 10 MB',
       'size.r2.t': 'Wine after unpacking',
       'size.r2.v': 'about 280 MB',
       'size.r3.t': 'Proton after unpacking',
@@ -2609,7 +3829,7 @@ void main() {
       'community.title': 'Download and discuss',
       'community.lead': 'Releases, bug reports, chats and project support.',
       'l1.title': 'Download ProteWine',
-      'l1.desc': 'Latest release · start file · about 9 MB',
+      'l1.desc': 'Latest release · start file · about 10 MB',
       'l2.title': 'GitHub Releases',
       'l2.desc': 'Downloads and version history',
       'l3.title': 'GitHub Issues',
@@ -2689,6 +3909,10 @@ void main() {
 
     if (!copyTimer) {
       setCopyLabel('terminal.copy', false);
+    }
+
+    if (typeof streamSyncHeight === 'function') {
+      streamSyncHeight();
     }
 
     try {

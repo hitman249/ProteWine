@@ -48,7 +48,7 @@ npm run build:appimage   # bash scripts/build-appimage.sh
 Скрипт собирает бинарь, пакует его копию `upx --best --lzma` (те же флаги,
 что в `npm run upx`) и кладёт в AppDir бинарь, `packaging/protewine.desktop`,
 иконку и `.DirIcon`. Результат — `dist/appimage/protewine-x86_64.AppImage`
-(~9 MB): бинарь, ярлык и иконка внутри одного файла. Dolphin рисует логотип
+(~10 MB): бинарь, ярлык и иконка внутри одного файла. Dolphin рисует логотип
 на самом файле через KIO-плагин `appimagethumbnail` (пакет `kio-extras`).
 
 `dist/protewine` остаётся несжатым (для запуска и отладки). Нужны `upx`,

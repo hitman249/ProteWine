@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(
             pool.verified_count("c.com"),
             1,
-            "успешный туннель должен отмечать домен проверенным"
+            "a successful tunnel must mark the domain as verified"
         );
     }
 

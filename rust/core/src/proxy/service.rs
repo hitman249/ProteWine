@@ -1250,12 +1250,12 @@ mod tests {
         assert_eq!(
             service.decide("example.com", 443),
             RouteDecision::Proxy,
-            "443 должен идти через прокси"
+            "443 must go through the proxy"
         );
         assert_eq!(
             service.decide("example.com", 22),
             RouteDecision::Direct,
-            "SSH не должен уходить в веб-прокси"
+            "SSH must not go through the web proxy"
         );
         assert_eq!(service.decide("nas.lan", 443), RouteDecision::Direct);
 
@@ -1277,12 +1277,12 @@ mod tests {
         assert_eq!(
             service.route_for_host("cdn2.steamgriddb.com", 443),
             Route::Proxy,
-            "заблокированный домен должен идти в локальный SOCKS5 без ожидания пула"
+            "a blocked domain must go to local SOCKS5 without waiting for the pool"
         );
         assert_eq!(
             service.route_for_host("cdn2.steamgriddb.com", 22),
             Route::Direct,
-            "не-веб-порт остаётся прямым"
+            "a non-web port stays direct"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

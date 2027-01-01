@@ -668,7 +668,12 @@
           // выбирает действие по `formData.getOperation()`, и без операции
           // список действий оставался пустым.
           formData.setOperation(GameOperation.WINETRICKS);
-        } else if (PopupNames.REGISTRY !== item.popup && PopupNames.GAMEPAD_MAPPING !== item.popup) {
+        } else if (
+          PopupNames.REGISTRY !== item.popup
+          && PopupNames.GAMEPAD_MAPPING !== item.popup
+          && PopupNames.STREAM_HOST !== item.popup
+          && PopupNames.STREAM_CLIENT !== item.popup
+        ) {
           /**
            * Закрытие редактора реестра не меняет runner. `updateWineVersion()`
            * при пустом кеше запускает `wine --version` и поднимает wineserver
@@ -957,6 +962,11 @@
           if (ValueLabels.GAME === item.template) {
             if (GameAction.RUN === value.value) {
               popup.open(PopupNames.RUN_GAME, formData);
+            } else if (GameAction.RUN_STREAM === value.value) {
+              // Play & Stream: игра запускается с видимым окном Host-панели,
+              // а попап поднимает сессию захвата и WebRTC.
+              formData.setAdditionalData({stream: true});
+              popup.open(PopupNames.STREAM_HOST, formData);
             } else if (GameAction.RUN_FPS === value.value) {
               // Флаг едет в попап запуска: `runById()` поставит MangoHud и
               // включит его окружение согласно FPS Mode из настроек игры.
@@ -999,6 +1009,16 @@
 
               formData.setFileManagerExecutable(true);
               formData.setOperation(GameOperation.SELECT_EXE);
+              formData.setFileManagerRootPath(await api.getAppFolders().getGamesDir());
+              popup.open(PopupNames.FILE_MANAGER, formData);
+            } else if (ManageAction.CHANGE_WORK_DIR === value.value) {
+              formData.setCallback(async (file: File): Promise<void> => {
+                await api.getGames().updateWorkDir(item.id, file.getPath());
+                menu.clearGames();
+                await refresh_inner_list();
+              });
+
+              formData.setOperation(GameOperation.SELECT_DIRECTORY);
               formData.setFileManagerRootPath(await api.getAppFolders().getGamesDir());
               popup.open(PopupNames.FILE_MANAGER, formData);
             } else if (ManageAction.CHANGE_ARGUMENTS === value.value) {

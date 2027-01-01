@@ -329,6 +329,7 @@ export default class Games extends AbstractModule {
     id: string | number,
     operation: KernelOperation = KernelOperation.RUN,
     fps: boolean = false,
+    keepWindow: boolean = false,
   ): Promise<boolean> {
     const config: Config = await this.getById(id);
 
@@ -356,8 +357,9 @@ export default class Games extends AbstractModule {
     this.fireEvent(GamesEvent.RUN);
 
     const headless: boolean = this.app.getHost().isHeadless();
-    // Сворачиваем окно и для Debug-запуска (он тоже идёт с KernelOperation.INSTALL).
-    const watchWindow: boolean = !headless;
+    // Play & Stream оставляет окно ProteWine видимым для панели Host.
+    // Debug-запуск (KernelOperation.INSTALL) тоже сворачивает окно.
+    const watchWindow: boolean = !headless && !keepWindow;
     let hideWindowTimer: ReturnType<typeof setTimeout> | undefined;
     let visibleWindow: boolean = !headless;
 
@@ -576,6 +578,11 @@ export default class Games extends AbstractModule {
     return this.runningGame?.config;
   }
 
+  /** PID текущего запущенного процесса игры (для захвата окна Play & Stream). */
+  public getRunningPid(): number | undefined {
+    return this.runningGame?.process?.getPID();
+  }
+
   /** Идёт ли текущий запуск в режиме `Play & FPS`. */
   public isFpsRun(): boolean {
     return this.fpsRun;
@@ -626,6 +633,7 @@ export default class Games extends AbstractModule {
     config.set('game.name', data.name);
     config.set('game.arguments', data.arguments);
     await config.setPath(data.path);
+    await config.setWorkDir(data.workDir || '');
 
     await config.save();
 
@@ -676,6 +684,20 @@ export default class Games extends AbstractModule {
     }
 
     await config.setPath(path);
+    await config.save();
+
+    this.configs = undefined;
+    await this.load();
+  }
+
+  public async updateWorkDirById(id: string | number, path: string): Promise<void> {
+    const config: Config = await this.getById(id);
+
+    if (!config) {
+      return;
+    }
+
+    await config.setWorkDir(path);
     await config.save();
 
     this.configs = undefined;

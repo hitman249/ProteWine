@@ -4593,9 +4593,11 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "anyhow",
+ "ash",
  "base64",
  "bzip2",
  "cbc",
+ "cc",
  "cipher",
  "crc32fast",
  "encoding_rs",

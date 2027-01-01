@@ -11,6 +11,13 @@ case "${0##*/}" in
   *cxx*|*c++*) mode="c++" ;;
 esac
 
+# cc-rs определяет семейство компилятора через `zigcc --version`. Zig 0.14.1
+# в этом режиме не принимает versioned-цель (`x86_64-linux-gnu.2.39`) и пишет
+# ложный warning, поэтому для такой информационной команды цель не добавляем.
+if [ "$#" -eq 1 ] && [ "$1" = "--version" ]; then
+  exec "${ZIG:-zig}" "$mode" --version
+fi
+
 args=()
 skip_target=0
 for arg in "$@"; do

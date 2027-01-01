@@ -44,7 +44,8 @@ export {
 	focus_previous,
 	register_font,
 	selected_text,
-	clear_selection
+	clear_selection,
+	write_to_clipboard
 } from './window.ts';
 
 export type {

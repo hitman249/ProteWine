@@ -26,6 +26,7 @@ pub use custom_elements::{
     CustomElement, CustomElementConstructor, CustomElementFactory, CustomRenderContext,
     RegisterCustomElementError, custom_surface, register_custom_element, wire_standard_events,
 };
+pub use custom_elements::img::PixelFormat;
 pub use element_tree::*;
 /// GPUI, на котором построен рендерер. Кастомные элементы обязаны использовать эту копию.
 pub use gpui;

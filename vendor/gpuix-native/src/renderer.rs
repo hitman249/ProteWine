@@ -376,6 +376,34 @@ fn invalidate_window() -> Result<()> {
     })
 }
 
+/// Кадр видео для последнего кадра: перезапись слота не даёт очереди
+/// устаревших кадров, а флаг `scheduled` — лишних команд в UI-поток.
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+pub(crate) struct PendingLiveImage {
+    id: u64,
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+    format: crate::custom_elements::img::PixelFormat,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+#[derive(Default)]
+pub(crate) struct LiveImageMailbox {
+    slot: Mutex<Option<PendingLiveImage>>,
+    scheduled: AtomicBool,
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+impl LiveImageMailbox {
+    fn take(&self) -> Option<PendingLiveImage> {
+        let mut slot = self.slot.lock().unwrap();
+        let frame = slot.take();
+        self.scheduled.store(false, Ordering::Release);
+        frame
+    }
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
 enum UiCommand {
     Invalidate,
@@ -388,6 +416,7 @@ enum UiCommand {
         response: SyncSender<bool>,
     },
     SetWindowTitle(String),
+    WriteToClipboard(String),
     RegisterFont {
         bytes: Vec<u8>,
         response: SyncSender<std::result::Result<(), String>>,
@@ -415,6 +444,7 @@ enum UiCommand {
         enabled: bool,
         event_id: u64,
     },
+    ApplyLiveImage(Arc<LiveImageMailbox>),
     CloseWindow,
     Blur,
 }
@@ -472,6 +502,10 @@ async fn run_ui_commands(
                 cx.notify();
                 window.refresh();
             }),
+            UiCommand::WriteToClipboard(text) => {
+                cx.update(|cx| crate::clipboard::write_text(cx, text));
+                anyhow::Ok(())
+            }
             UiCommand::RegisterFont { bytes, response } => {
                 window.update(cx, move |view, window, cx| {
                     response.send(view.register_font(bytes, window, cx)).ok();
@@ -532,6 +566,25 @@ async fn run_ui_commands(
                     window.refresh();
                 })
             }
+            UiCommand::ApplyLiveImage(mailbox) => {
+                let Some(frame) = mailbox.take() else {
+                    continue;
+                };
+                window
+                    .update(cx, move |view, window, cx| {
+                        view.set_image_pixels(
+                            frame.id,
+                            frame.width,
+                            frame.height,
+                            frame.bytes,
+                            frame.format,
+                            window,
+                            cx,
+                        )
+                        .map_err(anyhow::Error::msg)
+                    })
+                    .and_then(|inner| inner)
+            }
             UiCommand::CloseWindow => {
                 window.update(cx, |_view, window, _cx| window.remove_window())
             }
@@ -577,6 +630,10 @@ pub struct GpuixRenderer {
     /// so `tick()` cannot pump it; it only observes this flag.
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
     ui_running: Arc<AtomicBool>,
+    /// Последний кадр видео для нативного `<img>`: не пересекает JS-границу
+    /// и не копит устаревшие кадры при отставании UI-потока.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+    live_image_mailbox: Arc<LiveImageMailbox>,
 }
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -660,6 +717,8 @@ impl GpuixRenderer {
             painted_frame: crate::host_paint::SharedPaintedFrame::default(),
             #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
             ui_running: Arc::new(AtomicBool::new(false)),
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+            live_image_mailbox: Arc::new(LiveImageMailbox::default()),
         }
     }
 
@@ -1317,6 +1376,23 @@ impl GpuixRenderer {
         self.request_invalidate()
     }
 
+    /// Write plain text to the OS clipboard.
+    pub fn write_to_clipboard(&self, text: String) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        return update_window(move |_view, _window, cx| crate::clipboard::write_text(cx, text));
+
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+        return self.send_ui_command(UiCommand::WriteToClipboard(text));
+
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "freebsd"
+        )))]
+        Err(Error::from_reason("Unsupported operating system"))
+    }
+
     // ── Scroll API ───────────────────────────────────────────────────
     // GpuixView syncs scroll handles and virtual list states to thread-local maps.
 
@@ -1353,6 +1429,43 @@ impl GpuixRenderer {
 
         #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
         String::new()
+    }
+
+    /// Обновить кадр нативного `<img>` без копирования через JS.
+    /// Если UI-поток не успевает, предыдущий кадр перезаписывается свежим.
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+    pub fn set_live_image_pixels(
+        &self,
+        element_id: f64,
+        width: u32,
+        height: u32,
+        bytes: Vec<u8>,
+        format: crate::custom_elements::img::PixelFormat,
+    ) -> Result<()> {
+        if !element_id.is_finite() || element_id < 0.0 {
+            return Err(Error::from_reason(format!(
+                "Invalid element id {element_id} for set_live_image_pixels"
+            )));
+        }
+        {
+            let mut slot = self.live_image_mailbox.slot.lock().unwrap();
+            *slot = Some(PendingLiveImage {
+                id: element_id as u64,
+                width,
+                height,
+                bytes,
+                format,
+            });
+        }
+        if !self.live_image_mailbox.scheduled.swap(true, Ordering::AcqRel) {
+            if let Err(error) = self.send_ui_command(UiCommand::ApplyLiveImage(
+                self.live_image_mailbox.clone(),
+            )) {
+                self.live_image_mailbox.scheduled.store(false, Ordering::Release);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// Make the fonts in a TrueType or OpenType file (or a collection) usable by
@@ -2633,7 +2746,6 @@ impl GpuixView {
         }
     }
 
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn set_live_image(
         &mut self,
         id: u64,
@@ -2663,7 +2775,6 @@ impl GpuixView {
         Ok(())
     }
 
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub(crate) fn set_image_pixels(
         &mut self,
         id: u64,

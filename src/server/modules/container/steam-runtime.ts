@@ -620,9 +620,9 @@ export default class SteamRuntime {
       const suite: string = this.suite ?? SteamRuntimeSuite.STEAMRT4;
 
       throw new Error(
-        `Steam runtime ${suite} не найден (steam://install/${this.getToolId()}). ` +
-        `Установите контейнер в Steam или положите его в ${root}/bin/${suite} ` +
-        `либо в ${home}${STEAMRT_MANAGED_DIR}/${suite}.`
+        `Steam runtime ${suite} not found (steam://install/${this.getToolId()}). ` +
+        `Install the container through Steam or place it in ${root}/bin/${suite} ` +
+        `or ${home}${STEAMRT_MANAGED_DIR}/${suite}.`
       );
     }
 

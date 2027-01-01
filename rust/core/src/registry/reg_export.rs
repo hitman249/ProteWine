@@ -1798,7 +1798,7 @@ mod tests {
             || !prefix.join("user.reg").exists()
             || !prefix.join("userdef.reg").exists()
         {
-            eprintln!("dist/prefix отсутствует: тест query_real_dist_prefix пропущен");
+            eprintln!("dist/prefix missing: query_real_dist_prefix test skipped");
             return;
         }
 
@@ -1843,7 +1843,7 @@ mod tests {
             || !source.join("userdef.reg").exists()
             || !wine.exists()
         {
-            eprintln!("dist/prefix или dist/wine отсутствуют: тест паритета пропущен");
+            eprintln!("dist/prefix or dist/wine missing: parity test skipped");
             return;
         }
 

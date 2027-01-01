@@ -167,6 +167,13 @@ pub fn for_process_tree(
     scan(root_pid, executable, ignored)
 }
 
+/// Можно ли использовать окно как источник кадра захвата.
+/// InputOnly-окна X11 имеют depth = 0 и не являются drawable: XGetImage /
+/// XShmGetImage для них невозможен, поэтому детектор игры их игнорирует.
+fn is_drawable_game_window(depth: u8, width: u16, height: u16, viewable: bool) -> bool {
+    viewable && depth != 0 && width > 1 && height > 1
+}
+
 fn scan(root_pid: u32, executable: Option<&str>, ignored: &[u32]) -> anyhow::Result<Vec<WindowInfo>> {
     if std::env::var_os("DISPLAY").is_none() {
         return Ok(Vec::new());
@@ -213,7 +220,8 @@ fn scan(root_pid: u32, executable: Option<&str>, ignored: &[u32]) -> anyhow::Res
 
         // `MapState::VIEWABLE` — окно реально на экране. 1×1 — служебные
         // окна wine (IME, helper) с тем же WM_CLASS, что у игры.
-        if MapState::VIEWABLE != attributes.map_state || geometry.width <= 1 || geometry.height <= 1 {
+        let viewable = MapState::VIEWABLE == attributes.map_state;
+        if !is_drawable_game_window(geometry.depth, geometry.width, geometry.height, viewable) {
             continue;
         }
 
@@ -253,4 +261,19 @@ fn scan(root_pid: u32, executable: Option<&str>, ignored: &[u32]) -> anyhow::Res
 
     result.sort_by_key(|window| window.id);
     Ok(result)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_only_windows_are_not_game_candidates() {
+        assert!(!is_drawable_game_window(0, 1920, 1080, true));
+        assert!(is_drawable_game_window(24, 1920, 1080, true));
+        assert!(is_drawable_game_window(32, 800, 600, true));
+        assert!(!is_drawable_game_window(24, 1, 1, true));
+        assert!(!is_drawable_game_window(24, 800, 600, false));
+    }
 }

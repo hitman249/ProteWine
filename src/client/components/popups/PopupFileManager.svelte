@@ -71,6 +71,7 @@
       if (GameOperation.SYMLINK_GAME === operation) return 'Symlink to existing game folder';
       if (GameOperation.MOVE_GAME === operation) return 'Move existing game folder';
       if (GameOperation.COPY_GAME === operation) return 'Copy existing game folder';
+      if (GameOperation.SELECT_DIRECTORY === operation) return 'Select working directory';
       return 'Select the game folder';
     }
 
@@ -227,7 +228,7 @@
       }
 
       if (FileManagerAction.SELECT === item_value.value) {
-        return GameOperation.SELECT_EXE === operation;
+        return GameOperation.SELECT_EXE === operation || GameOperation.SELECT_DIRECTORY === operation;
       }
 
       return false;
@@ -329,7 +330,7 @@
               return;
             }
           } else if (FileManagerAction.SELECT === select.value) {
-            if (GameOperation.SELECT_EXE === operation) {
+            if (GameOperation.SELECT_EXE === operation || GameOperation.SELECT_DIRECTORY === operation) {
               unbindEvents();
               formData.runCallback(item);
               client.getPopup().back();

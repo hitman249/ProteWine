@@ -420,6 +420,40 @@ pub struct CapturedBinding {
     pub binding: BindingSpec,
 }
 
+/// Полный снимок состояния контроллера для удалённой игры (Streaming).
+/// Кнопки упакованы в биты, стики/триггеры нормализованы: стики −1..1,
+/// триггеры 0..1. Используется существующей подсистемой evdev/раскладок.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StreamingGamepadState {
+    pub device_id: String,
+    pub name: String,
+    /// Битовая маска кнопок (см. `STREAM_BUTTON_*`).
+    pub buttons: u32,
+    pub left_x: f32,
+    pub left_y: f32,
+    pub right_x: f32,
+    pub right_y: f32,
+    pub left_trigger: f32,
+    pub right_trigger: f32,
+}
+
+pub const STREAM_BUTTON_ACCEPT: u32 = 1 << 0;
+pub const STREAM_BUTTON_BACK: u32 = 1 << 1;
+pub const STREAM_BUTTON_X: u32 = 1 << 2;
+pub const STREAM_BUTTON_Y: u32 = 1 << 3;
+pub const STREAM_BUTTON_LEFT_SHOULDER: u32 = 1 << 4;
+pub const STREAM_BUTTON_RIGHT_SHOULDER: u32 = 1 << 5;
+pub const STREAM_BUTTON_LEFT_STICK: u32 = 1 << 6;
+pub const STREAM_BUTTON_RIGHT_STICK: u32 = 1 << 7;
+pub const STREAM_BUTTON_START: u32 = 1 << 8;
+pub const STREAM_BUTTON_SELECT: u32 = 1 << 9;
+pub const STREAM_BUTTON_GUIDE: u32 = 1 << 10;
+pub const STREAM_BUTTON_UP: u32 = 1 << 11;
+pub const STREAM_BUTTON_DOWN: u32 = 1 << 12;
+pub const STREAM_BUTTON_LEFT: u32 = 1 << 13;
+pub const STREAM_BUTTON_RIGHT: u32 = 1 << 14;
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PollReport {
@@ -2057,6 +2091,83 @@ impl DeviceRuntime {
         self.apply_raw_state(event);
     }
 
+    /// Нормализованное значение оси действия; для стиков −1..1, для
+    /// триггеров 0..1. Кнопочные привязки дают 0/1 для триггеров.
+    fn action_analog(&self, action: Action, unipolar: bool) -> f32 {
+        let index = action.index();
+        for binding in &self.bindings[index] {
+            match *binding {
+                DirectBinding::Axis { code, sign } => {
+                    let Some(info) = self.template.abs_info.get(&code) else {
+                        continue;
+                    };
+                    if info.maximum <= info.minimum {
+                        continue;
+                    }
+                    let current = self.axis_values.get(&code).copied().unwrap_or(info.value);
+                    let span = (info.maximum - info.minimum) as f32;
+                    let raw = (current - info.minimum) as f32 / span;
+                    if unipolar {
+                        let value = if sign >= 0 { raw } else { 1.0 - raw };
+                        return value.clamp(0.0, 1.0);
+                    }
+                    let value = raw * 2.0 - 1.0;
+                    let signed = if sign >= 0 { value } else { -value };
+                    return signed.clamp(-1.0, 1.0);
+                }
+                DirectBinding::Key(code) => {
+                    let pressed = self.pressed_keys.contains(&code);
+                    if pressed {
+                        return if unipolar { 1.0 } else { 1.0 };
+                    }
+                    // Для стика кнопка без направления не даёт оси; продолжаем
+                    // искать другую привязку (например, ось).
+                    if unipolar {
+                        return 0.0;
+                    }
+                }
+            }
+        }
+        0.0
+    }
+
+    fn streaming_state(&self) -> StreamingGamepadState {
+        let pressed = |action: Action| self.action_state[action.index()];
+        let mut buttons = 0u32;
+        for (action, bit) in [
+            (Action::Accept, STREAM_BUTTON_ACCEPT),
+            (Action::Back, STREAM_BUTTON_BACK),
+            (Action::X, STREAM_BUTTON_X),
+            (Action::Y, STREAM_BUTTON_Y),
+            (Action::LeftShoulder, STREAM_BUTTON_LEFT_SHOULDER),
+            (Action::RightShoulder, STREAM_BUTTON_RIGHT_SHOULDER),
+            (Action::LeftStick, STREAM_BUTTON_LEFT_STICK),
+            (Action::RightStick, STREAM_BUTTON_RIGHT_STICK),
+            (Action::Start, STREAM_BUTTON_START),
+            (Action::Select, STREAM_BUTTON_SELECT),
+            (Action::Guide, STREAM_BUTTON_GUIDE),
+            (Action::Up, STREAM_BUTTON_UP),
+            (Action::Down, STREAM_BUTTON_DOWN),
+            (Action::Left, STREAM_BUTTON_LEFT),
+            (Action::Right, STREAM_BUTTON_RIGHT),
+        ] {
+            if pressed(action) {
+                buttons |= bit;
+            }
+        }
+        StreamingGamepadState {
+            device_id: self.info.id.clone(),
+            name: self.info.name.clone(),
+            buttons,
+            left_x: self.action_analog(Action::LeftStickX, false),
+            left_y: self.action_analog(Action::LeftStickY, false),
+            right_x: self.action_analog(Action::RightStickX, false),
+            right_y: self.action_analog(Action::RightStickY, false),
+            left_trigger: self.action_analog(Action::LeftTrigger, true),
+            right_trigger: self.action_analog(Action::RightTrigger, true),
+        }
+    }
+
     fn capture_candidate(
         &self,
         event: InputEvent,
@@ -2373,6 +2484,38 @@ pub fn reload_profiles(profiles_dir: &str) -> anyhow::Result<u32> {
     }
 
     Ok(count)
+}
+
+/// Открыт ли менеджер evdev-устройств (нужен фоновому стриминговому вводу).
+pub fn is_active() -> bool {
+    manager().active
+}
+
+/// Снимки всех подключённых контроллеров для клиентского стриминга.
+pub fn streaming_states() -> Vec<StreamingGamepadState> {
+    let manager = manager();
+    if !manager.active {
+        return Vec::new();
+    }
+    manager
+        .devices
+        .iter()
+        .map(DeviceRuntime::streaming_state)
+        .collect()
+}
+
+/// Снимок выбранного контроллера (или первого подключённого).
+pub fn streaming_state(device_id: Option<&str>) -> Option<StreamingGamepadState> {
+    let manager = manager();
+    if !manager.active {
+        return None;
+    }
+    if let Some(id) = device_id {
+        if let Some(device) = manager.devices.iter().find(|device| device.info.id == id) {
+            return Some(device.streaming_state());
+        }
+    }
+    manager.devices.first().map(DeviceRuntime::streaming_state)
 }
 
 /// Прочитать накопленные события и изменить состояние действий.
@@ -2872,7 +3015,7 @@ mod tests {
         // Без пользовательских привязок (не заремапленный геймпад) в файл
         // SDL попадает дефолтная раскладка из RetroArch-профиля.
         let default = build_sdl_mappings(&device, &profiles, None);
-        assert_eq!(default.len(), 2, "USB и Bluetooth GUID");
+        assert_eq!(default.len(), 2, "USB and Bluetooth GUID");
         for expected in ["a:b0", "b:b1", "dpup:h0.1", "leftx:a0", "lefttrigger:a2"] {
             assert!(default[0].contains(expected), "missing {expected} in {}", default[0]);
         }
@@ -3080,7 +3223,7 @@ mod tests {
         );
 
         let sdl = build_sdl_mappings(&device, &profiles, Some(&overrides));
-        assert_eq!(sdl.len(), 2, "USB и Bluetooth GUID");
+        assert_eq!(sdl.len(), 2, "USB and Bluetooth GUID");
         assert!(sdl[0].starts_with("030000005e0400001907000011010000,"));
         assert!(sdl[1].starts_with("050000005e0400001907000011010000,"));
         assert!(sdl[0].contains("a:b8"), "{}", sdl[0]);
@@ -3267,7 +3410,7 @@ mod tests {
         );
         runtime.apply_event_silent(event);
         event.value = -1;
-        assert_eq!(runtime.capture_candidate(event, None), None, "повтор hat не захватывается");
+        assert_eq!(runtime.capture_candidate(event, None), None, "repeated hat is not captured");
         event.value = 0;
         runtime.apply_event_silent(event);
         event.value = 1;
