@@ -363,6 +363,16 @@ pub fn last_error() -> String {
     guard.last_error.clone()
 }
 
+/// Сохранить бинарный дамп рядом с журналом стриминга (например, первый
+/// закодированный/принятый H.264-кадр для разбора проблем кодека).
+pub fn dump_binary(file_name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let path = log_path()
+        .map_err(|error| format!("log path: {error}"))?
+        .with_file_name(file_name);
+    std::fs::write(&path, bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(path)
+}
+
 /// Путь журнала для UI/диагностики.
 pub fn log_file_path() -> String {
     log_path()

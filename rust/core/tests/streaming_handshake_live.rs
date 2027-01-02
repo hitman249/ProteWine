@@ -338,3 +338,73 @@ fn live_stun_gathers_srflx_candidate() {
         "no srflx candidate gathered with STUN {stun}: {kinds:?}"
     );
 }
+
+/// Локальные ICE-порты должны попадать в заданный диапазон (по умолчанию
+/// 50000-50049), чтобы их можно было детерминированно пробросить на роутере
+/// (перехват `nice_agent_add_stream` в webrtc_shim.c).
+///
+/// cargo test -p protewine-core --offline --test streaming_handshake_live \
+///   live_ice_port_range_is_respected -- --ignored --nocapture
+#[test]
+#[ignore = "requires GStreamer webrtcbin and libnice"]
+fn live_ice_port_range_is_respected() {
+    use protewine_core::streaming::webrtc::{ice_port_range, WebRtcConfig, WebRtcSession};
+
+    if let Err(error) = webrtc_available() {
+        eprintln!("live_ice_port_range_is_respected SKIP: {error}");
+        return;
+    }
+    let Some((min, max)) = ice_port_range() else {
+        eprintln!("live_ice_port_range_is_respected SKIP: port range disabled");
+        return;
+    };
+    if min == max {
+        // Один порт физически не может занять больше одного сокета: в этом
+        // тесте host и client живут в одном процессе и делят диапазон.
+        eprintln!("live_ice_port_range_is_respected SKIP: single port {min} fits one ICE socket only");
+        return;
+    }
+    let session = WebRtcSession::create(&WebRtcConfig::host(0x1111, 0x2222)).expect("host");
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut checked = 0usize;
+    let mut outside = Vec::new();
+    while Instant::now() < deadline {
+        while let Ok(Some(event)) = session.poll_event(0) {
+            if let TransportEvent::IceCandidate { candidate, .. } = event {
+                let fields: Vec<&str> = candidate.split_whitespace().collect();
+                // candidate:<n> <comp> <UDP|TCP> <prio> <ip> <port> typ <kind> ...
+                // TCP-active кандидаты всегда имеют порт 9 (исходящее соединение),
+                // остальные (UDP и TCP-passive) должны браться из диапазона.
+                // Проверяем только локальные (host) кандидаты: у srflx порт
+                // внешний, его выбирает NAT (не наш диапазон).
+                let is_host = fields
+                    .windows(2)
+                    .any(|window| window[0] == "typ" && window[1] == "host");
+                let active_tcp = fields
+                    .windows(2)
+                    .any(|window| window[0] == "tcptype" && window[1] == "active");
+                if !is_host || active_tcp {
+                    continue;
+                }
+                if let Some(port) = fields.get(5).and_then(|value| value.parse::<u16>().ok()) {
+                    checked += 1;
+                    println!("candidate port {port} (range {min}-{max}): {}", candidate.trim());
+                    if !(min..=max).contains(&port) {
+                        outside.push(port);
+                    }
+                }
+            }
+        }
+        // GstWebRTCICEGatheringState::Complete == 2: сбор кандидатов закончен.
+        if session.metrics().ice_gathering == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    println!("checked {checked} udp candidate ports, outside={outside:?}");
+    assert!(checked >= 2, "expected UDP and TCP-passive host candidates, got {checked}");
+    assert!(
+        outside.is_empty(),
+        "UDP candidate ports {outside:?} outside configured range {min}-{max}"
+    );
+}

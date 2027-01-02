@@ -424,6 +424,57 @@ static int write_pps(uint8_t *out, size_t cap, uint8_t profile_idc) {
     return append_ebsp(out, cap, rbsp, bw.len, 0x68);
 }
 
+/* Packed slice_header() для VA-API (VAEncPackedHeaderH264_Slice).
+ *
+ * Драйвер (Mesa radeonsi/KWin-путь VCN) без этого буфера отдаёт «голый» срез
+ * без start code/NAL-заголовка и игнорирует packed SPS/PPS — клиент не может
+ * собрать ни одного кадра. Поля обязаны совпадать с VAEncSliceParameterBufferH264
+ * и с SPS/PPS из write_sps()/write_pps(); rbsp_trailing_bits здесь не пишем:
+ * за заголовком аппаратный entropy coder сам продолжает slice_data() (для
+ * CABAC — с границы байта, добитой cabac_alignment_one_bit). */
+static int build_slice_header(uint8_t *out, size_t cap,
+                              const VAEncSliceParameterBufferH264 *slice,
+                              uint16_t frame_num, uint16_t poc_lsb,
+                              int keyframe, int entropy_coding) {
+    uint8_t rbsp[96];
+    BitWriter bw = {rbsp, sizeof(rbsp), 0, 0, 0, 0};
+    bw_ue(&bw, slice->macroblock_address); /* first_mb_in_slice */
+    bw_ue(&bw, slice->slice_type);         /* 2 = I/IDR, 0 = P */
+    bw_ue(&bw, slice->pic_parameter_set_id);
+    bw_put(&bw, frame_num, 8);             /* log2_max_frame_num_minus4 + 4 */
+    if (keyframe) {
+        bw_ue(&bw, slice->idr_pic_id);
+    }
+    bw_put(&bw, poc_lsb, 8);               /* log2_max_pic_order_cnt_lsb_minus4 + 4 */
+    if (!keyframe) {
+        bw_put_bit(&bw, 0);                /* num_ref_idx_active_override_flag */
+        bw_put_bit(&bw, 0);                /* ref_pic_list_modification_flag_l0 */
+    }
+    /* Все кадры опорные (nal_ref_idc != 0): dec_ref_pic_marking(). */
+    if (keyframe) {
+        bw_put_bit(&bw, 0);                /* no_output_of_prior_pics_flag */
+        bw_put_bit(&bw, 0);                /* long_term_reference_flag */
+    } else {
+        bw_put_bit(&bw, 0);                /* adaptive_ref_pic_marking_mode_flag */
+    }
+    if (entropy_coding && !keyframe) {
+        bw_ue(&bw, slice->cabac_init_idc);
+    }
+    bw_se(&bw, slice->slice_qp_delta);
+    bw_ue(&bw, slice->disable_deblocking_filter_idc);
+    if (slice->disable_deblocking_filter_idc != 1) {
+        bw_se(&bw, slice->slice_alpha_c0_offset_div2);
+        bw_se(&bw, slice->slice_beta_offset_div2);
+    }
+    /* CABAC: cabac_alignment_one_bit до границы байта; CAVLC: нули. */
+    while (bw.nbits != 0) {
+        bw_put_bit(&bw, entropy_coding ? 1 : 0);
+    }
+    if (bw.error) return -1;
+    int nal_header = keyframe ? 0x65 : 0x41; /* IDR: ref_idc=3/type=5, P: ref_idc=2/type=1 */
+    return append_ebsp(out, cap, rbsp, bw.len, nal_header);
+}
+
 /* ───────────────────── VA-API кодировщик ───────────────────── */
 
 typedef struct PwsVaEncoder {
@@ -440,6 +491,7 @@ typedef struct PwsVaEncoder {
     uint8_t profile_idc;
     uint8_t entropy_coding;
     uint8_t transform_8x8;
+    uint8_t packed_slice;
     uint32_t bitrate_bps;
     uint32_t applied_bitrate;
     uint32_t intra_period;
@@ -543,8 +595,12 @@ PwsVaEncoder *pws_va_encoder_create(PwsVaDisplay *d, uint32_t width, uint32_t he
         snprintf(err, err_len, "VA-API: driver does not support packed sequence headers");
         return NULL;
     }
+    uint32_t packed_headers = VA_ENC_PACKED_HEADER_SEQUENCE;
+    if (packed.value & VA_ENC_PACKED_HEADER_SLICE) {
+        packed_headers |= VA_ENC_PACKED_HEADER_SLICE;
+    }
     attrs[nattr].type = VAConfigAttribEncPackedHeaders;
-    attrs[nattr].value = VA_ENC_PACKED_HEADER_SEQUENCE;
+    attrs[nattr].value = packed_headers;
     nattr++;
 
     VAConfigID config = VA_INVALID_ID;
@@ -566,6 +622,7 @@ PwsVaEncoder *pws_va_encoder_create(PwsVaDisplay *d, uint32_t width, uint32_t he
     enc->profile_idc = chosen == VAProfileH264High ? 100 : (chosen == VAProfileH264Main ? 77 : 66);
     enc->entropy_coding = enc->profile_idc != 66 ? 1 : 0;
     enc->transform_8x8 = enc->profile_idc == 100 ? 1 : 0;
+    enc->packed_slice = (packed_headers & VA_ENC_PACKED_HEADER_SLICE) ? 1 : 0;
     enc->width = width;
     enc->height = height;
     enc->aligned_w = aligned_w;
@@ -838,6 +895,9 @@ int pws_va_encode(PwsVaEncoder *enc, const uint8_t *nv12, size_t nv12_size,
         rc.window_size = 1000;
         rc.initial_qp = 0;
         rc.min_qp = 0;
+        /* 0 = без ограничения: под CBR на движении драйвер задирает QP до 51
+           и картинка рассыпается; ограничиваем сверху, чтобы не мылилось. */
+        rc.max_qp = 40;
         rc.basic_unit_size = 0;
         uint8_t misc_rc[sizeof(VAEncMiscParameterBuffer) + sizeof(rc)];
         VAEncMiscParameterBuffer *m = (VAEncMiscParameterBuffer *)misc_rc;
@@ -961,6 +1021,32 @@ int pws_va_encode(PwsVaEncoder *enc, const uint8_t *nv12, size_t nv12_size,
         slice.RefPicList1[i].flags = VA_PICTURE_H264_INVALID;
     }
     if (!keyframe && enc->have_ref) slice.RefPicList0[0] = prev_ref;
+    if (enc->packed_slice) {
+        uint8_t hdr[128];
+        int hdr_len = build_slice_header(hdr, sizeof(hdr), &slice, frame_num, poc_lsb,
+                                         keyframe, enc->entropy_coding);
+        if (hdr_len <= 0) {
+            snprintf(err, err_len, "VA-API: failed to build packed slice header");
+            goto fail_buffers;
+        }
+        VAEncPackedHeaderParameterBuffer ph_slice;
+        memset(&ph_slice, 0, sizeof(ph_slice));
+        ph_slice.type = VAEncPackedHeaderH264_Slice;
+        ph_slice.bit_length = (uint32_t)hdr_len * 8;
+        ph_slice.has_emulation_bytes = 1;
+        VABufferID ph_slice_param = VA_INVALID_ID;
+        if (create_buffer(d, enc->context, VAEncPackedHeaderParameterBufferType, sizeof(ph_slice), 1, &ph_slice, &ph_slice_param) != VA_STATUS_SUCCESS) {
+            snprintf(err, err_len, "VA-API: packed slice header param not created");
+            goto fail_buffers;
+        }
+        buffers[nb++] = ph_slice_param;
+        VABufferID ph_slice_data = VA_INVALID_ID;
+        if (create_buffer(d, enc->context, VAEncPackedHeaderDataBufferType, (unsigned int)hdr_len, 1, hdr, &ph_slice_data) != VA_STATUS_SUCCESS) {
+            snprintf(err, err_len, "VA-API: packed slice header data not created");
+            goto fail_buffers;
+        }
+        buffers[nb++] = ph_slice_data;
+    }
     VABufferID slice_buf;
     if (create_buffer(d, enc->context, VAEncSliceParameterBufferType, sizeof(slice), 1, &slice, &slice_buf) != VA_STATUS_SUCCESS) {
         snprintf(err, err_len, "VA-API: slice buffer not created");
@@ -1135,6 +1221,14 @@ typedef struct PwsVaDecoder {
     int32_t ref_poc;
     uint32_t ref_surface;
     uint32_t next_idr_id;
+    /* Переиспользуемая NV12-картинка для скачивания кадра на CPU:
+     * vaCreateImage/vaDestroyImage на каждый кадр стоят лишних миллисекунд. */
+    VAImage download_image;
+    int download_image_valid;
+    uint32_t download_width;
+    uint32_t download_height;
+    /* Краткое описание последнего пути скачивания кадра (для диагностики). */
+    char download_info[160];
 } PwsVaDecoder;
 
 static int decoder_surface_size(PwsVaDisplay *d, uint32_t mb_w, uint32_t mb_h, VASurfaceID *surfaces, int count) {
@@ -1160,6 +1254,11 @@ PwsVaDecoder *pws_va_decoder_create(PwsVaDisplay *d, char *err, size_t err_len) 
 
 static void decoder_release_context(PwsVaDecoder *dec) {
     PwsVaDisplay *d = dec->d;
+    if (d && dec->download_image_valid) {
+        d->vaDestroyImage(d->dpy, dec->download_image.image_id);
+        memset(&dec->download_image, 0, sizeof(dec->download_image));
+        dec->download_image_valid = 0;
+    }
     if (d && dec->context != VA_INVALID_ID) d->vaDestroyContext(d->dpy, dec->context);
     if (d && dec->config != VA_INVALID_ID) d->vaDestroyConfig(d->dpy, dec->config);
     if (d && dec->surface_count > 0) d->vaDestroySurfaces(d->dpy, dec->surfaces, dec->surface_count);
@@ -1258,9 +1357,16 @@ int pws_va_decode_frame(PwsVaDecoder *dec, const PwsVaDecodeFrame *f, PwsVaDecod
     VASurfaceID surface = dec->surfaces[out_index];
     dec->surface_busy[out_index] = 1;
 
-    /* IQ-матрица (в нашем потоке scaling lists отключены). */
+    /* IQ-матрица: в потоке scaling lists не передаются (PPS
+     * pic_scaling_matrix_present_flag=0), поэтому по H.264 действуют
+     * плоские матрицы по умолчанию (все элементы 16). FFmpeg VAAPI тоже
+     * заполняет буфер derived-значениями из PPS. Нулевые матрицы Mesa
+     * копирует в pipe_h264_pps, и VCN декодирует все остатки как нулевые —
+     * кадр получается ровным серым 128/128/128. */
     VAIQMatrixBufferH264 iq;
     memset(&iq, 0, sizeof(iq));
+    memset(iq.ScalingList4x4, 16, sizeof(iq.ScalingList4x4));
+    memset(iq.ScalingList8x8, 16, sizeof(iq.ScalingList8x8));
 
     VAPictureParameterBufferH264 pic;
     memset(&pic, 0, sizeof(pic));
@@ -1423,34 +1529,10 @@ int pws_va_decode_frame(PwsVaDecoder *dec, const PwsVaDecodeFrame *f, PwsVaDecod
     out->width = dec->width;
     out->height = dec->height;
     out->surface_id = surface;
+    /* Клиент забирает кадр через pws_va_decoder_download (CPU NV12), поэтому
+     * экспорт DMA-BUF здесь был бы холостой работой: файлы сразу закрывались. */
     out->has_dmabuf = 0;
-    /* Пытаемся экспортировать DMA-BUF для zero-copy пути в Vulkan/wgpu. */
-    VADRMPRIMESurfaceDescriptor desc;
-    memset(&desc, 0, sizeof(desc));
-    st = d->vaExportSurfaceHandle(d->dpy, surface,
-                                  VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
-                                  VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS,
-                                  &desc);
-    if (st == VA_STATUS_SUCCESS) {
-        out->desc = desc;
-        out->nfds = 0;
-        int ok = 1;
-        for (uint32_t i = 0; i < desc.num_objects; i++) {
-            int fd = desc.objects[i].fd;
-            if (fd >= 0) {
-                out->desc.objects[i].fd = -1;
-                int dupfd = dup(fd);
-                close(fd);
-                if (dupfd >= 0) out->fds[out->nfds++] = dupfd;
-                else ok = 0;
-            }
-        }
-        if (ok && desc.num_layers >= 1) out->has_dmabuf = 1;
-        else {
-            for (int i = 0; i < out->nfds; i++) close(out->fds[i]);
-            out->nfds = 0;
-        }
-    }
+    out->nfds = 0;
     return 0;
 }
 
@@ -1461,21 +1543,39 @@ int pws_va_decoder_download(PwsVaDecoder *dec, uint32_t surface_id, uint8_t *dst
     VASurfaceID surface = surface_id;
     VAImage img;
     memset(&img, 0, sizeof(img));
+    /* Быстрый путь: vaDeriveImage позволяет читать поверхность без копии.
+     * Если драйвер её не отдаёт (тайловые поверхности), копируем через
+     * переиспользуемую NV12-картинку — vaCreateImage на каждый кадр дорог. */
+    int derived = 0;
     VAStatus st = d->vaDeriveImage(d->dpy, surface, &img);
-    if (st != VA_STATUS_SUCCESS) {
-        VAImageFormat fmt;
-        memset(&fmt, 0, sizeof(fmt));
-        fmt.fourcc = VA_FOURCC_NV12;
-        fmt.byte_order = VA_LSB_FIRST;
-        fmt.bits_per_pixel = 12;
-        if (d->vaCreateImage(d->dpy, &fmt, dec->width, dec->height, &img) != VA_STATUS_SUCCESS) {
-            snprintf(err, err_len, "VA-API: vaCreateImage(NV12) failed");
-            return -1;
+    if (st == VA_STATUS_SUCCESS) {
+        derived = 1;
+    } else {
+        memset(&img, 0, sizeof(img));
+        if (!dec->download_image_valid ||
+            dec->download_width != dec->width || dec->download_height != dec->height) {
+            if (dec->download_image_valid) {
+                d->vaDestroyImage(d->dpy, dec->download_image.image_id);
+                memset(&dec->download_image, 0, sizeof(dec->download_image));
+                dec->download_image_valid = 0;
+            }
+            VAImageFormat fmt;
+            memset(&fmt, 0, sizeof(fmt));
+            fmt.fourcc = VA_FOURCC_NV12;
+            fmt.byte_order = VA_LSB_FIRST;
+            fmt.bits_per_pixel = 12;
+            if (d->vaCreateImage(d->dpy, &fmt, dec->width, dec->height, &dec->download_image) != VA_STATUS_SUCCESS) {
+                snprintf(err, err_len, "VA-API: vaCreateImage(NV12) failed");
+                return -1;
+            }
+            dec->download_image_valid = 1;
+            dec->download_width = dec->width;
+            dec->download_height = dec->height;
         }
+        img = dec->download_image;
         st = d->vaGetImage(d->dpy, surface, 0, 0, dec->width, dec->height, img.image_id);
         if (st != VA_STATUS_SUCCESS) {
-            va_error("VA-API: vaDeriveImage/vaGetImage", st, err, err_len);
-            d->vaDestroyImage(d->dpy, img.image_id);
+            va_error("VA-API: vaGetImage(NV12)", st, err, err_len);
             return -1;
         }
     }
@@ -1483,17 +1583,22 @@ int pws_va_decoder_download(PwsVaDecoder *dec, uint32_t surface_id, uint8_t *dst
     st = d->vaMapBuffer(d->dpy, img.buf, &mapped);
     if (st != VA_STATUS_SUCCESS || !mapped) {
         va_error("VA-API: vaMapBuffer(image)", st, err, err_len);
-        d->vaDestroyImage(d->dpy, img.image_id);
+        if (derived) d->vaDestroyImage(d->dpy, img.image_id);
         return -1;
     }
     uint32_t pitch = img.pitches[0];
     uint32_t uv_pitch = img.num_planes > 1 ? img.pitches[1] : img.pitches[0];
+    snprintf(dec->download_info, sizeof(dec->download_info),
+             "path=%s planes=%u pitch0=%u pitch1=%u off0=%u off1=%u",
+             derived ? "derive" : "getimage", (unsigned)img.num_planes,
+             (unsigned)img.pitches[0], (unsigned)img.pitches[1],
+             (unsigned)img.offsets[0], (unsigned)img.offsets[1]);
     uint32_t y_size = pitch * dec->height;
     uint32_t uv_rows = (dec->height + 1) / 2;
     uint32_t uv_size = uv_pitch * uv_rows;
     if (dst_cap < (size_t)y_size + uv_size) {
         d->vaUnmapBuffer(d->dpy, img.buf);
-        d->vaDestroyImage(d->dpy, img.image_id);
+        if (derived) d->vaDestroyImage(d->dpy, img.image_id);
         snprintf(err, err_len, "VA-API: download buffer too small (%zu < %u)", dst_cap, (unsigned)(y_size + uv_size));
         return -1;
     }
@@ -1504,8 +1609,13 @@ int pws_va_decoder_download(PwsVaDecoder *dec, uint32_t surface_id, uint8_t *dst
     *out_size = (size_t)y_size + uv_size;
     *out_stride = pitch;
     d->vaUnmapBuffer(d->dpy, img.buf);
-    d->vaDestroyImage(d->dpy, img.image_id);
+    if (derived) d->vaDestroyImage(d->dpy, img.image_id);
     return 0;
+}
+
+const char *pws_va_decoder_download_info(PwsVaDecoder *dec) {
+    if (!dec || dec->download_info[0] == '\0') return NULL;
+    return dec->download_info;
 }
 
 void pws_va_decoder_release_frame(PwsVaDecoder *dec, uint32_t surface_id) {

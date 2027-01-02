@@ -465,33 +465,84 @@ Launching a game from **Storage → Games** never creates a layer.
 
 ProteWine has a built-in streaming subsystem: one computer runs the game as the **Host**, and up to four remote players (**Clients**) join it directly. OBS, Discord, FFmpeg and cloud streaming services are not needed.
 
-### Host
+### Host: step-by-step
 
-1. Open **Storage → Games**, select the game and choose **Play & Stream** in its actions menu. The game starts and the Host panel opens on top of it. You can also start a capture session without a game from **Streaming → Host session**.
-2. Send the players the **invite code** and the Host **address** shown in the panel.
-3. In the panel you can accept or reject incoming requests, kick a player, assign a gamepad slot 1–4, create a new invite code, open diagnostics and end the session.
+ProteWine accepts control/signaling connections on **TCP 8555** and uses **UDP/TCP 50000-50049** for WebRTC media. Network settings are environment variables read when `./start` starts; there are no separate command-line flags for them.
+
+1. Install the streaming components from [System components](#system-components): GStreamer `webrtcbin`/`nice`/`srtp`, VA-API or NVENC, PipeWire/Opus and Vulkan for FSR. ProteWine loads them from the system at runtime.
+2. Start ProteWine from a terminal so the environment variables below apply:
+   ```bash
+   cd ~/ProteWine
+   ./start
+   ```
+3. Open **Storage → Games**, select the game and choose **Play & Stream** in its actions menu. The game starts and the Host panel opens on top of it. You can also start a capture session without a game from **Streaming → Host session**. On Wayland, confirm the screen-sharing request from the xdg-desktop-portal.
+4. In the Host panel check the **Address**, port **8555**, the **invite code** and the `Forward to Host: TCP 8555 ... UDP/TCP 50000-50049 ... STUN: ...` line. Send players the invite code, port and a reachable address: the LAN address (for example `192.168.3.189`) at home, or the Host's public IP/domain over the internet. In the panel you can accept or reject requests, kick a player, assign gamepad slots 1–4, create a new invite code, open diagnostics and end the session.
+5. On the Host router forward these ports to the Host's local IP address (a static DHCP lease for the Host is recommended):
+
+   | Port | Protocol | Purpose |
+   |---|---|---|
+   | 8555 | TCP | Signaling and invite code — always needed |
+   | 50000-50049 | UDP | WebRTC media — main path |
+   | 50000-50049 | TCP | WebRTC TCP-passive fallback — recommended, optional if UDP works |
+
+   If you change the ICE range with `PROTEWINE_ICE_PORTS`, forward that exact range instead and use the range shown in the Host panel. A single port fits only one ICE socket; the Host needs one UDP and one TCP-passive socket per connected player, so keep a range (the default 50 ports is enough for four players).
+6. Allow the same ports in the Host firewall if it is enabled, for example with UFW:
+   ```bash
+   sudo ufw allow 8555/tcp
+   sudo ufw allow 50000:50049/udp
+   sudo ufw allow 50000:50049/tcp
+   ```
+7. Optional network variables, set **before** `./start` on the Host:
+
+   | Variable | Default | What it does |
+   |---|---|---|
+   | `PROTEWINE_STUN` | `stun:stun.cloudflare.com:3478` | Public STUN server used by the Host to discover its public address; `off` disables STUN (use TURN separately if a relay is needed); `stun:host:port` overrides it |
+   | `PROTEWINE_TURN` | off | Relay URL for symmetric NAT/CGNAT, for example `turn:user:pass@turn.example.org:3478` |
+   | `PROTEWINE_ICE_PORTS` | `50000-50049` | Fixed ICE port range; `min-max` changes it, `off` uses random OS ports |
+
+   ```bash
+   # Defaults: public STUN and ICE 50000-50049
+   ./start
+
+   # Explicit STUN or a custom STUN server
+   PROTEWINE_STUN=stun:stun.cloudflare.com:3478 ./start
+   PROTEWINE_STUN=stun:stun.example.org:3478 ./start
+
+   # Without STUN (for LAN/local runs; TURN still works if configured)
+   PROTEWINE_STUN=off ./start
+
+   # Custom range: forward the same 40000-40049 on the router
+   PROTEWINE_ICE_PORTS=40000-40049 ./start
+
+   # Relay for symmetric NAT / CGNAT
+   PROTEWINE_TURN='turn:user:pass@turn.example.org:3478' ./start
+   ```
+   STUN and TURN are configured on the **Host only** and passed to the Client in the session welcome. UPnP is used automatically when the router supports it and libnice is built with gupnp, but manual port forwarding is more reliable. The Client needs no port forwarding and no `PROTEWINE_*` variables; it only needs outbound access to the Host.
+8. Start the game capture session and send the code. On the other computer open **Streaming → Connect to Host**, enter the Host address (public IP/domain over the internet, LAN IP at home), port (8555 by default), invite code and player name, choose a quality profile, a gamepad and FSR settings, then press **Connect**. When the Host accepts, the game opens in fullscreen; Esc shows or hides the panel with quality, gamepad, FSR and diagnostics controls.
+9. If the connection fails:
+   - `WebRTC ICE failed: no connection to host (...)` means ICE found no working candidate pair — verify TCP 8555 and UDP/TCP 50000-50049 forwarding, the Host firewall, and the STUN server; try TURN if the network is symmetric.
+   - `NAT remapped local port ...: router does not preserve source ports` in `data/logs/streaming.log` means the router rewrites source ports; forwarding the same range may not match the mapped port. Enable UPnP/TURN or use a router that preserves ports. This message also appears when Host and Client run on the same PC and reach STUN through the public address; LAN candidates still connect normally.
+   - If the Host's WAN address differs from the public IP shown by an external check, the ISP may use CGNAT: incoming port forwarding will not work, use TURN or a VPN.
+   - On some routers, connecting from the same network to the public IP fails because NAT reflection/hairpin is disabled; test with the LAN address or enable NAT reflection.
+   - `data/logs/streaming.log` lists every local and remote ICE candidate and the ICE port range.
 
 The Host captures the game window, the whole monitor or a Wayland screen (through the xdg-desktop-portal), encodes H.264 with a hardware encoder — VA-API for AMD and Intel, NVENC for NVIDIA — and sends video and Opus 48 kHz stereo audio over WebRTC. Capture and encoding are shared: clients with the same quality profile use one encoder stream.
-
-### Client
-
-On the other computer open **Streaming → Connect to Host**, enter the Host address, port (8555 by default), invite code and player name, choose a quality profile, a local gamepad and FSR settings, then press **Connect**. When the Host accepts, the game opens in fullscreen; Esc shows or hides the panel with quality, gamepad, FSR and diagnostics controls.
 
 ### Quality profiles
 
 | Profile | Resolution | FPS | Default bitrate | Max bitrate |
 |---|---:|---:|---:|---:|
-| Low | 1280×720 | 60 | 2500 kbps | 3500 kbps |
-| Medium | 1920×1080 | 60 | 6000 kbps | 8000 kbps |
-| High | 2560×1440 | 60 | 10 000 kbps | 14 000 kbps |
-| Ultra | 3840×2160 | 60 | 18 000 kbps | 24 000 kbps |
+| 720p30 | 1280×720 | 30 | 3000 kbps | 4000 kbps |
+| 720p60 | 1280×720 | 60 | 4000 kbps | 5500 kbps |
+| 1080p30 | 1920×1080 | 30 | 6000 kbps | 8000 kbps |
+| 1080p60 | 1920×1080 | 60 | 8000 kbps | 11 000 kbps |
 
-Each client has its own WebRTC connection, quality profile and bitrate; disconnecting one player does not interrupt the others. The Quality Controller lowers the bitrate first, then the resolution, then FPS when the connection degrades, and restores quality gradually with hysteresis.
+Each client has its own WebRTC connection, quality profile and bitrate; disconnecting one player does not interrupt the others. The Quality Controller lowers the bitrate first, then steps down the quality profile (FPS/resolution) when the network degrades, and restores quality gradually with hysteresis. If the client itself is too slow (growing decode queue), only the stream FPS is lowered — the bitrate is kept to avoid a blurry picture. 30 FPS profiles are paced by a timer so frames are sent evenly (~33.3 ms) even when the capture rate is not a multiple of 30; 1080p60 needs a client where decode + FSR fit into 16.7 ms, otherwise prefer 720p60 or 1080p30.
 
 ### Remote gamepad, FSR and diagnostics
 
 - The client gamepad is captured by the existing ProteWine gamepad subsystem (evdev and RetroArch layouts) and sent over a WebRTC DataChannel at up to 250 Hz as a full state snapshot. On the Host it becomes a separate virtual `/dev/uinput` controller (XInput/DirectInput compatible) for the assigned slot. If the connection drops, all buttons, sticks and triggers are released at once. Keyboard and mouse are not sent.
-- Video is decoded by the client GPU (VA-API or NVDEC) and handed directly to the ProteWine renderer without going through JavaScript. **AMD FidelityFX FSR 1.x** (EASU + RCAS in Vulkan compute) upscales the picture to the screen resolution, is independent of the GPU vendor and accepts sharpness 0–100% and a target (auto by screen, 720p, 1080p, 1440p, 4K).
+- Video is decoded by the client GPU (VA-API or NVDEC) and handed directly to the ProteWine renderer without going through JavaScript. **AMD FidelityFX FSR 1.x** (EASU + RCAS in Vulkan compute) upscales the picture to the screen resolution, is independent of the GPU vendor and accepts sharpness 0–100% and a target (auto by screen, 720p, 1080p).
 - **Diagnostics** in both panels shows p50/p95 latency for capture, encode, transport, decode, FSR, render and input, plus RTT, jitter, packet loss, dropped frames and the current queue. Errors and session events are written to `data/logs/streaming.log`.
 
 ### System components
@@ -503,7 +554,7 @@ Streaming does not add media libraries to the distribution: they are loaded from
 - hardware codecs: VA-API (`libva2`) or the NVIDIA driver (`libnvidia-encode`, `libnvcuvid`);
 - upscaling: Vulkan for FSR.
 
-If a component is missing, the panel shows a clear reason and what to install instead of failing. For WAN play, STUN and TURN servers are taken from the `PROTEWINE_STUN` and `PROTEWINE_TURN` environment variables: the Host passes them to the Client in the session welcome, so it is enough to set them on the Host only (for example `PROTEWINE_STUN=stun:stun.cloudflare.com:3478 ./start`). Forwarding TCP/UDP on the router covers only the fixed signaling port (TCP 8555 by default) — media runs over ICE on ephemeral UDP ports, so behind NAT the Host needs STUN (or TURN for symmetric NAT) rather than port forwarding. When ICE cannot find a working candidate pair, the client panel reports `WebRTC ICE failed` with gathered candidate counts and the same `data/logs/streaming.log` lists every local and remote candidate.
+If a component is missing, the panel shows a clear reason and what to install instead of failing. Defaults are chosen to work on typical home networks: public STUN (`stun:stun.cloudflare.com:3478`) and a fixed local ICE port range `50000-50049` (UDP and TCP-passive candidates). See [Host: step-by-step](#host-step-by-step) for the router/firewall port table and all environment variable examples (`PROTEWINE_STUN`, `PROTEWINE_TURN`, `PROTEWINE_ICE_PORTS`). The Host panel shows the ICE port range, STUN server and signaling port, and `data/logs/streaming.log` lists every local and remote candidate, the ICE port range and NAT remapping warnings.
 
 ## Where your files are
 

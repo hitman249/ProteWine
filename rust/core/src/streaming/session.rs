@@ -60,20 +60,18 @@ fn now_ms() -> u64 {
 }
 
 /// Оценка доступной полосы по фактическому RTP-битрейту и потерям, без
-/// активного зондирования (не создаёт лишний трафик). При малых потерях
-/// считаем, что канал держит минимум 1.5x текущего потока; при потерях —
-/// пропорционально снижаем оценку, чтобы Quality Controller сразу урезал
-/// битрейт, не дожидаясь серии тяжёлых замеров.
+/// активного зондирования (не создаёт лишний трафик). Без потерь возвращаем
+/// 0 («полоса неизвестна»): фактический битрейт кодировщика может быть ниже
+/// настроенного на статичной картинке, и попытка оценить по нему ёмкость
+/// канала запускала самоусиливающееся снижение битрейта до «каши». При
+/// потерях оцениваем доступное как долю доставленного трафика — Quality
+/// Controller сразу урежет битрейт, не дожидаясь серии тяжёлых замеров.
 fn estimate_available_kbps(measured_kbps: u32, loss_percent: f32) -> u32 {
-    if measured_kbps == 0 {
+    let loss = loss_percent.clamp(0.0, 100.0);
+    if measured_kbps == 0 || loss < 1.0 {
         return 0;
     }
-    let loss = loss_percent.clamp(0.0, 100.0);
-    let factor = if loss < 1.0 {
-        1.5
-    } else {
-        ((1.0 - loss / 100.0).max(0.1)) * 0.8
-    };
+    let factor = (1.0 - loss / 100.0).max(0.1);
     ((measured_kbps as f32) * factor).round().clamp(0.0, 200_000.0) as u32
 }
 
@@ -347,7 +345,7 @@ impl Default for ClientStatus {
             width: 0,
             height: 0,
             profile: String::new(),
-            profile_id: 1,
+            profile_id: quality::DEFAULT_PROFILE_ID,
             profile_requested: String::new(),
             decoder: String::new(),
             decoder_available: false,
@@ -508,6 +506,10 @@ struct HostVideoPeer {
     packetizer: H264RtpPacketizer,
     webrtc: Arc<Mutex<WebRtcSession>>,
     active: bool,
+    /// Первый видеопакет клиенту уже отправлен и записан в лог.
+    first_rtp_logged: bool,
+    /// Клиент запросил ключевой кадр (PLI/потеря опоры/первый кадр).
+    keyframe_pending: bool,
 }
 
 fn send_host_command<T>(
@@ -733,6 +735,8 @@ struct IceCounters {
     local_relay: u32,
     local_other: u32,
     remote: u32,
+    /// Предупреждение о перезаписи порта NAT-ом уже записано в лог.
+    nat_remap_logged: bool,
 }
 
 impl IceCounters {
@@ -765,12 +769,40 @@ impl IceCounters {
         )
     }
 
+    /// Предупредить в лог, если NAT переписал локальный порт srflx-кандидата
+    /// (роутер не сохраняет порты источника, и проброс того же диапазона
+    /// для входящих соединений не сработает).
+    fn note_nat_remap(&mut self, side: &str, peer: &str, candidate: &str) {
+        if self.nat_remap_logged {
+            return;
+        }
+        let Some((mapped, local)) = webrtc::srflx_port_remap(candidate) else {
+            return;
+        };
+        if mapped == local {
+            return;
+        }
+        self.nat_remap_logged = true;
+        diagnostics::stream_log(
+            "webrtc",
+            &format!(
+                "{side}: NAT remapped local port {local} to {mapped} for {peer}: router does not preserve source ports; forward UDP/TCP {} on the router, or enable UPnP / set PROTEWINE_TURN on the Host",
+                webrtc::ice_port_range_label()
+            ),
+        );
+    }
+
     /// Текст ошибки ICE-провала с подсказкой, что проверить.
-    fn failure_hint(&self) -> &'static str {
+    fn failure_hint(&self) -> String {
+        let ports = webrtc::ice_port_range_label();
         if self.local_srflx == 0 && self.local_relay == 0 {
-            "no STUN/TURN candidates and no direct route: open UDP or set PROTEWINE_STUN / PROTEWINE_TURN on the Host"
+            format!(
+                "no STUN/TURN candidates and no direct route: open UDP or forward UDP {ports} to the Host, or set PROTEWINE_STUN / PROTEWINE_TURN on the Host"
+            )
         } else {
-            "candidates exist but no working pair: check UDP firewall / TURN reachability"
+            format!(
+                "candidates exist but no working pair: forward UDP/TCP {ports} to the Host, open UDP or use TURN"
+            )
         }
     }
 }
@@ -984,7 +1016,7 @@ impl HostRuntime {
                 profile: info
                     .profile
                     .map(profile_label_lower)
-                    .unwrap_or_else(|| "medium".to_string()),
+                    .unwrap_or_else(|| "1080p60".to_string()),
                 requested_at_ms: info.connected_at_ms,
             })
             .collect();
@@ -1049,20 +1081,13 @@ impl HostRuntime {
         status.diagnostics = diagnostics;
     }
 
+    /// ICE-серверы для своих peer'ов и для клиентов (Welcome.iceServers).
+    /// STUN по умолчанию — публичный (`PROTEWINE_STUN=off` выключает);
+    /// TURN подключается только явно (`PROTEWINE_TURN` или настройка Host).
     fn ice_servers(&self) -> Vec<IceServer> {
         let mut servers = Vec::new();
-        let stun = self
-            .config
-            .stun_server
-            .clone()
-            .or_else(|| std::env::var("PROTEWINE_STUN").ok())
-            .filter(|value| !value.trim().is_empty());
-        let turn = self
-            .config
-            .turn_server
-            .clone()
-            .or_else(|| std::env::var("PROTEWINE_TURN").ok())
-            .filter(|value| !value.trim().is_empty());
+        let stun = webrtc::resolve_stun_server(self.config.stun_server.clone());
+        let turn = webrtc::resolve_turn_server(self.config.turn_server.clone());
         if let Some(url) = stun {
             servers.push(IceServer {
                 urls: vec![url],
@@ -1198,7 +1223,7 @@ impl HostRuntime {
         if !ice_servers.is_empty() {
             webrtc_config.latency_ms = webrtc::DEFAULT_WAN_LATENCY_MS;
         }
-        let requested_profile = info.profile.unwrap_or(1);
+        let requested_profile = info.profile.unwrap_or(quality::DEFAULT_PROFILE_ID);
         let now = now_ms();
         let (native_width, native_height) = self.capture_dims.load();
         let qc = QualityController::new(
@@ -1579,6 +1604,7 @@ impl HostRuntime {
                                     candidate.trim()
                                 ),
                             );
+                            peer.ice.note_nat_remap("host", &client_id, &candidate);
                         }
                         let _ = self.signaling.send_to(
                             &client_id,
@@ -1780,6 +1806,10 @@ impl HostRuntime {
                     peer.desired_bitrate_kbps = normalized_bitrate
                         .unwrap_or(quality::profile_by_id(profile_id).default_bitrate_kbps);
                 }
+                // Сразу пересчитываем общий бюджет: иначе старый лимит от
+                // предыдущего профиля мог урезать только что выбранный
+                // (720p30 1800 kbps → 1080p30 оставался 1800 kbps).
+                self.rebalance_host_budget(now_us(), true);
                 self.refresh_peer_key(client_id);
                 self.broadcast_quality(client_id);
             }
@@ -2083,36 +2113,45 @@ impl HostRuntime {
                 }
             }
         }
-        if let Some(max_upload) = self.config.max_upload_kbps.filter(|value| *value > 0) {
-            if now_us.saturating_sub(self.last_budget_us) >= 500_000 {
-                self.last_budget_us = now_us;
-                let mut requested = Vec::new();
-                let mut ids = Vec::new();
-                for (id, peer) in &self.active {
-                    ids.push(id.clone());
-                    // Учитываем и текущий адаптивный битрейт, иначе суммарный
-                    // исходящий поток мог бы превысить бюджет Host.
-                    requested.push(peer.desired_bitrate_kbps.max(peer.quality.bitrate_kbps()));
-                }
-                if !requested.is_empty() {
-                    let caps = quality::allocate_host_budget(&requested, max_upload);
-                    let mut changed_ids = Vec::new();
-                    for (id, cap) in ids.iter().zip(caps) {
-                        let Some(peer) = self.active.get_mut(id) else {
-                            continue;
-                        };
-                        let before = peer.quality.bitrate_kbps();
-                        peer.quality.set_budget_limit(cap);
-                        if peer.quality.bitrate_kbps() != before {
-                            changed_ids.push(id.clone());
-                        }
-                    }
-                    for id in changed_ids {
-                        self.refresh_peer_key(&id);
-                        self.broadcast_quality(&id);
-                    }
-                }
+        self.rebalance_host_budget(now_us, false);
+    }
+
+    /// Пересчитать лимиты исходящего канала Host между клиентами.
+    /// `force` игнорирует 500-мс троттлинг (например, после смены профиля).
+    fn rebalance_host_budget(&mut self, now_us: u64, force: bool) {
+        let Some(max_upload) = self.config.max_upload_kbps.filter(|value| *value > 0) else {
+            return;
+        };
+        if !force && now_us.saturating_sub(self.last_budget_us) < 500_000 {
+            return;
+        }
+        self.last_budget_us = now_us;
+        let mut requested = Vec::new();
+        let mut ids = Vec::new();
+        for (id, peer) in &self.active {
+            ids.push(id.clone());
+            // Учитываем и текущий адаптивный битрейт, иначе суммарный
+            // исходящий поток мог бы превысить бюджет Host.
+            requested.push(peer.desired_bitrate_kbps.max(peer.quality.bitrate_kbps()));
+        }
+        if requested.is_empty() {
+            return;
+        }
+        let caps = quality::allocate_host_budget(&requested, max_upload);
+        let mut changed_ids = Vec::new();
+        for (id, cap) in ids.iter().zip(caps) {
+            let Some(peer) = self.active.get_mut(id) else {
+                continue;
+            };
+            let before = peer.quality.bitrate_kbps();
+            peer.quality.set_budget_limit(cap);
+            if peer.quality.bitrate_kbps() != before {
+                changed_ids.push(id.clone());
             }
+        }
+        for id in changed_ids {
+            self.refresh_peer_key(&id);
+            self.broadcast_quality(&id);
         }
     }
 }
@@ -2161,14 +2200,37 @@ fn report_throttled_video_error(
     }
 }
 
+/// Пейсинг видеопотоков Host: дедлайн следующего кадра и поколение
+/// захваченного кадра, уже закодированное для каждого потока.
+#[derive(Default)]
+struct HostStreamPacing {
+    next_encode_us: HashMap<StreamKey, u64>,
+    last_encoded_generation: HashMap<StreamKey, u64>,
+}
+
+impl HostStreamPacing {
+    fn forget(&mut self, key: &StreamKey) {
+        self.next_encode_us.remove(key);
+        self.last_encoded_generation.remove(key);
+    }
+
+    /// Отметить попытку кодирования кадра для потока. Дедлайн двигается даже
+    /// при ошибке, иначе таймерный цикл будет повторять неудачную попытку
+    /// каждую 1 мс вместо следующего интервала потока.
+    fn mark_attempt(&mut self, key: StreamKey, next_deadline_us: u64, frame_generation: u64) {
+        self.next_encode_us.insert(key, next_deadline_us);
+        self.last_encoded_generation.insert(key, frame_generation);
+    }
+}
+
 fn release_peer_lease(
     peer: &mut HostVideoPeer,
     pool: &mut EncoderPool,
-    last_encode_frame_us: &mut HashMap<StreamKey, u64>,
+    pacing: &mut HostStreamPacing,
 ) {
     if let Some(key) = peer.leased_key.take() {
         pool.release(key);
-        last_encode_frame_us.remove(&key);
+        pacing.forget(&key);
     }
 }
 
@@ -2176,7 +2238,7 @@ fn ensure_peer_lease(
     client_id: &str,
     peer: &mut HostVideoPeer,
     pool: &mut EncoderPool,
-    last_encode_frame_us: &mut HashMap<StreamKey, u64>,
+    pacing: &mut HostStreamPacing,
     feedback: &Sender<HostVideoFeedback>,
 ) {
     if !peer.active {
@@ -2195,10 +2257,11 @@ fn ensure_peer_lease(
         Ok(actual_key) => {
             if let Some(old_key) = previous {
                 if old_key != actual_key {
-                    last_encode_frame_us.remove(&old_key);
+                    pacing.forget(&old_key);
                 }
             }
             peer.leased_key = Some(actual_key);
+            peer.keyframe_pending = true;
             pool.request_keyframe(actual_key);
         }
         Err(message) => report_video_error(feedback, Some(client_id.to_string()), message),
@@ -2209,7 +2272,7 @@ fn handle_video_command(
     command: HostVideoCommand,
     peers: &mut HashMap<String, HostVideoPeer>,
     pool: &mut EncoderPool,
-    last_encode_frame_us: &mut HashMap<StreamKey, u64>,
+    pacing: &mut HostStreamPacing,
     feedback: &Sender<HostVideoFeedback>,
 ) {
     match command {
@@ -2227,6 +2290,8 @@ fn handle_video_command(
                     packetizer: H264RtpPacketizer::new(video_ssrc),
                     webrtc,
                     active: false,
+                    first_rtp_logged: false,
+                    keyframe_pending: false,
                 },
             );
         }
@@ -2238,7 +2303,7 @@ fn handle_video_command(
                 return;
             }
             peer.requested_key = key;
-            ensure_peer_lease(&client_id, peer, pool, last_encode_frame_us, feedback);
+            ensure_peer_lease(&client_id, peer, pool, pacing, feedback);
         }
         HostVideoCommand::SetPeerActive { client_id, active } => {
             let Some(peer) = peers.get_mut(&client_id) else {
@@ -2246,9 +2311,9 @@ fn handle_video_command(
             };
             peer.active = active;
             if active {
-                ensure_peer_lease(&client_id, peer, pool, last_encode_frame_us, feedback);
+                ensure_peer_lease(&client_id, peer, pool, pacing, feedback);
             } else {
-                release_peer_lease(peer, pool, last_encode_frame_us);
+                release_peer_lease(peer, pool, pacing);
             }
         }
         HostVideoCommand::RemovePeer { client_id } => {
@@ -2256,14 +2321,15 @@ fn handle_video_command(
                 return;
             };
             peer.active = false;
-            release_peer_lease(&mut peer, pool, last_encode_frame_us);
+            release_peer_lease(&mut peer, pool, pacing);
         }
         HostVideoCommand::RequestKeyframe { client_id } => {
-            let Some(peer) = peers.get(&client_id) else {
+            let Some(peer) = peers.get_mut(&client_id) else {
                 return;
             };
             if peer.active {
                 if let Some(key) = peer.leased_key {
+                    peer.keyframe_pending = true;
                     pool.request_keyframe(key);
                 }
             }
@@ -2275,33 +2341,16 @@ fn drain_video_commands(
     commands: &Receiver<HostVideoCommand>,
     peers: &mut HashMap<String, HostVideoPeer>,
     pool: &mut EncoderPool,
-    last_encode_frame_us: &mut HashMap<StreamKey, u64>,
+    pacing: &mut HostStreamPacing,
     feedback: &Sender<HostVideoFeedback>,
 ) {
     loop {
         match commands.try_recv() {
             Ok(command) => {
-                handle_video_command(command, peers, pool, last_encode_frame_us, feedback);
+                handle_video_command(command, peers, pool, pacing, feedback);
             }
             Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
         }
-    }
-}
-
-fn next_capture_frame(
-    latest: &Arc<LatestSignal<CapturedFrame>>,
-    last_generation: &mut u64,
-) -> Option<CapturedFrame> {
-    if let Some((generation, frame)) = latest.take_newer(*last_generation) {
-        *last_generation = generation;
-        return Some(frame);
-    }
-    match latest.wait_newer(*last_generation, Duration::from_millis(2)) {
-        Some((generation, frame)) => {
-            *last_generation = generation;
-            Some(frame)
-        }
-        None => None,
     }
 }
 
@@ -2335,20 +2384,34 @@ fn deliver_encoded_frame(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record_drop();
+            peer.keyframe_pending = true;
             dropped_stream = true;
             continue;
         }
         let packets = peer.packetizer.packetize(&encoded.data, rtp_timestamp);
         let started = now_us();
         let mut push_failed = false;
-        for packet in packets {
-            if guard.push_rtp(MEDIA_VIDEO, &packet).is_err() {
+        for packet in packets.iter() {
+            if guard.push_rtp(MEDIA_VIDEO, packet).is_err() {
                 push_failed = true;
                 break;
             }
         }
         drop(guard);
+        if !peer.first_rtp_logged && !push_failed && !packets.is_empty() {
+            peer.first_rtp_logged = true;
+            diagnostics::stream_log(
+                "host",
+                &format!(
+                    "first video RTP to {client_id}: {} packets, {} bytes (keyframe={})",
+                    packets.len(),
+                    encoded.data.len(),
+                    encoded.keyframe
+                ),
+            );
+        }
         if push_failed {
+            peer.keyframe_pending = true;
             dropped_stream = true;
         }
         let elapsed = now_us().saturating_sub(started);
@@ -2360,29 +2423,63 @@ fn deliver_encoded_frame(
     dropped_stream
 }
 
+/// Сформировать `queueFrames` для телеметрии Host: одиночное переполнение
+/// очереди удерживаем несколько 500-мс замеров, чтобы серия из 3 замеров
+/// гарантированно дошла до контроллера качества.
+fn overload_queue_report(queue_frames: u32, new_overflow: bool, hold: &mut u32) -> u32 {
+    if new_overflow {
+        *hold = 4;
+    } else {
+        *hold = hold.saturating_sub(1);
+    }
+    if *hold > 0 {
+        queue_frames.max(VIDEO_QUEUE_MAX_FRAMES as u32)
+    } else {
+        queue_frames
+    }
+}
+
+/// Следующий дедлайн кодирования кадра потока с заданным FPS.
+/// Держим именно расписание (`deadline += interval`), а не интервал от
+/// фактического старта прошлого кадра: при захвате ~50 FPS (кадры через
+/// 20 мс) порог «прошло >= 28 мс» давал 25 FPS (кадры через 40 мс), а
+/// расписание чередует 20/40 мс и в среднем даёт ровно 30 FPS. Если
+/// просрочили больше чем на интервал (загрузка/пауза), не копим долг и не
+/// выдаём пачку кадров — начинаем отсчёт от текущего момента.
+fn next_encode_deadline(previous_deadline_us: u64, now_us: u64, fps: u32) -> Option<u64> {
+    let interval_us = (1_000_000u64 / u64::from(fps.max(1))).max(1);
+    if previous_deadline_us == 0 {
+        return Some(now_us.saturating_add(interval_us));
+    }
+    if now_us < previous_deadline_us {
+        return None;
+    }
+    let scheduled = if now_us.saturating_sub(previous_deadline_us) > interval_us {
+        now_us
+    } else {
+        previous_deadline_us
+    };
+    Some(scheduled.saturating_add(interval_us))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process_host_frame(
     peers: &mut HashMap<String, HostVideoPeer>,
     pool: &mut EncoderPool,
     diagnostics: &Arc<Mutex<DiagnosticsCollector>>,
     feedback: &Sender<HostVideoFeedback>,
-    last_encode_frame_us: &mut HashMap<StreamKey, u64>,
+    pacing: &mut HostStreamPacing,
     last_error_feedback_us: &mut u64,
-    frame: CapturedFrame,
-) {
-    let (format, stride, data): (capture::PixelFormat, usize, &[u8]) = match &frame.buffer {
+    frame_generation: u64,
+    frame: &CapturedFrame,
+) -> (usize, usize) {
+    let source: Option<(capture::PixelFormat, usize, &[u8])> = match &frame.buffer {
         FrameBuffer::Cpu {
             format,
             stride,
             data,
-        } => (*format, *stride, data.as_slice()),
-        FrameBuffer::Dmabuf(_) => {
-            diagnostics
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .record_drop();
-            return;
-        }
+        } => Some((*format, *stride, data.as_slice())),
+        FrameBuffer::Dmabuf(_) => None,
     };
     let groups = {
         let entries: Vec<(&str, bool, Option<StreamKey>)> = peers
@@ -2392,23 +2489,47 @@ fn process_host_frame(
         active_stream_groups(&entries)
     };
     if groups.is_empty() {
-        return;
+        return (0, 0);
     }
-    let rtp_timestamp = ((frame.timestamp_us as u128 * 90_000 / 1_000_000) & 0xffff_ffff) as u32;
-    let capture_delay_us = now_us().saturating_sub(frame.timestamp_us);
+    let mut encoded_groups: usize = 0;
+    let mut replay_groups: usize = 0;
+    let now = now_us();
+    // Время отправки/презентации кадра, а не время захвата: иначе при
+    // равномерном 30 FPS из ~50 FPS захвата RTP-метки шли бы с шагом
+    // 20/40 мс и картинка дёргалась при формально верных 30 FPS.
+    let emit_timestamp_us = now;
+    let rtp_timestamp = ((emit_timestamp_us as u128 * 90_000 / 1_000_000) & 0xffff_ffff) as u32;
+    let capture_delay_us = now.saturating_sub(frame.timestamp_us);
     for (key, client_ids) in groups {
+        let pending_keyframe = client_ids
+            .iter()
+            .any(|id| peers.get(id).is_some_and(|peer| peer.keyframe_pending));
+        let was_encoded_generation =
+            pacing.last_encoded_generation.get(&key).copied() == Some(frame_generation);
+        // Пейсинг по монотонным часам, а не по timestamp кадра: иначе
+        // повторная отправка IDR из статичного кадра не проходит проверку.
+        // Тот же захваченный кадр не кодируем повторно, кроме явного запроса
+        // свежего IDR (клиент потерял опорный кадр / перегрузка).
+        let Some(next_deadline) =
+            host_stream_frame_due(pacing, &key, frame_generation, pending_keyframe, now)
+        else {
+            continue;
+        };
         // Никогда не апскейлим: если запрошенное разрешение выше реального
         // кадра (игра запущена в низком разрешении), кадр не кодируется, пока
         // HostRuntime не пересчитает ключ по фактическому native-размеру.
         if key.width > frame.width || key.height > frame.height {
+            pacing.mark_attempt(key, next_deadline, frame_generation);
             continue;
         }
-        let interval_us = 1_000_000u64 / u64::from(key.fps.max(1));
-        let last_us = last_encode_frame_us.get(&key).copied().unwrap_or(0);
-        let due = last_us == 0 || frame.timestamp_us.saturating_sub(last_us) >= interval_us;
-        if !due {
+        let Some((format, stride, data)) = source else {
+            pacing.mark_attempt(key, next_deadline, frame_generation);
+            diagnostics
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .record_drop();
             continue;
-        }
+        };
         let nv12 = match capture::bgra_to_nv12_scaled(
             data,
             frame.width,
@@ -2420,6 +2541,7 @@ fn process_host_frame(
         ) {
             Ok(nv12) => nv12,
             Err(message) => {
+                pacing.mark_attempt(key, next_deadline, frame_generation);
                 diagnostics
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2433,9 +2555,27 @@ fn process_host_frame(
                 continue;
             }
         };
-        let encoded = match pool.encode(key, &nv12, frame.timestamp_us) {
+        static HOST_FIRST_CAPTURE: std::sync::Once = std::sync::Once::new();
+        HOST_FIRST_CAPTURE.call_once(|| {
+            let stats = nv12_plane_stats(
+                &nv12,
+                key.width,
+                key.height,
+                key.width as usize,
+                (key.width as usize) * (key.height as usize),
+            );
+            diagnostics::stream_log(
+                "host",
+                &format!(
+                    "first capture NV12 stats: {stats} (w={}, h={}, src={}x{} stride={stride} format={format:?})",
+                    key.width, key.height, frame.width, frame.height
+                ),
+            );
+        });
+        let encoded = match pool.encode(key, &nv12, emit_timestamp_us) {
             Ok(encoded) => encoded,
             Err(message) => {
+                pacing.mark_attempt(key, next_deadline, frame_generation);
                 diagnostics
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2449,7 +2589,35 @@ fn process_host_frame(
                 continue;
             }
         };
-        last_encode_frame_us.insert(key, frame.timestamp_us);
+        if encoded.keyframe {
+            static HOST_FIRST_KEYFRAME: std::sync::Once = std::sync::Once::new();
+            HOST_FIRST_KEYFRAME.call_once(|| match diagnostics::dump_binary(
+                "host_first_keyframe.h264",
+                &encoded.data,
+            ) {
+                Ok(path) => diagnostics::stream_log(
+                    "host",
+                    &format!(
+                        "dumped first keyframe ({} bytes) to {}",
+                        encoded.data.len(),
+                        path.display()
+                    ),
+                ),
+                Err(error) => diagnostics::stream_error("host", &error),
+            });
+        }
+        encoded_groups += 1;
+        if pending_keyframe && was_encoded_generation && encoded.keyframe {
+            replay_groups += 1;
+        }
+        pacing.mark_attempt(key, next_deadline, frame_generation);
+        if encoded.keyframe {
+            for client_id in &client_ids {
+                if let Some(peer) = peers.get_mut(client_id) {
+                    peer.keyframe_pending = false;
+                }
+            }
+        }
         {
             let mut collector = diagnostics
                 .lock()
@@ -2463,6 +2631,61 @@ fn process_host_frame(
             pool.request_keyframe(key);
         }
     }
+    (encoded_groups, replay_groups)
+}
+
+fn has_pending_keyframe(peers: &HashMap<String, HostVideoPeer>) -> bool {
+    peers
+        .values()
+        .any(|peer| peer.active && peer.leased_key.is_some() && peer.keyframe_pending)
+}
+
+/// Решение о кодировании кадра для конкретного потока: возвращает дедлайн
+/// следующего кадра, если пора кодировать, и None, если дедлайн ещё не наступил
+/// или это поколение захвата уже закодировано и IDR не запрошен.
+fn host_stream_frame_due(
+    pacing: &HostStreamPacing,
+    key: &StreamKey,
+    frame_generation: u64,
+    pending_keyframe: bool,
+    now: u64,
+) -> Option<u64> {
+    let previous_deadline = pacing.next_encode_us.get(key).copied().unwrap_or(0);
+    let next_deadline = next_encode_deadline(previous_deadline, now, key.fps)?;
+    if !pending_keyframe
+        && pacing.last_encoded_generation.get(key).copied() == Some(frame_generation)
+    {
+        return None;
+    }
+    Some(next_deadline)
+}
+
+/// Есть ли поток, которому пора кодировать кадр: дедлайн наступил, и либо
+/// пришло новое поколение захвата, либо клиент запросил свежий IDR.
+fn host_encode_needed(
+    peers: &HashMap<String, HostVideoPeer>,
+    pacing: &HostStreamPacing,
+    frame_generation: u64,
+    now: u64,
+) -> bool {
+    for peer in peers.values() {
+        if !peer.active {
+            continue;
+        }
+        let Some(key) = peer.leased_key else {
+            continue;
+        };
+        let deadline = pacing.next_encode_us.get(&key).copied().unwrap_or(0);
+        if deadline != 0 && now < deadline {
+            continue;
+        }
+        let fresh =
+            pacing.last_encoded_generation.get(&key).copied() != Some(frame_generation);
+        if fresh || peer.keyframe_pending {
+            return true;
+        }
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2476,14 +2699,19 @@ fn host_video_loop(
 ) {
     let mut peers: HashMap<String, HostVideoPeer> = HashMap::new();
     let mut last_generation = latest.current_generation();
-    let mut last_encode_frame_us: HashMap<StreamKey, u64> = HashMap::new();
+    let mut pacing = HostStreamPacing::default();
     let mut last_error_feedback_us = 0u64;
+    let mut last_frame: Option<(u64, CapturedFrame)> = None;
+    let mut captured_frames = 0u64;
+    let mut encoded_groups = 0u64;
+    let mut replay_frames = 0u64;
+    let mut last_flow_log_us = now_us();
     while !stop.load(Ordering::Acquire) {
         drain_video_commands(
             &commands,
             &mut peers,
             &mut pool,
-            &mut last_encode_frame_us,
+            &mut pacing,
             &feedback,
         );
         if !has_active_stream(&peers) {
@@ -2491,32 +2719,73 @@ fn host_video_loop(
             std::thread::sleep(Duration::from_millis(2));
             continue;
         }
-        let Some(frame) = next_capture_frame(&latest, &mut last_generation) else {
-            continue;
+        let now = now_us();
+        if now.saturating_sub(last_flow_log_us) >= 2_000_000 {
+            last_flow_log_us = now;
+            diagnostics::stream_log(
+                "host",
+                &format!(
+                    "video flow: captured={captured_frames}, encoded_groups={encoded_groups}, replay_frames={replay_frames}, pending_keyframe={}",
+                    has_pending_keyframe(&peers)
+                ),
+            );
+        }
+        let got_new = if let Some((generation, frame)) =
+            latest.take_newer(last_generation)
+        {
+            last_generation = generation;
+            captured_frames += 1;
+            last_frame = Some((generation, frame));
+            true
+        } else {
+            false
         };
-        process_host_frame(
-            &mut peers,
-            &mut pool,
-            &diagnostics,
-            &feedback,
-            &mut last_encode_frame_us,
-            &mut last_error_feedback_us,
-            frame,
-        );
+        // Кодируем по дедлайну, даже если новый захваченный кадр ещё не
+        // пришёл: так 30 FPS на ~50 FPS захвате получается равномерным
+        // (33.3 мс), а не рваным 20/40 мс. Цикл просыпается каждую 1 мс,
+        // поэтому дедлайн выдерживается с точностью ~1 мс.
+        if let Some((generation, frame)) = last_frame.as_ref() {
+            if host_encode_needed(&peers, &pacing, *generation, now_us()) {
+                let (groups, replays) = process_host_frame(
+                    &mut peers,
+                    &mut pool,
+                    &diagnostics,
+                    &feedback,
+                    &mut pacing,
+                    &mut last_error_feedback_us,
+                    *generation,
+                    frame,
+                );
+                encoded_groups += groups as u64;
+                replay_frames += replays as u64;
+            }
+        }
+        if !got_new {
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
     for (_, mut peer) in peers.drain() {
         peer.active = false;
-        release_peer_lease(&mut peer, &mut pool, &mut last_encode_frame_us);
+        release_peer_lease(&mut peer, &mut pool, &mut pacing);
     }
 }
 
 /* ───────────────────────── Client: очередь кадров/звука и потоки ───────────────────────── */
 
+/// Сколько кадров можно накопить в очереди декодера, прежде чем признать,
+/// что клиент не успевает за потоком. Запас покрывает разовый провал на
+/// первой инициализации шейдеров/VA-API (десятки мс), чтобы не сбрасывать
+/// цепочку опорных кадров из-за одного медленного кадра.
+const VIDEO_QUEUE_MAX_FRAMES: usize = 8;
+
 struct VideoQueueState {
     frames: VecDeque<DepacketizedVideo>,
     dropped: u64,
+    overflows: u64,
     need_keyframe: bool,
     waiting_keyframe: bool,
+    /// Троттлинг лога переполнения очереди.
+    last_overflow_log_us: u64,
 }
 
 struct VideoQueue {
@@ -2530,8 +2799,10 @@ impl VideoQueue {
             state: Mutex::new(VideoQueueState {
                 frames: VecDeque::new(),
                 dropped: 0,
+                overflows: 0,
                 need_keyframe: true,
-                waiting_keyframe: false,
+                waiting_keyframe: true,
+                last_overflow_log_us: 0,
             }),
             cond: Condvar::new(),
         }
@@ -2542,12 +2813,47 @@ impl VideoQueue {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.frames.len() >= 2 {
+        if frame.keyframe {
+            // IDR самодостаточен: всё, что накопилось до него, декодировать
+            // уже незачем; декодер сбросит состояние на этом кадре. Ждать
+            // ключевой кадр больше не нужно и запрашивать его тоже: иначе
+            // клиент шлёт RequestKeyframe на каждый полученный IDR и Host
+            // бесконечно перекодирует поток в ключевые кадры, съедая битрейт.
             let dropped = state.frames.len() as u64;
             state.dropped = state.dropped.saturating_add(dropped);
             state.frames.clear();
+            state.waiting_keyframe = false;
+            state.need_keyframe = false;
+            state.frames.push_back(frame);
+            self.cond.notify_one();
+            return;
+        }
+        if state.waiting_keyframe {
+            // P-кадр без опорного: декодировать его нельзя, в очередь не кладём.
+            state.dropped = state.dropped.saturating_add(1);
+            return;
+        }
+        if state.frames.len() >= VIDEO_QUEUE_MAX_FRAMES {
+            // Декодер устойчиво медленнее потока: сбрасываем очередь и
+            // запрашиваем ключевой кадр. Входящий P-кадр тоже отбрасываем —
+            // после потери опорной цепочки он невалиден.
+            let dropped_frames = state.frames.len() as u64;
+            state.dropped = state.dropped.saturating_add(dropped_frames + 1);
+            state.overflows = state.overflows.saturating_add(1);
+            state.frames.clear();
             state.waiting_keyframe = true;
             state.need_keyframe = true;
+            let now = now_us();
+            if now.saturating_sub(state.last_overflow_log_us) >= 1_000_000 {
+                state.last_overflow_log_us = now;
+                diagnostics::stream_log(
+                    "client",
+                    &format!(
+                        "video queue overflow: dropped {dropped_frames} buffered frames, waiting for keyframe (decoder is slower than the stream)"
+                    ),
+                );
+            }
+            return;
         }
         state.frames.push_back(frame);
         self.cond.notify_one();
@@ -2617,6 +2923,13 @@ impl VideoQueue {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .frames
             .len() as u32
+    }
+
+    fn overflow_count(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .overflows
     }
 
     fn dropped_count(&self) -> u64 {
@@ -2752,7 +3065,7 @@ impl ClientSession {
         let profile_raw = config
             .profile
             .clone()
-            .unwrap_or_else(|| "medium".to_string());
+            .unwrap_or_else(|| "1080p60".to_string());
         let profile_id = quality::parse_profile_id(&profile_raw)
             .ok_or_else(|| format!("unknown quality profile: {profile_raw}"))?;
         let profile_name = profile_label_lower(profile_id);
@@ -3052,6 +3365,146 @@ impl Drop for ClientSession {
     }
 }
 
+/// Краткая статистика яркости/цветности NV12 (декодированного кадра или
+/// кадра захвата) — чтобы по логу отличить серый кадр из захвата/декодера
+/// от порчи после конвертации в BGRA.
+fn nv12_plane_stats(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+    chroma_offset: usize,
+) -> String {
+    let width = width as usize;
+    let height = height as usize;
+    let uv_start = chroma_offset;
+    let uv_rows = height.div_ceil(2);
+    let y_end = stride.saturating_mul(height);
+    let uv_end = uv_start.saturating_add(stride.saturating_mul(uv_rows));
+    let need = y_end.max(uv_end);
+    if width == 0 || height == 0 || stride < width || data.len() < need {
+        return format!(
+            "nv12 invalid (w={width} h={height} stride={stride} chroma_offset={uv_start} len={} need={need})",
+            data.len()
+        );
+    }
+    let step_x = (width / 32).max(1);
+    let step_y = (height / 18).max(1);
+    let mut min_y = 255u32;
+    let mut max_y = 0u32;
+    let mut sum_y = 0u64;
+    let mut count_y = 0u64;
+    let mut cells = [[0u64; 4]; 4];
+    let mut cell_counts = [[0u64; 4]; 4];
+    for y in (0..height).step_by(step_y) {
+        let row = y * stride;
+        let cy = (y * 4 / height).min(3);
+        for x in (0..width).step_by(step_x) {
+            let value = u32::from(data[row + x]);
+            min_y = min_y.min(value);
+            max_y = max_y.max(value);
+            sum_y += u64::from(value);
+            count_y += 1;
+            let cx = (x * 4 / width).min(3);
+            cells[cy][cx] += u64::from(value);
+            cell_counts[cy][cx] += 1;
+        }
+    }
+    let uv_w = (width / 2).max(1);
+    let uv_step_x = (uv_w / 16).max(1);
+    let uv_step_y = (uv_rows / 9).max(1);
+    let mut sum_u = 0u64;
+    let mut sum_v = 0u64;
+    let mut count_uv = 0u64;
+    for y in (0..uv_rows).step_by(uv_step_y) {
+        let row = uv_start + y * stride;
+        for x in (0..uv_w).step_by(uv_step_x) {
+            let offset = row + x * 2;
+            if offset + 1 < data.len() {
+                sum_u += u64::from(data[offset]);
+                sum_v += u64::from(data[offset + 1]);
+                count_uv += 1;
+            }
+        }
+    }
+    let mut grid = String::with_capacity(64);
+    for (cy, row) in cells.iter().enumerate() {
+        for (cx, value) in row.iter().enumerate() {
+            let mean = *value as f64 / cell_counts[cy][cx].max(1) as f64;
+            grid.push_str(&format!("{mean:.0} "));
+        }
+        grid.push('|');
+    }
+    format!(
+        "Y[min={min_y} max={max_y} mean={:.1}] U[mean={:.1}] V[mean={:.1}] grid4x4={}",
+        sum_y as f64 / count_y.max(1) as f64,
+        sum_u as f64 / count_uv.max(1) as f64,
+        sum_v as f64 / count_uv.max(1) as f64,
+        grid
+    )
+}
+
+fn nv12_sample_stats(frame: &crate::streaming::decoder::DecodedFrame) -> String {
+    nv12_plane_stats(
+        &frame.data,
+        frame.width,
+        frame.height,
+        frame.stride as usize,
+        frame.chroma_offset as usize,
+    )
+}
+
+/// Краткая статистика готового BGRA-кадра (в порядке байт B,G,R,A).
+fn bgra_sample_stats(data: &[u8], width: u32, height: u32) -> String {
+    let w = width as usize;
+    let h = height as usize;
+    let expected = w.saturating_mul(h).saturating_mul(4);
+    if w == 0 || h == 0 || data.len() < expected {
+        return format!("bgra invalid (w={w} h={h} len={} expected={expected})", data.len());
+    }
+    let step_x = (w / 32).max(1);
+    let step_y = (h / 18).max(1);
+    let mut sums = [0u64; 4];
+    let mut count = 0u64;
+    let mut cells = [[0u64; 4]; 4];
+    let mut cell_counts = [[0u64; 4]; 4];
+    for y in (0..h).step_by(step_y) {
+        let cy = (y * 4 / h).min(3);
+        for x in (0..w).step_by(step_x) {
+            let offset = (y * w + x) * 4;
+            let b = u64::from(data[offset]);
+            let g = u64::from(data[offset + 1]);
+            let r = u64::from(data[offset + 2]);
+            let a = u64::from(data[offset + 3]);
+            sums[0] += b;
+            sums[1] += g;
+            sums[2] += r;
+            sums[3] += a;
+            count += 1;
+            let cx = (x * 4 / w).min(3);
+            cells[cy][cx] += (b + g + r) / 3;
+            cell_counts[cy][cx] += 1;
+        }
+    }
+    let mut grid = String::with_capacity(64);
+    for (cy, row) in cells.iter().enumerate() {
+        for (cx, value) in row.iter().enumerate() {
+            let mean = *value as f64 / cell_counts[cy][cx].max(1) as f64;
+            grid.push_str(&format!("{mean:.0} "));
+        }
+        grid.push('|');
+    }
+    let n = count.max(1) as f64;
+    format!(
+        "BGRA[b={:.1} g={:.1} r={:.1} a={:.1}] grid4x4={}",
+        sums[0] as f64 / n,
+        sums[1] as f64 / n,
+        sums[2] as f64 / n,
+        sums[3] as f64 / n,
+        grid
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn client_video_loop(
     mut decoder: VideoDecoder,
@@ -3073,15 +3526,99 @@ fn client_video_loop(
     }
     let mut waiting_keyframe = true;
     let mut fsr_failures = 0u32;
+    let mut first_frame_logged = false;
+    let mut first_skip_logged = false;
+    let mut first_decoded_logged = false;
+    let mut first_presented_logged = false;
+    let mut first_no_output_logged = false;
+    let mut unpresented_logged_us = 0u64;
+    let mut last_skip_log_us = 0u64;
+    let mut last_summary_us = now_us();
+    let mut last_decode_us: u64;
+    let mut last_fsr_us: u64;
+    let mut last_render_us: u64;
+    let mut decoded_frames = 0u64;
+    let mut presented_frames = 0u64;
+    let mut skipped_frames = 0u64;
+    let mut first_nv12_logged = false;
+    let mut first_bgra_logged = false;
+    let mut last_frame_us = now_us();
+    let mut last_nv12_stats = String::new();
+    let mut last_bgra_stats = String::new();
     while !stop.load(Ordering::Acquire) {
         let Some(video) = queue.pop_timeout(Duration::from_millis(50)) else {
+            let now = now_us();
+            if now.saturating_sub(last_summary_us) >= 2_000_000
+                && (decoded_frames > 0 || skipped_frames > 0)
+            {
+                last_summary_us = now;
+                diagnostics::stream_log(
+                    "client",
+                    &format!(
+                        "video idle: no frames for {} ms; decoded={}, presented={}, skipped={}, queue={}, displayed_total={}, last {}; last {}",
+                        now.saturating_sub(last_frame_us) / 1000,
+                        decoded_frames,
+                        presented_frames,
+                        skipped_frames,
+                        queue.pending_len(),
+                        shared.displayed.load(Ordering::Relaxed),
+                        if last_nv12_stats.is_empty() { "n/a" } else { last_nv12_stats.as_str() },
+                        if last_bgra_stats.is_empty() { "n/a" } else { last_bgra_stats.as_str() }
+                    ),
+                );
+            }
             continue;
         };
+        last_frame_us = now_us();
+        if !first_frame_logged {
+            first_frame_logged = true;
+            diagnostics::stream_log(
+                "client",
+                &format!(
+                    "first video frame assembled ({} bytes, keyframe={})",
+                    video.annexb.len(),
+                    video.keyframe
+                ),
+            );
+        }
+        if video.keyframe {
+            static CLIENT_FIRST_FRAME_DUMP: std::sync::Once = std::sync::Once::new();
+            CLIENT_FIRST_FRAME_DUMP.call_once(|| match diagnostics::dump_binary(
+                "client_first_frame.h264",
+                &video.annexb,
+            ) {
+                Ok(path) => diagnostics::stream_log(
+                    "client",
+                    &format!(
+                        "dumped first received frame ({} bytes) to {}",
+                        video.annexb.len(),
+                        path.display()
+                    ),
+                ),
+                Err(error) => diagnostics::stream_error("client", &error),
+            });
+        }
         // Переполнение очереди выставляет waiting_keyframe в самой очереди;
         // локальный флаг декодера должен учитывать его, иначе P-кадр попадёт
         // в декодер без опорного кадра.
         if waiting_keyframe || queue.is_waiting_keyframe() {
             if !video.keyframe {
+                skipped_frames += 1;
+                let now = now_us();
+                if !first_skip_logged || now.saturating_sub(last_skip_log_us) >= 2_000_000 {
+                    first_skip_logged = true;
+                    last_skip_log_us = now;
+                    diagnostics::stream_log(
+                        "client",
+                        &format!(
+                            "waiting for keyframe: skipping P-frame ({} bytes; skipped={}, local_wait={}, queue_wait={})",
+                            video.annexb.len(),
+                            skipped_frames,
+                            waiting_keyframe,
+                            queue.is_waiting_keyframe()
+                        ),
+                    );
+                }
                 queue.mark_need_keyframe();
                 queue.set_waiting_keyframe(true);
                 waiting_keyframe = true;
@@ -3095,6 +3632,17 @@ fn client_video_loop(
         let decoded = match decoder.decode(&video.annexb, now_us()) {
             Ok(Some(frame)) => frame,
             Ok(None) => {
+                if !first_no_output_logged {
+                    first_no_output_logged = true;
+                    diagnostics::stream_log(
+                        "client",
+                        &format!(
+                            "decoder produced no frame from {} bytes (keyframe={})",
+                            video.annexb.len(),
+                            video.keyframe
+                        ),
+                    );
+                }
                 diagnostics
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3115,6 +3663,42 @@ fn client_video_loop(
             }
         };
         let decode_us = now_us().saturating_sub(decode_started);
+        last_decode_us = decode_us;
+        decoded_frames += 1;
+        let stats_due = now_us().saturating_sub(last_summary_us) >= 2_000_000;
+        if !first_nv12_logged || stats_due {
+            last_nv12_stats = nv12_sample_stats(&decoded);
+        }
+        if !first_nv12_logged {
+            first_nv12_logged = true;
+            let download_info = decoder
+                .download_info()
+                .unwrap_or_else(|| "n/a".to_string());
+            diagnostics::stream_log(
+                "client",
+                &format!(
+                    "first decoded NV12 stats: {} (keyframe={}, stride={}, chroma_offset={}, va={})",
+                    last_nv12_stats,
+                    video.keyframe,
+                    decoded.stride,
+                    decoded.chroma_offset,
+                    download_info
+                ),
+            );
+        }
+        if !first_decoded_logged {
+            first_decoded_logged = true;
+            diagnostics::stream_log(
+                "client",
+                &format!(
+                    "first frame decoded {}x{} in {:.1} ms (keyframe={})",
+                    decoded.width,
+                    decoded.height,
+                    decode_us as f64 / 1000.0,
+                    video.keyframe
+                ),
+            );
+        }
         diagnostics
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3167,6 +3751,23 @@ fn client_video_loop(
             Err(_) => cpu_fsr_frame(&decoded, settings, screen_w, screen_h),
         };
         let fsr_us = now_us().saturating_sub(fsr_started);
+        last_fsr_us = fsr_us;
+        if !first_bgra_logged || stats_due {
+            last_bgra_stats = bgra_sample_stats(&frame.data, frame.width, frame.height);
+        }
+        if !first_bgra_logged {
+            first_bgra_logged = true;
+            diagnostics::stream_log(
+                "client",
+                &format!(
+                    "first converted BGRA stats: {} (w={}, h={}, len={})",
+                    last_bgra_stats,
+                    frame.width,
+                    frame.height,
+                    frame.data.len()
+                ),
+            );
+        }
         diagnostics
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -3183,12 +3784,56 @@ fn client_video_loop(
         let render_started = now_us();
         let presented = sink(frame);
         let render_us = now_us().saturating_sub(render_started);
+        last_render_us = render_us;
         if presented {
+            presented_frames += 1;
             shared.displayed.fetch_add(1, Ordering::Relaxed);
             diagnostics
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .record(Stage::Render, render_us);
+            if !first_presented_logged {
+                first_presented_logged = true;
+                diagnostics::stream_log(
+                    "client",
+                    &format!(
+                        "first frame presented to UI in {:.1} ms",
+                        render_us as f64 / 1000.0
+                    ),
+                );
+            }
+        } else {
+            let now = now_us();
+            if unpresented_logged_us == 0 || now.saturating_sub(unpresented_logged_us) >= 2_000_000 {
+                unpresented_logged_us = now;
+                diagnostics::stream_log(
+                    "client",
+                    &format!(
+                        "frame decoded but not attached to UI ({}x{}, sink returned false)",
+                        decoded.width, decoded.height
+                    ),
+                );
+            }
+        }
+        let now = now_us();
+        if stats_due || now.saturating_sub(last_summary_us) >= 2_000_000 {
+            last_summary_us = now;
+            diagnostics::stream_log(
+                "client",
+                &format!(
+                    "video stats: decoded={}, presented={}, skipped={}, queue={}, decode={:.1} ms, fsr={:.1} ms, render={:.1} ms, displayed_total={}; {}; {}",
+                    decoded_frames,
+                    presented_frames,
+                    skipped_frames,
+                    queue.pending_len(),
+                    last_decode_us as f64 / 1000.0,
+                    last_fsr_us as f64 / 1000.0,
+                    last_render_us as f64 / 1000.0,
+                    shared.displayed.load(Ordering::Relaxed),
+                    last_nv12_stats,
+                    last_bgra_stats
+                ),
+            );
         }
     }
 }
@@ -3409,6 +4054,11 @@ struct ClientNetwork {
     last_lost_packets: u64,
     last_displayed: u64,
     last_dropped: u64,
+    last_overflows: u64,
+    /// Сколько 500-мс замеров ещё сообщать Host перегрузку после
+    /// переполнения очереди (переполнения идут с интервалом ~1-2 с, а
+    /// контроллеру нужна серия из 3 замеров подряд).
+    overload_hold: u32,
     measured_bitrate_kbps: u32,
     measured_fps: f32,
     control_open: bool,
@@ -3423,6 +4073,8 @@ struct ClientNetwork {
     last_error: Option<String>,
     last_status_publish_us: u64,
     last_audio_error_log_us: u64,
+    last_video_error_log_us: u64,
+    first_video_rtp_logged: bool,
     extended: bool,
     cleaned_up: bool,
     last_latency_ms: u32,
@@ -3486,6 +4138,8 @@ impl ClientNetwork {
             last_lost_packets: 0,
             last_displayed: 0,
             last_dropped: 0,
+            last_overflows: 0,
+            overload_hold: 0,
             measured_bitrate_kbps: 0,
             measured_fps: 0.0,
             control_open: false,
@@ -3500,6 +4154,8 @@ impl ClientNetwork {
             last_error: None,
             last_status_publish_us: 0,
             last_audio_error_log_us: 0,
+            last_video_error_log_us: 0,
+            first_video_rtp_logged: false,
             extended: false,
             cleaned_up: false,
             last_latency_ms: webrtc::DEFAULT_LATENCY_MS,
@@ -3801,6 +4457,7 @@ impl ClientNetwork {
                             candidate.trim()
                         ),
                     );
+                    self.ice.note_nat_remap("client", "host", &candidate);
                     let _ = self.signaling.send(ClientSignalCommand::Candidate {
                         mline_index: mline.max(0) as u32,
                         candidate,
@@ -3888,8 +4545,28 @@ impl ClientNetwork {
                 TransportEvent::MediaRtp { media, data, .. } => {
                     if media == MEDIA_VIDEO {
                         let started = now_us();
-                        if let Ok(Some(video)) = self.depacketizer.push(&data, started) {
-                            self.video_queue.push(video);
+                        if !self.first_video_rtp_logged {
+                            self.first_video_rtp_logged = true;
+                            diagnostics::stream_log(
+                                "client",
+                                &format!("first video RTP packet ({} bytes)", data.len()),
+                            );
+                        }
+                        match self.depacketizer.push(&data, started) {
+                            Ok(Some(video)) => self.video_queue.push(video),
+                            Ok(None) => {}
+                            Err(error) => {
+                                // Ошибка разбора RTP раньше терялась молча:
+                                // клиент ждал кадры, не зная, что они отбрасываются.
+                                let now = now_us();
+                                if now.saturating_sub(self.last_video_error_log_us) >= 1_000_000 {
+                                    self.last_video_error_log_us = now;
+                                    diagnostics::stream_error(
+                                        "client",
+                                        &format!("video RTP: {error}"),
+                                    );
+                                }
+                            }
                         }
                         let elapsed = now_us().saturating_sub(started);
                         self.diagnostics
@@ -4096,6 +4773,14 @@ impl ClientNetwork {
         let dropped_total = self.video_queue.dropped_count();
         let dropped_delta = dropped_total.saturating_sub(self.last_dropped);
         self.last_dropped = dropped_total;
+        // Переполнение очереди между 500-мс замерами может не попасть в
+        // pending_len (декодер уже разобрал хвост). Сообщаем Host, что клиент
+        // перегружен, иначе адаптация FPS 1080p60→30 занимала десятки секунд.
+        let overflows_total = self.video_queue.overflow_count();
+        let new_overflow = overflows_total > self.last_overflows;
+        self.last_overflows = overflows_total;
+        let reported_queue_frames =
+            overload_queue_report(queue_frames, new_overflow, &mut self.overload_hold);
         let available_kbps = estimate_available_kbps(bitrate_kbps, loss);
         let network = NetworkMetrics {
             rtt_ms: self.ping_ms,
@@ -4104,7 +4789,7 @@ impl ClientNetwork {
             available_kbps,
             frames_per_second: fps,
             bitrate_kbps,
-            queue_frames,
+            queue_frames: reported_queue_frames,
         };
         {
             let mut collector = self
@@ -4132,7 +4817,7 @@ impl ClientNetwork {
             fps,
             decode_ms,
             render_ms,
-            queue_frames,
+            queue_frames: reported_queue_frames,
             bitrate_kbps: bitrate_kbps.max(self.actual_bitrate_kbps),
         };
         let _ = self.send_control(&telemetry);
@@ -4256,6 +4941,10 @@ pub struct StreamingCapabilities {
     pub gamepad_uinput: bool,
     pub fsr_device: Option<String>,
     pub fsr_error: Option<String>,
+    /// Локальный диапазон портов ICE (`50000-50049` или `random`).
+    pub ice_ports: String,
+    /// STUN, который будет использован (или None, если выключен).
+    pub stun_server: Option<String>,
     pub profiles: Vec<StreamingProfileInfo>,
 }
 
@@ -4314,6 +5003,8 @@ pub fn streaming_capabilities() -> StreamingCapabilities {
         gamepad_uinput: gamepad_transport::uinput_available(),
         fsr_device: fsr_result.as_ref().ok().map(|proc| proc.device_name().to_string()),
         fsr_error: fsr_result.err(),
+        ice_ports: webrtc::ice_port_range_label(),
+        stun_server: webrtc::resolve_stun_server(None),
         profiles: streaming_profiles(),
     }
 }
@@ -4325,7 +5016,7 @@ mod tests {
     #[test]
     fn control_messages_roundtrip() {
         let quality = ClientControl::SetQuality {
-            profile: Some("medium".into()),
+            profile: Some("1080p60".into()),
             bitrate_kbps: Some(6000),
             fps: Some(60),
         };
@@ -4335,15 +5026,15 @@ mod tests {
         let parsed: ClientControl = serde_json::from_str(&text).unwrap();
         match parsed {
             ClientControl::SetQuality { profile, bitrate_kbps, fps } => {
-                assert_eq!(profile.as_deref(), Some("medium"));
+                assert_eq!(profile.as_deref(), Some("1080p60"));
                 assert_eq!(bitrate_kbps, Some(6000));
                 assert_eq!(fps, Some(60));
             }
             _ => panic!("invalid variant"),
         }
         let host = HostControl::QualityState {
-            profile: "medium".into(),
-            profile_id: 1,
+            profile: "1080p60".into(),
+            profile_id: quality::DEFAULT_PROFILE_ID,
             bitrate_kbps: 6000,
             fps: 60,
             width: 1920,
@@ -4377,6 +5068,152 @@ mod tests {
         assert_eq!(config.fps, 60);
         assert!(!config.prefer_dmabuf);
     }
+    #[test]
+    fn overload_report_holds_several_samples() {
+        let mut hold = 0u32;
+        assert_eq!(overload_queue_report(1, false, &mut hold), 1);
+        assert_eq!(overload_queue_report(2, true, &mut hold), 8);
+        for _ in 0..3 {
+            assert_eq!(overload_queue_report(2, false, &mut hold), 8);
+        }
+        assert_eq!(overload_queue_report(2, false, &mut hold), 2);
+    }
+
+    #[test]
+    fn video_queue_counts_overflows() {
+        let queue = VideoQueue::new();
+        queue.push(DepacketizedVideo {
+            annexb: vec![0, 0, 0, 1, 0x65],
+            timestamp: 0,
+            keyframe: true,
+            sequence: 1,
+        });
+        for sequence in 2..(VIDEO_QUEUE_MAX_FRAMES as u16 + 1) {
+            queue.push(DepacketizedVideo {
+                annexb: vec![0, 0, 0, 1, 0x41],
+                timestamp: 0,
+                keyframe: false,
+                sequence,
+            });
+        }
+        assert_eq!(queue.pending_len(), VIDEO_QUEUE_MAX_FRAMES as u32);
+        assert_eq!(queue.overflow_count(), 0);
+        queue.push(DepacketizedVideo {
+            annexb: vec![0, 0, 0, 1, 0x41],
+            timestamp: 0,
+            keyframe: false,
+            sequence: 99,
+        });
+        assert_eq!(queue.overflow_count(), 1);
+    }
+
+    #[test]
+    fn frame_pacing_keeps_target_fps() {
+        // 30 FPS на 60-герцовом захвате: кадр через 16.6 мс пропускаем,
+        // через 33.3 мс — кодируем.
+        assert_eq!(next_encode_deadline(0, 1_000_000, 30), Some(1_033_333));
+        assert_eq!(next_encode_deadline(1_033_333, 1_016_667, 30), None);
+        assert_eq!(next_encode_deadline(1_033_333, 1_033_333, 30), Some(1_066_666));
+        // 60 FPS: каждый кадр 60-герцового захвата кодируется.
+        assert_eq!(next_encode_deadline(0, 1_000_000, 60), Some(1_016_666));
+        assert_eq!(next_encode_deadline(1_016_666, 1_016_667, 60), Some(1_033_332));
+        // Захват 50 FPS (кадры через 20 мс) должен в среднем давать 30 FPS,
+        // а не 25 FPS, как при гейте по времени прошлого старта.
+        let mut deadline = 0u64;
+        let mut encoded = 0u32;
+        for t in (0..=1_000_000u64).step_by(20_000) {
+            if let Some(next) = next_encode_deadline(deadline, t, 30) {
+                deadline = next;
+                encoded += 1;
+            }
+        }
+        assert_eq!(encoded, 31, "one second at 30 FPS including boundaries");
+    }
+
+    #[test]
+    fn timer_pacing_produces_uniform_30fps() {
+        // Захват идёт через 20 мс (~50 FPS), цикл Host просыпается каждую 1 мс.
+        // Таймерный пейсинг обязан выдавать равномерные ~33 мс, а не 20/40 мс.
+        let key = StreamKey::new(1280, 720, 30, 3000);
+        let mut pacing = HostStreamPacing::default();
+        let mut last_capture_generation = 0u64;
+        let mut frame_generation = 0u64;
+        let mut encoded_times: Vec<u64> = Vec::new();
+        for now in (0..=1_000_000u64).step_by(1_000) {
+            let generation = now / 20_000;
+            if generation > last_capture_generation {
+                last_capture_generation = generation;
+                frame_generation = generation;
+            }
+            if let Some(next) = host_stream_frame_due(
+                &pacing,
+                &key,
+                frame_generation,
+                false,
+                now,
+            ) {
+                pacing.next_encode_us.insert(key, next);
+                pacing.last_encoded_generation.insert(key, frame_generation);
+                encoded_times.push(now);
+            }
+        }
+        assert_eq!(encoded_times.len(), 31);
+        for pair in encoded_times.windows(2) {
+            let delta = pair[1].saturating_sub(pair[0]);
+            assert!(
+                (32_000..=34_000).contains(&delta),
+                "intervals must be uniform ~33 ms, got {delta} us"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_pacing_attempt_advances_deadline_and_generation() {
+        let key = StreamKey::new(1280, 720, 30, 3000);
+        let mut pacing = HostStreamPacing::default();
+        pacing.mark_attempt(key, 1_033_333, 7);
+        assert_eq!(
+            host_stream_frame_due(&pacing, &key, 7, false, 1_010_000),
+            None
+        );
+        assert_eq!(
+            host_stream_frame_due(&pacing, &key, 7, false, 1_033_333),
+            None,
+            "same generation must not be retried without a keyframe request"
+        );
+        assert_eq!(
+            host_stream_frame_due(&pacing, &key, 7, true, 1_040_000),
+            Some(1_066_666),
+            "pending keyframe may retry the same generation at the next slot"
+        );
+        assert_eq!(
+            host_stream_frame_due(&pacing, &key, 8, false, 1_040_000),
+            Some(1_066_666),
+            "a new capture generation is encoded on the next frame slot"
+        );
+    }
+
+    #[test]
+    fn keyframe_clears_waiting_and_request_flags() {
+        let queue = VideoQueue::new();
+        assert!(queue.is_waiting_keyframe());
+        assert!(queue.take_need_keyframe());
+        queue.set_waiting_keyframe(true);
+        queue.push(DepacketizedVideo {
+            annexb: vec![0, 0, 0, 1, 0x65],
+            timestamp: 0,
+            keyframe: true,
+            sequence: 1,
+        });
+        assert!(!queue.is_waiting_keyframe());
+        assert!(
+            !queue.take_need_keyframe(),
+            "receiving a keyframe must clear the keyframe request flag"
+        );
+        let frame = queue.pop_timeout(Duration::from_millis(1)).expect("keyframe queued");
+        assert!(frame.keyframe);
+    }
+
     #[test]
     fn only_active_selected_streams_are_encoded() {
         let low = StreamKey::new(1280, 720, 60, 2500);
@@ -4480,6 +5317,51 @@ mod tests {
             hs.clients.len(),
             hs.pending.len()
         );
+    }
+
+
+    #[test]
+    fn available_kbps_is_unknown_without_loss() {
+        assert_eq!(estimate_available_kbps(6_000, 0.0), 0);
+        assert_eq!(estimate_available_kbps(6_000, 0.5), 0);
+        assert_eq!(estimate_available_kbps(0, 0.0), 0);
+        let with_loss = estimate_available_kbps(6_000, 10.0);
+        assert!(with_loss > 0 && with_loss < 6_000, "{with_loss}");
+    }
+
+    #[test]
+    fn pixel_stats_detect_uniform_grey_and_invalid_geometry() {
+        let width: u32 = 4;
+        let height: u32 = 4;
+        let stride: usize = 4;
+        let mut data: Vec<u8> = vec![128; stride * height as usize + stride * 2];
+        data[stride * height as usize + 1] = 128;
+        let frame = crate::streaming::decoder::DecodedFrame {
+            width,
+            height,
+            stride: stride as u32,
+            chroma_offset: (stride * height as usize) as u32,
+            data,
+            timestamp_us: 0,
+            decode_us: 0,
+            backend: crate::streaming::decoder::DecoderBackend::None,
+        };
+        let stats = nv12_sample_stats(&frame);
+        assert!(stats.contains("Y[min=128 max=128 mean=128.0]"), "{stats}");
+        assert!(stats.contains("U[mean=128.0]"), "{stats}");
+        assert!(stats.contains("V[mean=128.0]"), "{stats}");
+
+        let broken = crate::streaming::decoder::DecodedFrame {
+            chroma_offset: 0,
+            data: vec![128; 4],
+            ..frame
+        };
+        assert!(nv12_sample_stats(&broken).contains("nv12 invalid"));
+
+        let bgra: Vec<u8> = vec![64, 64, 64, 255].repeat((width * height) as usize);
+        let bgra_stats = bgra_sample_stats(&bgra, width, height);
+        assert!(bgra_stats.contains("BGRA[b=64.0 g=64.0 r=64.0 a=255.0]"), "{bgra_stats}");
+        assert!(bgra_sample_stats(&bgra[..8], width, height).contains("bgra invalid"));
     }
 
 }

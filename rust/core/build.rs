@@ -33,4 +33,12 @@ fn main() {
     }
     println!("cargo:rerun-if-changed={}", include.display());
     build.compile("pws_shims");
+
+    // Перехват `nice_agent_add_stream` из webrtc_shim.c работает только если
+    // символ попадает в динамическую таблицу бинаря (см. комментарий там же):
+    // иначе libgstwebrtcnice вызовет оригинал libnice и диапазон ICE-портов не
+    // применится. Флаг нужен и тестовым бинарям этого крейта, и приложению.
+    // `--export-dynamic` понимают и GNU ld, и lld (zig cc), в отличие от
+    // `--export-dynamic-symbol`, который линкер zig отклоняет.
+    println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
 }

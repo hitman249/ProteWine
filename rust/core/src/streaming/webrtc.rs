@@ -40,6 +40,98 @@ pub const DEFAULT_WAN_LATENCY_MS: u32 = 8;
 /// Допустимый диапазон адаптивного jitter buffer.
 pub const MAX_ADAPTIVE_LATENCY_MS: u32 = 20;
 
+/// Диапазон локальных ICE-портов по умолчанию. Фиксированные порты делают
+/// проброс на роутере детерминированным: достаточно пробросить UDP (и при
+/// желании TCP) `50000-50049` на адрес Host. Переопределяется переменной
+/// `PROTEWINE_ICE_PORTS` (`min-max`, один порт или `off` — случайные порты ОС).
+pub const DEFAULT_ICE_PORT_MIN: u16 = 50000;
+pub const DEFAULT_ICE_PORT_MAX: u16 = 50049;
+
+/// Публичный STUN-сервер по умолчанию: без него ICE знает только локальные
+/// адреса и через NAT соединиться не может. Отключается `PROTEWINE_STUN=off`
+/// (или пустым значением), заменяется любой строкой вида `stun:host:port`.
+pub const DEFAULT_STUN_SERVER: &str = "stun:stun.cloudflare.com:3478";
+
+/// Разобрать `PROTEWINE_ICE_PORTS`: `min-max`, один порт или `off`/`random`.
+pub fn parse_ice_port_range(raw: &str) -> Option<(u16, u16)> {
+    let text = raw.trim().to_ascii_lowercase();
+    if text.is_empty() || text == "off" || text == "none" || text == "random" || text == "0" {
+        return None;
+    }
+    let (min, max) = match text.split_once('-') {
+        Some((min, max)) => (min.trim().parse::<u16>().ok()?, max.trim().parse::<u16>().ok()?),
+        None => {
+            let port = text.parse::<u16>().ok()?;
+            (port, port)
+        }
+    };
+    if min == 0 || max < min {
+        return None;
+    }
+    Some((min, max))
+}
+
+/// Диапазон локальных ICE-портов из окружения или значение по умолчанию.
+pub fn ice_port_range() -> Option<(u16, u16)> {
+    match std::env::var("PROTEWINE_ICE_PORTS") {
+        Ok(raw) => parse_ice_port_range(&raw),
+        Err(_) => Some((DEFAULT_ICE_PORT_MIN, DEFAULT_ICE_PORT_MAX)),
+    }
+}
+
+/// Строка для логов и UI: `50000-50049` или `random`.
+pub fn ice_port_range_label() -> String {
+    match ice_port_range() {
+        Some((min, max)) if min == max => format!("{min}"),
+        Some((min, max)) => format!("{min}-{max}"),
+        None => "random".to_string(),
+    }
+}
+
+/// `off`/`none`/пустая строка отключает ICE-сервер.
+fn ice_server_disabled(value: &str) -> bool {
+    let text = value.trim().to_ascii_lowercase();
+    text.is_empty() || text == "off" || text == "none" || text == "disable"
+}
+
+/// Разрешить настройку STUN: явно заданное значение, иначе дефолтный STUN.
+/// `Some("off")`/`Some("")` — сознательно выключено (возвращает `None`).
+pub fn resolve_stun_server(configured: Option<String>) -> Option<String> {
+    match configured.or_else(|| std::env::var("PROTEWINE_STUN").ok()) {
+        Some(value) => {
+            if ice_server_disabled(&value) {
+                None
+            } else {
+                Some(normalize_ice_url(&value))
+            }
+        }
+        None => Some(DEFAULT_STUN_SERVER.to_string()),
+    }
+}
+
+/// Разрешить настройку TURN (без дефолтного сервера: нужны адрес и пароль).
+pub fn resolve_turn_server(configured: Option<String>) -> Option<String> {
+    match configured.or_else(|| std::env::var("PROTEWINE_TURN").ok()) {
+        Some(value) => {
+            if ice_server_disabled(&value) {
+                None
+            } else {
+                Some(normalize_ice_url(&value))
+            }
+        }
+        None => None,
+    }
+}
+
+/// ICE-сервер только из переменной окружения (без дефолта): используется в
+/// низкоуровневом `WebRtcConfig`, где сетевые дефолты задаёт вызывающий слой.
+fn env_ice_server(name: &str) -> Option<String> {
+    match std::env::var(name) {
+        Ok(value) if !ice_server_disabled(&value) => Some(normalize_ice_url(&value)),
+        _ => None,
+    }
+}
+
 /// Подобрать jitter buffer по jitter/потерям/RTT: LAN 0..5 ms, WAN 5..20 ms.
 /// Значение меняется только заметными ступенями (>= 2 ms), чтобы не дёргать
 /// webrtcbin на каждом замере.
@@ -81,6 +173,24 @@ pub fn candidate_kind(candidate: &str) -> &'static str {
         }
     }
     "unknown"
+}
+
+/// Для srflx-кандидата вернуть (внешний порт, локальный порт из `rport`).
+///
+/// Если порты различаются, NAT не сохраняет порт источника: проброс того же
+/// диапазона на роутере в таком случае не поможет, нужен UPnP или TURN.
+pub fn srflx_port_remap(candidate: &str) -> Option<(u16, u16)> {
+    if candidate_kind(candidate) != "srflx" {
+        return None;
+    }
+    let tokens: Vec<&str> = candidate.split_whitespace().collect();
+    // Формат: `candidate:<foundation> <component> <protocol> <priority> <ip> <port> typ srflx raddr <ip> rport <port>`
+    let mapped = tokens.get(5).and_then(|value| value.parse::<u16>().ok())?;
+    let rport_index = tokens.iter().position(|token| *token == "rport")?;
+    let local = tokens
+        .get(rport_index + 1)
+        .and_then(|value| value.parse::<u16>().ok())?;
+    Some((mapped, local))
 }
 
 /// Состояние ICE-соединения (GstWebRTCICEConnectionState) в читаемом виде.
@@ -186,6 +296,12 @@ unsafe extern "C" {
     fn pws_webrtc_connection_state(session: *mut c_void) -> c_int;
     fn pws_webrtc_poll_event(session: *mut c_void, out: *mut PwsWebrtcEvent, timeout_ms: c_int) -> c_int;
     fn pws_webrtc_event_free(event: *mut PwsWebrtcEvent);
+    /// Диапазон локальных ICE-портов (0/0 — случайные порты ОС).
+    fn pws_webrtc_set_ice_port_range(min_port: u32, max_port: u32);
+    /// Есть ли в libnice nice_agent_set_port_range (перехват add_stream).
+    fn pws_webrtc_ice_port_range_supported() -> c_int;
+    /// Применился ли заданный диапазон хотя бы к одному ICE-стриму.
+    fn pws_webrtc_ice_port_range_applied() -> c_int;
 }
 
 fn read_err(buf: &[c_char; ERROR_BUF]) -> String {
@@ -256,15 +372,18 @@ pub fn h264_profile_level_id(width: u32, height: u32, fps: u32) -> String {
 pub fn normalize_ice_url(url: &str) -> String {
     let trimmed = url.trim();
     let lower = trimmed.to_ascii_lowercase();
-    for scheme in ["stun", "stuns", "turn", "turns"] {
-        if let Some(rest) = lower.strip_prefix(scheme) {
-            if rest.starts_with("://") {
-                return trimmed.to_string();
-            }
-            if let Some(tail) = rest.strip_prefix(':') {
-                return format!("{scheme}://{tail}");
-            }
-            break;
+    // Длинные схемы проверяем первыми (`stuns`/`turns` начинаются с `stun`/`turn`),
+    // а хвост берём из исходной строки: логин и пароль TURN регистрозависимы.
+    for scheme in ["stuns", "turns", "stun", "turn"] {
+        if !lower.starts_with(scheme) {
+            continue;
+        }
+        let rest = &trimmed[scheme.len()..];
+        if rest.starts_with("://") {
+            return trimmed.to_string();
+        }
+        if let Some(tail) = rest.strip_prefix(':') {
+            return format!("{scheme}://{tail}");
         }
     }
     trimmed.to_string()
@@ -279,14 +398,8 @@ impl WebRtcConfig {
             video_ssrc,
             audio_ssrc,
             latency_ms: DEFAULT_LATENCY_MS,
-            stun_server: std::env::var("PROTEWINE_STUN")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .map(|s| normalize_ice_url(&s)),
-            turn_server: std::env::var("PROTEWINE_TURN")
-                .ok()
-                .filter(|s| !s.is_empty())
-                .map(|s| normalize_ice_url(&s)),
+            stun_server: env_ice_server("PROTEWINE_STUN"),
+            turn_server: env_ice_server("PROTEWINE_TURN"),
             video_profile_level_id: "640028".to_string(),
         }
     }
@@ -401,6 +514,9 @@ pub struct WebRtcSession {
     raw: *mut c_void,
     host: bool,
     created_us: u64,
+    /// Проверен ли факт применения диапазона ICE-портов (add_stream идёт
+    /// асинхронно уже после create, поэтому проверяем по первому кандидату).
+    range_checked: std::cell::Cell<bool>,
 }
 
 // Указатель сессии защищён тем, что все методы вызываются из одного
@@ -410,6 +526,17 @@ unsafe impl Send for WebRtcSession {}
 impl WebRtcSession {
     pub fn create(config: &WebRtcConfig) -> Result<Self, String> {
         let mut err = zero_err();
+        // Диапазон локальных ICE-портов фиксируется процессно (через
+        // перехват nice_agent_add_stream), поэтому выставляем его до создания
+        // PeerConnection: и Host, и Client берут порты из одного диапазона,
+        // который можно пробросить на роутере.
+        let port_range = ice_port_range();
+        unsafe {
+            pws_webrtc_set_ice_port_range(
+                port_range.map_or(0, |range| u32::from(range.0)),
+                port_range.map_or(0, |range| u32::from(range.1)),
+            );
+        }
         let stun_url = config.stun_server.as_deref().map(normalize_ice_url);
         let turn_url = config.turn_server.as_deref().map(normalize_ice_url);
         let stun = stun_url.as_deref().and_then(|s| std::ffi::CString::new(s).ok());
@@ -436,18 +563,37 @@ impl WebRtcSession {
             stream_error("webrtc", &message);
             return Err(message);
         }
+        let range_note = match port_range {
+            Some((min, max)) if min == max => {
+                ", single port: only one ICE socket fits (one peer at a time)".to_string()
+            }
+            _ => String::new(),
+        };
         stream_log(
             "webrtc",
             &format!(
-                "created {} PeerConnection (latency {} ms, bundle-policy max-bundle)",
+                "created {} PeerConnection (latency {} ms, bundle-policy max-bundle, ice ports {}{range_note})",
                 if config.host { "Host" } else { "Client" },
-                config.latency_ms
+                config.latency_ms,
+                ice_port_range_label()
             ),
         );
+        if let Some((min, max)) = port_range {
+            let supported = unsafe { pws_webrtc_ice_port_range_supported() } != 0;
+            if !supported {
+                stream_error(
+                    "webrtc",
+                    &format!(
+                        "ICE port range {min}-{max} is unavailable: libnice has no nice_agent_set_port_range"
+                    ),
+                );
+            }
+        }
         Ok(Self {
             raw,
             host: config.host,
             created_us: monotonic_us(),
+            range_checked: std::cell::Cell::new(false),
         })
     }
 
@@ -579,7 +725,10 @@ impl WebRtcSession {
         let event = match kind {
             EVENT_SDP_OFFER => TransportEvent::SdpOffer(text),
             EVENT_SDP_ANSWER => TransportEvent::SdpAnswer(text),
-            EVENT_ICE => TransportEvent::IceCandidate { mline, candidate: text },
+            EVENT_ICE => {
+                self.check_ice_port_range();
+                TransportEvent::IceCandidate { mline, candidate: text }
+            }
             EVENT_STATE => TransportEvent::ConnectionState(state),
             EVENT_CHANNEL_OPEN => TransportEvent::ChannelOpen(channel),
             EVENT_CHANNEL_CLOSE => TransportEvent::ChannelClose(channel),
@@ -601,6 +750,27 @@ impl WebRtcSession {
 
     pub fn age_ms(&self) -> u64 {
         monotonic_us().saturating_sub(self.created_us) / 1000
+    }
+
+    /// Убедиться (один раз на сессию), что заданный диапазон ICE-портов
+    /// действительно применён к ICE-стриму: перехват `nice_agent_add_stream`
+    /// зависит от динамического линкера, и без него порты остались бы
+    /// случайными (это стоит явно показать в логе).
+    fn check_ice_port_range(&self) {
+        if self.range_checked.replace(true) {
+            return;
+        }
+        let Some((min, max)) = ice_port_range() else {
+            return;
+        };
+        if unsafe { pws_webrtc_ice_port_range_applied() } == 0 {
+            stream_error(
+                "webrtc",
+                &format!(
+                    "ICE port range {min}-{max} was not applied: local ICE ports are random (port interception inactive)"
+                ),
+            );
+        }
     }
 }
 
@@ -660,6 +830,59 @@ mod tests {
         assert_eq!(adaptive_latency_ms(8.0, 0.0, 40.0), 12);
         assert_eq!(adaptive_latency_ms(30.0, 5.0, 100.0), 20);
         assert!(adaptive_latency_ms(4.0, 0.0, 80.0) >= 5);
+    }
+
+    #[test]
+    fn normalize_ice_url_keeps_credentials_case() {
+        assert_eq!(
+            normalize_ice_url("stun:stun.cloudflare.com:3478"),
+            "stun://stun.cloudflare.com:3478"
+        );
+        assert_eq!(
+            normalize_ice_url("stun://stun.cloudflare.com:3478"),
+            "stun://stun.cloudflare.com:3478"
+        );
+        assert_eq!(
+            normalize_ice_url("turn:UserX:PaSs@relay.example:3478"),
+            "turn://UserX:PaSs@relay.example:3478"
+        );
+        assert_eq!(
+            normalize_ice_url("turns:UserX:PaSs@relay.example:5349"),
+            "turns://UserX:PaSs@relay.example:5349"
+        );
+    }
+
+    #[test]
+    fn srflx_port_remap_detection() {
+        let remapped = "candidate:4 1 UDP 1679819007 88.204.14.128 31916 typ srflx raddr 192.168.122.98 rport 50024";
+        assert_eq!(srflx_port_remap(remapped), Some((31916, 50024)));
+        let kept = "candidate:4 1 UDP 1679819007 88.204.14.128 50024 typ srflx raddr 192.168.122.98 rport 50024";
+        assert_eq!(srflx_port_remap(kept), Some((50024, 50024)));
+        let host = "candidate:1 1 UDP 2015363327 192.168.122.98 50024 typ host";
+        assert_eq!(srflx_port_remap(host), None);
+        assert_eq!(srflx_port_remap("candidate:5 1 UDP 1 1.2.3.4 typ srflx"), None);
+    }
+
+    #[test]
+    fn ice_port_range_parsing() {
+        assert_eq!(parse_ice_port_range("50000-50049"), Some((50000, 50049)));
+        assert_eq!(parse_ice_port_range(" 6000 "), Some((6000, 6000)));
+        assert_eq!(parse_ice_port_range("50000 - 50010"), Some((50000, 50010)));
+        assert_eq!(parse_ice_port_range("off"), None);
+        assert_eq!(parse_ice_port_range("RANDOM"), None);
+        assert_eq!(parse_ice_port_range(""), None);
+        assert_eq!(parse_ice_port_range("50010-50000"), None);
+        assert_eq!(parse_ice_port_range("0-10"), None);
+        assert_eq!(parse_ice_port_range("nonsense"), None);
+        assert_eq!(parse_ice_port_range("70000"), None);
+    }
+
+    #[test]
+    fn ice_server_switch_off() {
+        assert!(ice_server_disabled("off"));
+        assert!(ice_server_disabled(" NONE "));
+        assert!(ice_server_disabled(""));
+        assert!(!ice_server_disabled("stun:stun.cloudflare.com:3478"));
     }
 
     #[test]

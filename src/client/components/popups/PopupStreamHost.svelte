@@ -421,6 +421,11 @@
               <text style="font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                 Address: {status.addresses.length > 0 ? status.addresses.join(', ') : 'localhost'}:{status.port}
               </text>
+              {#if capabilities}
+                <text style="font-size: 12px; line-height: 17px; opacity: 0.8;">
+                  Forward to Host: TCP {status.port} (invite) · UDP/TCP {capabilities.icePorts} (media) · STUN: {capabilities.stunServer || 'off'}
+                </text>
+              {/if}
               <text style="font-size: 12px; line-height: 17px; opacity: 0.8;">
                 {status.encoder} · capture {status.captureWidth}x{status.captureHeight} · audio: {status.audioOk ? 'OK' : (status.audioError || 'none')} · uinput: {status.uinputAvailable ? 'OK' : 'no permission'} · clients: {status.clients.length}/4
               </text>

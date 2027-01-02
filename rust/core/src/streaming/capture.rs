@@ -9,7 +9,7 @@
 //! GStreamer. Кадр публикуется в `LatestSignal`: очередь не накапливается,
 //! ожидающий кадр всегда один.
 
-use std::ffi::{c_char, c_int, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::fd::{IntoRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -210,6 +210,7 @@ impl CaptureEngine {
         let shared = Arc::new(PwVideoShared {
             latest,
             dimensions: dimensions.clone(),
+            first_frame_logged: AtomicBool::new(false),
         });
         let user_ptr = Arc::as_ptr(&shared) as *mut c_void;
         // Безопасно: указатель на Arc-содержимое живёт до остановки движка,
@@ -243,11 +244,34 @@ impl CaptureEngine {
             return Err(format!("PipeWire video stream: {}", if message.is_empty() { "not created".to_string() } else { message }));
         }
         let stop_thread = stop.clone();
+        // Указатель передаём адресом: сырой `*mut c_void` не `Send`, а handle
+        // живёт до `CaptureEngine::stop` (сначала join потока, потом stop).
+        let handle_addr = handle as usize;
         let join = std::thread::Builder::new()
             .name("pw-stream-cap-pw".to_string())
             .spawn(move || {
+                let handle = handle_addr as *const c_void;
+                // Поток держит статус потока: ошибки PipeWire после старта
+                // (формат, обрыв сессии портала) иначе теряются молча.
+                let mut failed_logged = false;
+                let mut last_check = Instant::now();
                 while !stop_thread.load(Ordering::Acquire) {
                     std::thread::sleep(Duration::from_millis(50));
+                    if last_check.elapsed() < Duration::from_millis(250) {
+                        continue;
+                    }
+                    last_check = Instant::now();
+                    if failed_logged || unsafe { pws_pw_video_failed(handle) } == 0 {
+                        continue;
+                    }
+                    failed_logged = true;
+                    let pointer = unsafe { pws_pw_video_error(handle) };
+                    let message: String = if pointer.is_null() {
+                        "PipeWire video stream failed".to_string()
+                    } else {
+                        unsafe { CStr::from_ptr(pointer) }.to_string_lossy().into_owned()
+                    };
+                    stream_error("capture", &format!("PipeWire: {message}"));
                 }
             })
             .map_err(|error| {
@@ -355,11 +379,13 @@ impl CaptureEngine {
 
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        if let Some(handle) = self.pipewire.take() {
-            unsafe { pws_pw_video_stop(handle) };
-        }
+        // Сначала останавливаем поток-наблюдатель (он читает handle), и только
+        // потом освобождаем pw_shim: иначе поток мог бы обратиться к free().
         if let Some(join) = self.join.take() {
             let _ = join.join();
+        }
+        if let Some(handle) = self.pipewire.take() {
+            unsafe { pws_pw_video_stop(handle) };
         }
         // После остановки колбэков pw_shim можно освободить Arc/портал.
         self.pw_keep.take();
@@ -380,6 +406,8 @@ struct PwVideoLeak {
 struct PwVideoShared {
     latest: Arc<LatestSignal<CapturedFrame>>,
     dimensions: Arc<CaptureDimensions>,
+    /// Первый кадр из PipeWire уже попал в лог (параметры потока).
+    first_frame_logged: AtomicBool,
 }
 
 // Указатель в колбэке действителен благодаря `PwVideoLeak`.
@@ -413,6 +441,8 @@ unsafe extern "C" {
         error_len: usize,
     ) -> *mut c_void;
     fn pws_pw_video_stop(handle: *mut c_void);
+    fn pws_pw_video_failed(handle: *const c_void) -> u32;
+    fn pws_pw_video_error(handle: *const c_void) -> *const c_char;
 }
 
 unsafe fn strings_from_c(buffer: &[c_char]) -> String {
@@ -444,6 +474,16 @@ unsafe extern "C" fn pw_video_callback(
     // Для CPU-буфера pw_shim передаёт маркер 0=BGRx, 1=RGBx;
     // для DMA-BUF — DRM fourcc (XRGB8888).
     let format = if fourcc == FOURCC_RGBX { PixelFormat::Rgbx } else { PixelFormat::Bgrx };
+    if !shared.first_frame_logged.swap(true, Ordering::Relaxed) {
+        stream_log(
+            "capture",
+            &format!(
+                "PipeWire frame {width}x{height} stride={stride} source={} format={:?}",
+                if fd >= 0 { "dmabuf" } else { "cpu" },
+                format
+            ),
+        );
+    }
     let timestamp = monotonic_us();
     let frame = if fd >= 0 && data.is_null() {
         let dup = unsafe { libc::dup(fd) };

@@ -405,6 +405,8 @@ export type CoreStreamingCapabilities = {
   gamepadUinput: boolean,
   fsrDevice: string | null,
   fsrError: string | null,
+  icePorts: string,
+  stunServer: string | null,
   profiles: CoreStreamingProfile[],
 };
 

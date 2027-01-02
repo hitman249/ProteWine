@@ -28,58 +28,65 @@ pub struct QualityProfile {
     pub default_bitrate_kbps: u32,
 }
 
-/// Профили из требований: Low/Medium/High/Ultra. Разрешение может быть
-/// уменьшено до нативного размера захвата с сохранением соотношения сторон.
+/// Профили качества: 720p и 1080p в вариантах 30 и 60 FPS. Разрешение
+/// может быть уменьшено до нативного размера захвата с сохранением
+/// соотношения сторон. Порядок id монотонно убывает по качеству: при
+/// деградации контроллер сначала снижает FPS, затем разрешение.
 pub const PROFILES: [QualityProfile; PROFILE_COUNT] = [
     QualityProfile {
         id: 0,
-        label: "Low",
+        label: "720p30",
         width: 1280,
         height: 720,
-        fps: 60,
-        max_bitrate_kbps: 3_500,
-        default_bitrate_kbps: 2_500,
+        fps: 30,
+        max_bitrate_kbps: 4_000,
+        default_bitrate_kbps: 3_000,
     },
     QualityProfile {
         id: 1,
-        label: "Medium",
+        label: "720p60",
+        width: 1280,
+        height: 720,
+        fps: 60,
+        max_bitrate_kbps: 5_500,
+        default_bitrate_kbps: 4_000,
+    },
+    QualityProfile {
+        id: 2,
+        label: "1080p30",
         width: 1920,
         height: 1080,
-        fps: 60,
+        fps: 30,
         max_bitrate_kbps: 8_000,
         default_bitrate_kbps: 6_000,
     },
     QualityProfile {
-        id: 2,
-        label: "High",
-        width: 2560,
-        height: 1440,
-        fps: 60,
-        max_bitrate_kbps: 14_000,
-        default_bitrate_kbps: 10_000,
-    },
-    QualityProfile {
         id: 3,
-        label: "Ultra",
-        width: 3840,
-        height: 2160,
+        label: "1080p60",
+        width: 1920,
+        height: 1080,
         fps: 60,
-        max_bitrate_kbps: 24_000,
-        default_bitrate_kbps: 18_000,
+        max_bitrate_kbps: 11_000,
+        default_bitrate_kbps: 8_000,
     },
 ];
+
+/// Профиль по умолчанию для новых клиентов и клиентов без явного выбора.
+pub const DEFAULT_PROFILE_ID: u8 = 3;
 
 pub fn profile_by_id(id: u8) -> QualityProfile {
     PROFILES[usize::from(id).min(PROFILE_COUNT - 1)]
 }
 
-/// Разбор строкового имени профиля из UI (`low`, `medium`, `high`, `ultra`).
+/// Разбор строкового имени профиля из UI и signaling. Старые имена
+/// (`low`, `medium`, `high`, `ultra`) поддерживаются как алиасы, чтобы не
+/// ломать совместимость с уже запущенными клиентами.
 pub fn parse_profile_id(name: &str) -> Option<u8> {
     match name.trim().to_ascii_lowercase().as_str() {
-        "low" => Some(0),
-        "medium" => Some(1),
-        "high" => Some(2),
-        "ultra" => Some(3),
+        "720p30" | "low30" | "low 30" => Some(0),
+        "720p60" | "low" => Some(1),
+        "1080p30" | "medium30" | "medium 30" => Some(2),
+        "1080p60" | "medium" | "high" | "ultra" => Some(3),
         _ => None,
     }
 }
@@ -158,6 +165,10 @@ pub struct QualityController {
     manual_limit: Option<u32>,
     /// Верхняя граница, выделенная общим бюджетом Host.
     budget_limit: u32,
+    /// FPS снижен из-за нехватки производительности клиента (декод/FSR), а не
+    /// из-за сети: автоматически поднимать его обратно нельзя, иначе качество
+    /// будет дёргаться каждые 10 секунд.
+    client_fps_capped: bool,
 }
 
 const DEGRADE_STREAK: u32 = 3;
@@ -211,6 +222,7 @@ impl QualityController {
             last_action: QualityAction::None,
             manual_limit: initial_bitrate_kbps,
             budget_limit: u32::MAX,
+            client_fps_capped: false,
         }
     }
 
@@ -298,28 +310,37 @@ impl QualityController {
         }
     }
 
+    /// Плохие сетевые условия: только они повод снижать битрейт/профиль.
+    /// Медленный декодер/FSR клиента снижением битрейта не лечится — для
+    /// этого отдельно уменьшается FPS потока.
     fn is_bad(sample: &QualitySample) -> bool {
         sample.loss_percent >= LOSS_BAD
             || sample.rtt_ms >= RTT_BAD_MS
             || sample.jitter_ms >= JITTER_BAD_MS
-            || sample.queue_frames > 1
-            || sample.decode_ms > 12.0_f32.max(1000.0 / 60.0)
     }
 
     fn is_severe(sample: &QualitySample) -> bool {
-        sample.loss_percent >= LOSS_SEVERE
-            || sample.rtt_ms >= RTT_SEVERE_MS
-            || sample.queue_frames > 3
+        sample.loss_percent >= LOSS_SEVERE || sample.rtt_ms >= RTT_SEVERE_MS
+    }
+
+    /// Клиент не успевает декодировать/отрисовать поток (очередь растёт или
+    /// фактический FPS сильно ниже целевого).
+    fn client_is_slow(&self, sample: &QualitySample) -> bool {
+        (sample.fps > 0.0 && sample.fps < self.fps as f32 * 0.65)
+            // Очередь 4+ кадра — уже заметный backlog: при 48 FPS и клиенте
+            // на 45 FPS он растёт медленно, и порог 6 давал лишние 15–20 с
+            // растущей задержки до снижения FPS.
+            || sample.queue_frames >= 4
     }
 
     fn is_good(&self, sample: &QualitySample) -> bool {
         sample.loss_percent <= LOSS_GOOD
             && sample.rtt_ms <= RTT_GOOD_MS
             && sample.jitter_ms <= JITTER_GOOD_MS
-            && sample.queue_frames <= 1
+            && sample.queue_frames <= 2
             // 0 означает «полоса неизвестна» — не блокируем восстановление.
             && (sample.available_kbps == 0 || sample.available_kbps >= self.bitrate_kbps)
-            && sample.fps >= f32::from(self.fps as u16) * 0.9
+            && sample.fps >= f32::from(self.fps as u16) * 0.80
     }
 
     /// Применить очередной замер и вернуть актуальные параметры кодирования.
@@ -336,6 +357,40 @@ impl QualityController {
         let mut action = QualityAction::None;
         let severe = Self::is_severe(sample);
         let bad = severe || Self::is_bad(sample);
+        if !bad && self.client_is_slow(sample) {
+            // Клиент не успевает за потоком: снижаем FPS, оставляя битрейт
+            // профиля нетронутым, чтобы картинка оставалась чёткой.
+            self.good_streak = 0;
+            self.bad_streak = self.bad_streak.saturating_add(1);
+            if self.bad_streak >= DEGRADE_STREAK
+                && now.saturating_sub(self.last_switch_ms) >= FPS_COOLDOWN_MS
+                && self.fps > self.min_fps
+            {
+                let next_fps = match self.fps {
+                    60 => 48,
+                    48 => 30,
+                    _ => self.min_fps,
+                };
+                if next_fps < self.fps {
+                    self.fps = next_fps.max(self.min_fps);
+                    self.client_fps_capped = true;
+                    self.last_switch_ms = now;
+                    self.bad_streak = 0;
+                    action = QualityAction::LowerFps;
+                }
+            }
+            // Доступная полоса (если реально измерена по потерям) всё равно
+            // ограничивает битрейт.
+            if sample.available_kbps > 0 && self.bitrate_kbps > available_cap {
+                self.bitrate_kbps = available_cap.max(300);
+                self.last_switch_ms = now;
+                if action == QualityAction::None {
+                    action = QualityAction::LowerBitrate;
+                }
+            }
+            self.last_action = action;
+            return self.current();
+        }
         if bad {
             self.bad_streak = self.bad_streak.saturating_add(1);
             self.good_streak = 0;
@@ -364,7 +419,9 @@ impl QualityController {
                     self.manual_limit = None;
                     let next_profile = profile_by_id(self.profile_id);
                     self.bitrate_kbps = next_profile.default_bitrate_kbps.min(available_cap);
-                    self.fps = next_profile.fps;
+                    // При деградации нельзя случайно поднять FPS: например,
+                    // 1080p30 → 720p60 должен остаться 30 FPS.
+                    self.fps = self.fps.min(next_profile.fps);
                     self.last_switch_ms = now;
                     action = QualityAction::LowerProfile;
                 } else {
@@ -420,7 +477,10 @@ impl QualityController {
                     self.last_switch_ms = now;
                     self.good_streak = 0;
                     action = QualityAction::RaiseBitrate;
-                } else if self.fps < profile.fps && since_switch >= FPS_COOLDOWN_MS {
+                } else if self.fps < profile.fps
+                    && !self.client_fps_capped
+                    && since_switch >= FPS_COOLDOWN_MS
+                {
                     self.fps = profile.fps;
                     self.last_switch_ms = now;
                     self.good_streak = 0;
@@ -476,12 +536,19 @@ impl QualityController {
         self.profile_id = profile_id.clamp(self.min_profile_id, self.max_profile_id);
         let profile = profile_by_id(self.profile_id);
         self.manual_limit = bitrate_kbps.map(|value| value.max(300));
-        let ceiling = self.effective_ceiling();
+        // Явная смена профиля не должна урезаться устаревшим budget_limit:
+        // Host сразу пересчитает бюджет и при необходимости понизит битрейт.
+        // Иначе после 720p30 (1800) переключение на 1080p30 оставалось 1800.
+        let manual_ceiling = self
+            .manual_limit
+            .unwrap_or(profile.max_bitrate_kbps)
+            .clamp(300, profile.max_bitrate_kbps);
         self.bitrate_kbps = bitrate_kbps
             .unwrap_or(profile.default_bitrate_kbps)
             .clamp(300, profile.max_bitrate_kbps)
-            .min(ceiling);
+            .min(manual_ceiling);
         self.fps = fps.unwrap_or(profile.fps).clamp(self.min_fps, 60);
+        self.client_fps_capped = false;
         self.bad_streak = 0;
         self.good_streak = 0;
         self.last_switch_ms = now_ms;
@@ -546,21 +613,21 @@ mod tests {
 
     #[test]
     fn degrades_bitrate_then_profile_with_hysteresis() {
-        let mut controller = QualityController::new(2, 0, 3, 2560, 1440, Some(10_000), 0);
+        let mut controller = QualityController::new(3, 0, 3, 2560, 1440, Some(6_000), 0);
         let mut bad = sample(0);
         bad.now_ms = 100;
         bad.loss_percent = 15.0;
         bad.rtt_ms = 300.0;
         let mut decision = controller.current();
-        for step in 0..20u64 {
+        for step in 0..60u64 {
             bad.now_ms = 100 + step * 500;
             bad.current_bitrate_kbps = controller.bitrate_kbps();
             decision = controller.apply(&bad);
-            if decision.profile_id < 2 {
+            if decision.profile_id < 3 {
                 break;
             }
         }
-        assert!(decision.profile_id < 2, "profile must drop under heavy loss");
+        assert!(decision.profile_id < 3, "profile must drop under heavy loss");
         let mut steady = sample(bad.now_ms + 10_000);
         steady.available_kbps = 20_000;
         steady.fps = decision.fps as f32;
@@ -574,19 +641,19 @@ mod tests {
 
     #[test]
     fn bad_short_blip_does_not_switch() {
-        let mut controller = QualityController::new(1, 0, 3, 1920, 1080, Some(6_000), 0);
+        let mut controller = QualityController::new(3, 0, 3, 1920, 1080, Some(6_000), 0);
         let mut sample = sample(0);
         sample.loss_percent = 20.0;
         sample.now_ms = 100;
         let decision = controller.apply(&sample);
-        assert_eq!(decision.profile_id, 1);
+        assert_eq!(decision.profile_id, 3);
         assert_eq!(decision.action, QualityAction::None);
         assert_eq!(controller.bitrate_kbps(), 6_000);
     }
 
     #[test]
     fn available_bandwidth_caps_bitrate() {
-        let mut controller = QualityController::new(1, 0, 3, 1920, 1080, Some(6_000), 0);
+        let mut controller = QualityController::new(3, 0, 3, 1920, 1080, Some(6_000), 0);
         let mut sample = sample(0);
         sample.available_kbps = 2_000;
         sample.now_ms = 100;
@@ -596,8 +663,83 @@ mod tests {
     }
 
     #[test]
+    fn unknown_bandwidth_does_not_cap_bitrate() {
+        let mut controller = QualityController::new(3, 0, 3, 1920, 1080, Some(6_000), 0);
+        let mut steady = sample(0);
+        steady.available_kbps = 0;
+        for step in 0..10u64 {
+            steady.now_ms = 100 + step * 500;
+            controller.apply(&steady);
+        }
+        assert_eq!(controller.bitrate_kbps(), 6_000);
+    }
+
+    #[test]
+    fn manual_profile_switch_ignores_stale_budget_limit() {
+        let mut controller = QualityController::new(0, 0, 3, 1920, 1080, None, 0);
+        controller.set_budget_limit(1_800);
+        assert_eq!(controller.bitrate_kbps(), 1_800);
+        controller.set_profile(2, None, None, 1_000);
+        assert_eq!(controller.profile_id(), 2);
+        assert_eq!(controller.bitrate_kbps(), 6_000);
+    }
+
+    #[test]
+    fn queued_backlog_triggers_fps_lowering() {
+        let mut controller = QualityController::new(1, 0, 1, 1280, 720, Some(4_000), 0);
+        controller.set_profile(1, None, Some(48), 0);
+        let mut backlog = sample(0);
+        backlog.available_kbps = 0;
+        backlog.fps = 45.0;
+        backlog.queue_frames = 4;
+        let mut lowered = false;
+        for step in 0..20u64 {
+            backlog.now_ms = 100 + step * 500;
+            let decision = controller.apply(&backlog);
+            if decision.action == QualityAction::LowerFps {
+                lowered = true;
+                break;
+            }
+        }
+        assert!(lowered, "queue backlog must lower FPS before overflow");
+        assert!(controller.fps() < 48);
+    }
+
+    #[test]
+    fn client_overload_lowers_fps_not_bitrate() {
+        let mut controller = QualityController::new(3, 0, 3, 1920, 1080, Some(6_000), 0);
+        let mut slow = sample(0);
+        slow.available_kbps = 0;
+        slow.fps = 25.0;
+        slow.queue_frames = 4;
+        let mut saw_lower_fps = false;
+        for step in 0..12u64 {
+            slow.now_ms = 100 + step * 500;
+            let decision = controller.apply(&slow);
+            assert_eq!(decision.bitrate_kbps, 6_000, "overload must not crush bitrate");
+            if decision.action == QualityAction::LowerFps {
+                saw_lower_fps = true;
+            }
+        }
+        assert!(saw_lower_fps, "overload must lower fps");
+        assert_eq!(controller.bitrate_kbps(), 6_000);
+        assert!(controller.fps() < 60);
+        // После снижения FPS автоматически не поднимаем его обратно на том же
+        // медленном клиенте (иначе рестарты каждые 10 секунд).
+        let mut recovered = sample(slow.now_ms + 20_000);
+        recovered.available_kbps = 0;
+        recovered.fps = controller.fps() as f32;
+        for step in 0..30u64 {
+            recovered.now_ms = slow.now_ms + 20_000 + step * 500;
+            controller.apply(&recovered);
+        }
+        assert!(controller.fps() < 60, "capped fps must not auto-raise");
+        assert_eq!(controller.bitrate_kbps(), 6_000);
+    }
+
+    #[test]
     fn target_size_keeps_aspect_even() {
-        let controller = QualityController::new(1, 0, 3, 1920, 1080, None, 0);
+        let controller = QualityController::new(3, 0, 3, 1920, 1080, None, 0);
         assert_eq!(controller.target_size(), (1920, 1080));
         let controller = QualityController::new(0, 0, 3, 2560, 1080, None, 0);
         let (width, height) = controller.target_size();
@@ -643,9 +785,21 @@ mod tests {
 
     #[test]
     fn parse_profiles() {
-        assert_eq!(parse_profile_id("Low"), Some(0));
+        assert_eq!(parse_profile_id("720p30"), Some(0));
+        assert_eq!(parse_profile_id("720p60"), Some(1));
+        assert_eq!(parse_profile_id("1080p30"), Some(2));
+        assert_eq!(parse_profile_id("1080p60"), Some(3));
+        // Алиасы старых профилей сохраняют совместимость signaling.
+        assert_eq!(parse_profile_id("Low"), Some(1));
+        assert_eq!(parse_profile_id("medium"), Some(3));
         assert_eq!(parse_profile_id("ultra"), Some(3));
         assert_eq!(parse_profile_id("?"), None);
-        assert_eq!(profile_by_id(1).width, 1920);
+        assert_eq!(profile_by_id(1).width, 1280);
+        assert_eq!(profile_by_id(3).width, 1920);
+        assert_eq!(profile_by_id(3).fps, 60);
+        assert_eq!(profile_by_id(2).fps, 30);
+        assert_eq!(PROFILES.iter().map(|profile| profile.fps).collect::<Vec<_>>(), vec![30, 60, 30, 60]);
+        assert!(PROFILES.iter().all(|profile| profile.width <= 1920 && profile.height <= 1080));
+        assert_eq!(DEFAULT_PROFILE_ID, 3);
     }
 }

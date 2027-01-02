@@ -4,7 +4,7 @@
   import {KeyboardKey, KeyboardPressEvent} from '../../modules/keyboard.ts';
   import {client} from '../../modules/runtime.ts';
   import {PopupNames} from '../../modules/popup.ts';
-  import {get_native, is_fullscreen, toggle_fullscreen, exit_fullscreen_to_windowed, type GpuixEvent} from 'gpuix-svelte';
+  import {get_native, is_fullscreen, toggle_fullscreen, exit_fullscreen_to_windowed, type GpuixEvent, type ShadowNode} from 'gpuix-svelte';
   import type {CoreGamepadDescribeDevice} from '../../../types/core.ts';
   import type {
     CoreStreamingCapabilities,
@@ -24,7 +24,7 @@
   let invite_code: string = $state('');
   let player_name: string = $state('Player');
 
-  let profile_id: number = $state(1);
+  let profile_id: number = $state(3);
   let fsr_enabled: boolean = $state(false);
   let fsr_sharpness: number = $state(0.5);
   let fsr_target_mode: string = $state('auto');
@@ -37,6 +37,12 @@
 
   let client_id: number | undefined = $state(undefined);
   let status: CoreStreamingClientStatus | undefined = $state();
+  /** ShadowNode элемента `<img>`, в который Rust-ядро пишет кадры стрима. */
+  let video_node: ShadowNode | undefined;
+  /** Element id, уже привязанный к клиентской сессии. */
+  let attached_video_id: number | undefined;
+  /** Последний переданный размер экрана (`WxH`). */
+  let attached_screen_size: string = '';
   let phase: string = $state('setup');
   let error: string | undefined = $state();
   let overlay_visible: boolean = $state(true);
@@ -59,8 +65,6 @@
     {label: 'Auto (screen)', mode: 'auto', width: 0, height: 0},
     {label: '720p', mode: 'custom', width: 1280, height: 720},
     {label: '1080p', mode: 'custom', width: 1920, height: 1080},
-    {label: '1440p', mode: 'custom', width: 2560, height: 1440},
-    {label: '4K', mode: 'custom', width: 3840, height: 2160},
   ];
 
   function format_error(prefix: string, thrown: unknown): string {
@@ -70,7 +74,7 @@
 
   function profile_label(): string {
     const profile = profiles.find((item) => item.id === profile_id);
-    return profile ? profile.label.toLowerCase() : 'medium';
+    return profile ? profile.label.toLowerCase() : '1080p60';
   }
 
   function fsr_settings(): CoreStreamingFsrSettings {
@@ -118,6 +122,8 @@
       }
       client_id = undefined;
     }
+    attached_video_id = undefined;
+    attached_screen_size = '';
     release_fullscreen();
   }
 
@@ -166,6 +172,8 @@
     };
     try {
       client_id = streaming.clientStart(config);
+      attached_video_id = undefined;
+      attached_screen_size = '';
       phase = 'connecting';
       overlay_visible = true;
       overlay_timer_started = false;
@@ -186,6 +194,9 @@
     try {
       const next = streaming.clientStatus(client_id);
       status = next;
+      if (next.running) {
+        attach_video();
+      }
       if (!next.running) {
         clear_timers();
         if (next.error) {
@@ -316,18 +327,45 @@
     }
   }
 
-  function on_video_layout(event: GpuixEvent): void {
-    if (undefined === client_id) {
+  /**
+   * Привязать `<img>` к клиентской сессии. `onlayout` на кастомном элементе
+   * `<img>` в GPUI не приходит (layout-события подключены только у обычных
+   * элементов), поэтому привязываем по `nativeId` из `{@attach}` при каждом
+   * опросе статуса — идемпотентно, один раз на элемент.
+   */
+  function attach_video(): void {
+    if (undefined === client_id || undefined === video_node) {
       return;
     }
-    const renderer = get_native() as unknown as {nativeId?: () => number} | null;
+    const element_id: number | null = video_node.nativeId;
+    if (null === element_id) {
+      return;
+    }
+    // В контракте npm-типов `GpuixRenderer` нет `nativeId()`, но реализация
+    // (vendor/gpuix-svelte/src/host/native.ts) его предоставляет.
+    const renderer = get_native() as unknown as {
+      nativeId?: () => number,
+      getWindowSize?: () => {width: number, height: number},
+    } | null;
     if (!renderer || typeof renderer.nativeId !== 'function') {
       return;
     }
     try {
-      streaming.clientAttachVideo(client_id, renderer.nativeId(), event.elementId);
-      if (event.width > 0 && event.height > 0) {
-        streaming.clientSetScreenSize(client_id, Math.round(event.width), Math.round(event.height));
+      const renderer_id: number = renderer.nativeId();
+      if (element_id !== attached_video_id) {
+        streaming.clientAttachVideo(client_id, renderer_id, element_id);
+        attached_video_id = element_id;
+      }
+      const window_size: {width: number, height: number} | undefined =
+        typeof renderer.getWindowSize === 'function' ? renderer.getWindowSize() : undefined;
+      if (window_size) {
+        const width: number = Math.round(window_size.width);
+        const height: number = Math.round(window_size.height);
+        const size_key: string = `${width}x${height}`;
+        if (width > 0 && height > 0 && size_key !== attached_screen_size) {
+          streaming.clientSetScreenSize(client_id, width, height);
+          attached_screen_size = size_key;
+        }
       }
     } catch (thrown: unknown) {
       error = format_error('Video attach', thrown);
@@ -506,7 +544,7 @@
               onclick={() => set_profile(profile.id)}
               style="display: flex; align-items: center; justify-content: center; height: 28px; padding: 0 14px; border-radius: 14px; border-width: 1px; border-style: solid; border-color: rgba(255,255,255,{profile.id === profile_id ? '0.9' : '0.35'}); background-color: rgba(255,255,255,{profile.id === profile_id ? '0.3' : '0.08'}); color: #ffffff; font-size: 13px; cursor: pointer;"
             >
-              <text>{profile.label} ({profile.width}x{profile.height}@{profile.fps})</text>
+              <text>{profile.label}</text>
             </button>
           {/each}
         </div>
@@ -587,7 +625,16 @@
     <img
       alt=""
       objectFit="contain"
-      onlayout={on_video_layout}
+      {@attach (node: ShadowNode) => {
+        video_node = node;
+        attached_video_id = undefined;
+        return () => {
+          if (video_node === node) {
+            video_node = undefined;
+            attached_video_id = undefined;
+          }
+        };
+      }}
       style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background-color: #000000;"
     />
 
@@ -659,7 +706,7 @@
                 onclick={() => set_profile(profile.id)}
                 style="display: flex; align-items: center; justify-content: center; height: 26px; padding: 0 12px; border-radius: 13px; border-width: 1px; border-style: solid; border-color: rgba(255,255,255,{profile.id === profile_id ? '0.9' : '0.3'}); background-color: rgba(255,255,255,{profile.id === profile_id ? '0.3' : '0.06'}); color: #ffffff; font-size: 12px; cursor: pointer;"
               >
-                <text>{profile.label} {profile.width}x{profile.height}</text>
+                <text>{profile.label}</text>
               </button>
             {/each}
           </div>

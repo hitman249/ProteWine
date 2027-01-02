@@ -22,4 +22,11 @@ fn main() {
         .expect("package.json must contain a string version field");
 
     println!("cargo:rustc-env=PROTEWINE_VERSION={version}");
+
+    // Перехват `nice_agent_add_stream` (диапазон локальных ICE-портов,
+    // webrtc_shim.c): символ должен быть виден динамическому линкеру, иначе
+    // libgstwebrtcnice вызовет оригинал libnice и диапазон не применится.
+    // `--export-dynamic` понимают и GNU ld, и lld (zig cc), в отличие от
+    // `--export-dynamic-symbol`, который линкер zig отклоняет.
+    println!("cargo:rustc-link-arg=-Wl,--export-dynamic");
 }

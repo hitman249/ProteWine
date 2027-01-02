@@ -1725,6 +1725,7 @@
                 <li data-i18n="stream.s1.b3">Заявки: Accept или Reject, Kick и назначение слота 1–4</li>
                 <li data-i18n="stream.s1.b4">Новый код приглашения одной кнопкой</li>
                 <li data-i18n="stream.s1.b5">На другом компьютере — раздел Streaming → Connect to Host</li>
+                <li data-i18n="stream.s1.b6">Для интернета пробросьте на роутере TCP 8555 и UDP/TCP 50000-50049; STUN включён по умолчанию</li>
               </ul>
             </div>
             <div class="stream-demo">
@@ -1817,8 +1818,8 @@
                 <li data-i18n="stream.s3.b1">Аппаратное декодирование: VA-API и NVDEC; кадры не проходят через JavaScript</li>
                 <li data-i18n="stream.s3.b2">AMD FidelityFX FSR 1.x: EASU и RCAS в Vulkan compute</li>
                 <li data-i18n="stream.s3.b3">FSR не зависит от производителя GPU: работает и на NVIDIA, и на Intel</li>
-                <li data-i18n="stream.s3.b4">Sharpness 0–100% и цель: авто по экрану, 720p, 1080p, 1440p или 4K</li>
-                <li data-i18n="stream.s3.b5">Передача 720p → FSR → 1080p/1440p/4K экономит трафик, настройки применяются на лету</li>
+                <li data-i18n="stream.s3.b4">Sharpness 0–100% и цель: авто по экрану, 720p или 1080p</li>
+                <li data-i18n="stream.s3.b5">Передача 720p → FSR → 1080p экономит трафик, настройки применяются на лету</li>
               </ul>
             </div>
             <div class="stream-demo">
@@ -1833,7 +1834,7 @@
                   </div>
                   <div class="mock-line">
                     <span class="mock-key">Quality:</span>
-                    <span class="mock-chip">Low 1280×720</span><span class="mock-chip on">Medium 1920×1080</span><span class="mock-chip">High 2560×1440</span><span class="mock-chip">Ultra 3840×2160</span>
+                    <span class="mock-chip">720p30</span><span class="mock-chip">720p60</span><span class="mock-chip">1080p30</span><span class="mock-chip on">1080p60</span>
                   </div>
                   <div class="mock-line">
                     <span class="mock-key">Gamepad:</span>
@@ -1846,7 +1847,7 @@
                   </div>
                   <div class="mock-line">
                     <span class="mock-key">FSR target:</span>
-                    <span class="mock-chip">Auto screen</span><span class="mock-chip">720p</span><span class="mock-chip on">1080p</span><span class="mock-chip">1440p</span><span class="mock-chip">4K</span>
+                    <span class="mock-chip">Auto screen</span><span class="mock-chip">720p</span><span class="mock-chip on">1080p</span>
                   </div>
                   <div class="mock-row">
                     <span class="mock-meta">decode 1280×720 → FSR 1.x EASU + RCAS → 1920×1080 · VA-API</span>
@@ -1904,9 +1905,9 @@
               <p data-i18n="stream.s5.desc">Топология «звезда»: каждый клиент идёт своим WebRTC-соединением, а Quality Controller следит за сетью и настройками каждого отдельно.</p>
               <ul class="stream-list">
                 <li data-i18n="stream.s5.b1">До 4 клиентов, отдельный PeerConnection; отключение одного не рвёт остальных</li>
-                <li data-i18n="stream.s5.b2">Профили Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60</li>
-                <li data-i18n="stream.s5.b3">Адаптация: сначала битрейт, затем разрешение, затем FPS — с гистерезисом</li>
-                <li data-i18n="stream.s5.b4">Jitter buffer 2 мс в LAN вместо 200 мс по умолчанию и 5–20 мс в WAN с STUN/TURN</li>
+                <li data-i18n="stream.s5.b2">Профили 720p30, 720p60, 1080p30 и 1080p60</li>
+                <li data-i18n="stream.s5.b3">Адаптация: сначала битрейт, затем профиль (FPS/разрешение) — с гистерезисом; медленному клиенту снижается только FPS</li>
+                <li data-i18n="stream.s5.b4">Jitter buffer 2 мс в LAN и 8 мс в WAN (адаптивно до 20 мс); публичный STUN по умолчанию, TURN через PROTEWINE_TURN</li>
                 <li data-i18n="stream.s5.b5">Диагностика p50/p95 по этапам, RTT, jitter, потери и журнал data/logs/streaming.log</li>
               </ul>
             </div>
@@ -1916,22 +1917,22 @@
                 <div class="mock-body">
                   <div class="mock-client">
                     <span class="mock-meta">Slot 1 · Alex</span>
-                    <span class="mock-chip on">Medium 1080p60</span>
+                    <span class="mock-chip on">1080p30</span>
                     <span class="mock-meta">6000 kbps · ping 4.2 ms · loss 0.0%</span>
                   </div>
                   <div class="mock-client">
                     <span class="mock-meta">Slot 2 · Sam</span>
-                    <span class="mock-chip on">High 1440p60</span>
-                    <span class="mock-meta">9800 kbps · ping 18.4 ms · loss 0.2%</span>
+                    <span class="mock-chip on">1080p60</span>
+                    <span class="mock-meta">8000 kbps · ping 18.4 ms · loss 0.2%</span>
                   </div>
                   <div class="mock-client">
                     <span class="mock-meta">Slot 3 · Kim</span>
-                    <span class="mock-chip warn">Medium 1080p60</span>
+                    <span class="mock-chip warn">720p60</span>
                     <span class="mock-meta">4200 kbps · ping 84.0 ms · loss 1.8%</span>
                   </div>
                   <div class="mock-chips">
                     <span class="mock-chip">bitrate 8000 → 4200 kbps</span>
-                    <span class="mock-chip">profile High → Medium</span>
+                    <span class="mock-chip">profile 1080p60 → 1080p30</span>
                     <span class="mock-chip">fps 60 → 48</span>
                   </div>
                   <div class="mock-sep"></div>
@@ -3583,6 +3584,7 @@ void main() {
       'stream.s1.b3': 'Заявки: Accept или Reject, Kick и назначение слота 1–4',
       'stream.s1.b4': 'Новый код приглашения одной кнопкой',
       'stream.s1.b5': 'На другом компьютере — раздел Streaming → Connect to Host',
+      'stream.s1.b6': 'Для интернета пробросьте на роутере TCP 8555 и UDP/TCP 50000-50049; STUN включён по умолчанию',
       'stream.s1.caption': 'Панель Host: код приглашения, заявки и подключённые игроки',
       'stream.s2.step': '02 · Захват и кодирование',
       'stream.s2.title': 'Нативный захват и аппаратный H.264',
@@ -3599,8 +3601,8 @@ void main() {
       'stream.s3.b1': 'Аппаратное декодирование: VA-API и NVDEC; кадры не проходят через JavaScript',
       'stream.s3.b2': 'AMD FidelityFX FSR 1.x: EASU и RCAS в Vulkan compute',
       'stream.s3.b3': 'FSR не зависит от производителя GPU: работает и на NVIDIA, и на Intel',
-      'stream.s3.b4': 'Sharpness 0–100% и цель: авто по экрану, 720p, 1080p, 1440p или 4K',
-      'stream.s3.b5': 'Передача 720p → FSR → 1080p/1440p/4K экономит трафик, настройки применяются на лету',
+      'stream.s3.b4': 'Sharpness 0–100% и цель: авто по экрану, 720p или 1080p',
+      'stream.s3.b5': 'Передача 720p → FSR → 1080p экономит трафик, настройки применяются на лету',
       'stream.s3.caption': 'Панель клиента: профиль качества, геймпад и FSR',
       'stream.s4.step': '04 · Удалённый геймпад',
       'stream.s4.title': 'Свой геймпад — как будто он подключён к хосту',
@@ -3615,9 +3617,9 @@ void main() {
       'stream.s5.title': 'До четырёх игроков с независимым качеством',
       'stream.s5.desc': 'Топология «звезда»: каждый клиент идёт своим WebRTC-соединением, а Quality Controller следит за сетью и настройками каждого отдельно.',
       'stream.s5.b1': 'До 4 клиентов, отдельный PeerConnection; отключение одного не рвёт остальных',
-      'stream.s5.b2': 'Профили Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60',
-      'stream.s5.b3': 'Адаптация: сначала битрейт, затем разрешение, затем FPS — с гистерезисом',
-      'stream.s5.b4': 'Jitter buffer 2 мс в LAN вместо 200 мс по умолчанию и 5–20 мс в WAN с STUN/TURN',
+      'stream.s5.b2': 'Профили 720p30, 720p60, 1080p30 и 1080p60',
+      'stream.s5.b3': 'Адаптация: сначала битрейт, затем профиль (FPS/разрешение) — с гистерезисом; медленному клиенту снижается только FPS',
+      'stream.s5.b4': 'Jitter buffer 2 мс в LAN и 8 мс в WAN (адаптивно до 20 мс); публичный STUN по умолчанию, TURN через PROTEWINE_TURN',
       'stream.s5.b5': 'Диагностика p50/p95 по этапам, RTT, jitter, потери и журнал data/logs/streaming.log',
       'stream.s5.caption': 'Панель игроков и диагностики (пример значений)',
       'stream.h1.v': 'до 4',
@@ -3750,6 +3752,7 @@ void main() {
       'stream.s1.b3': 'Requests: Accept or Reject, Kick and slot assignment 1–4',
       'stream.s1.b4': 'One click for a new invite code',
       'stream.s1.b5': 'On another computer — Streaming → Connect to Host',
+      'stream.s1.b6': 'For internet play forward TCP 8555 and UDP/TCP 50000-50049 on the router; STUN is enabled by default',
       'stream.s1.caption': 'Host panel: invite code, requests and connected players',
       'stream.s2.step': '02 · Capture and encoding',
       'stream.s2.title': 'Native capture and hardware H.264',
@@ -3766,8 +3769,8 @@ void main() {
       'stream.s3.b1': 'Hardware decoding: VA-API and NVDEC; frames never pass through JavaScript',
       'stream.s3.b2': 'AMD FidelityFX FSR 1.x: EASU and RCAS in Vulkan compute',
       'stream.s3.b3': 'FSR is vendor-independent: it runs on NVIDIA and Intel too',
-      'stream.s3.b4': 'Sharpness 0–100% and target: auto by screen, 720p, 1080p, 1440p or 4K',
-      'stream.s3.b5': 'Sending 720p → FSR → 1080p/1440p/4K saves traffic; settings apply live',
+      'stream.s3.b4': 'Sharpness 0–100% and target: auto by screen, 720p or 1080p',
+      'stream.s3.b5': 'Sending 720p → FSR → 1080p saves traffic; settings apply live',
       'stream.s3.caption': 'Client panel: quality profile, gamepad and FSR',
       'stream.s4.step': '04 · Remote gamepad',
       'stream.s4.title': 'Your own gamepad — as if it were plugged into the Host',
@@ -3782,9 +3785,9 @@ void main() {
       'stream.s5.title': 'Up to four players with independent quality',
       'stream.s5.desc': 'Star topology: every client has its own WebRTC connection, and the Quality Controller watches the network and settings of each one separately.',
       'stream.s5.b1': 'Up to 4 clients, a separate PeerConnection each; one disconnect does not affect the others',
-      'stream.s5.b2': 'Profiles Low 720p60, Medium 1080p60, High 1440p60, Ultra 2160p60',
-      'stream.s5.b3': 'Adaptation: bitrate first, then resolution, then FPS — with hysteresis',
-      'stream.s5.b4': '2 ms jitter buffer on LAN instead of the 200 ms default, and 5–20 ms on WAN with STUN/TURN',
+      'stream.s5.b2': 'Profiles 720p30, 720p60, 1080p30 and 1080p60',
+      'stream.s5.b3': 'Adaptation: bitrate first, then profile (FPS/resolution) with hysteresis; a slow client only gets its FPS lowered',
+      'stream.s5.b4': '2 ms jitter buffer on LAN and 8 ms on WAN (adaptive up to 20 ms); public STUN by default, TURN via PROTEWINE_TURN',
       'stream.s5.b5': 'Per-stage p50/p95 diagnostics, RTT, jitter, loss and the data/logs/streaming.log journal',
       'stream.s5.caption': 'Players and diagnostics panel (sample values)',
       'stream.h1.v': 'up to 4',

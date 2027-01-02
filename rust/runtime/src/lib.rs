@@ -25,6 +25,28 @@ use rquickjs::{
 
 pub use jobs::ProcessMessage;
 
+/// Относится ли запись лога к UI-хосту (`gpuix_native`/`gpui_host`).
+pub fn is_ui_log_target(target: &str) -> bool {
+    target.starts_with("gpuix_native") || target.starts_with("gpui_host")
+}
+
+/// Проброс ошибок и предупреждений UI-хоста (`gpuix_native`/`gpui_host`) в
+/// журнал стриминга: ошибки применения кадров в UI иначе видны только в stderr.
+pub fn report_ui_log(level: log::Level, target: &str, message: &str) {
+    if level > log::Level::Warn || !is_ui_log_target(target) {
+        return;
+    }
+    let tag = if level == log::Level::Error {
+        "[ERROR]"
+    } else {
+        "[WARN]"
+    };
+    protewine_core::streaming::diagnostics::stream_log(
+        "ui",
+        &format!("{tag} {target}: {message}"),
+    );
+}
+
 /// Встроенные шрифты: DejaVu Sans с кириллицей, regular + bold.
 const FONT_REGULAR: &[u8] = include_bytes!("../../assets/DejaVuSans.ttf");
 const FONT_BOLD: &[u8] = include_bytes!("../../assets/DejaVuSans-Bold.ttf");

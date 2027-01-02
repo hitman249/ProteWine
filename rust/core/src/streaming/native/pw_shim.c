@@ -187,19 +187,31 @@ static void video_process(void *data) {
         uint32_t size = (chunk && chunk->size > chunk->offset) ? chunk->size - chunk->offset : 0;
         uint32_t fourcc = 0; /* 0=BGRx, 1=RGBx для CPU; DRM fourcc для DMA-BUF */
         enum spa_video_format fmt = v->have_info ? v->info.format : SPA_VIDEO_FORMAT_BGRx;
-        if (fmt != SPA_VIDEO_FORMAT_BGRx && fmt != SPA_VIDEO_FORMAT_RGBx) {
+        /* KWin (xdg-desktop-portal-kde) отдаёт BGRA/RGBA не реже, чем BGRx/RGBx:
+         * layout тот же (4 байта на пиксель), альфа-канал просто игнорируем. */
+        int is_rgbx = 0;
+        switch (fmt) {
+        case SPA_VIDEO_FORMAT_BGRx:
+        case SPA_VIDEO_FORMAT_BGRA:
+            is_rgbx = 0;
+            break;
+        case SPA_VIDEO_FORMAT_RGBx:
+        case SPA_VIDEO_FORMAT_RGBA:
+            is_rgbx = 1;
+            break;
+        default:
             v->failed = 1;
             copy_error(v->error, sizeof(v->error), "PipeWire video: unsupported frame format");
             g_pw.stream_queue_buffer(v->stream, last);
             return;
         }
         if (d->type == SPA_DATA_DmaBuf && d->fd >= 0) {
-            fourcc = (fmt == SPA_VIDEO_FORMAT_RGBx) ? 0x34324258u : 0x34325258u;
+            fourcc = is_rgbx ? 0x34324258u : 0x34325258u;
             uint64_t modifier = v->have_info ? v->info.modifier : 0;
             if (v->callback) v->callback(v->user, NULL, 0, width, height, stride, fourcc,
                                          d->fd, offset, modifier);
         } else if (d->data != NULL && size > 0) {
-            fourcc = (fmt == SPA_VIDEO_FORMAT_RGBx) ? 1u : 0u;
+            fourcc = is_rgbx ? 1u : 0u;
             if (v->callback) v->callback(v->user,
                 ((const uint8_t *) d->data) + offset, size, width, height, stride, fourcc,
                 -1, 0, 0);
@@ -315,9 +327,9 @@ void *pws_pw_video_start(int remote_fd, uint32_t node_id, uint32_t width, uint32
         free(v);
         return NULL;
     }
-    if (v->uses_simple) {
-        g_pw.stream_add_listener(v->stream, &v->listener, &video_events, v);
-    } else {
+    if (!v->uses_simple) {
+        /* pw_stream_new_simple() регистрирует listener сам: повторная
+         * регистрация давала двойной вызов колбэков. */
         g_pw.stream_add_listener(v->stream, &v->listener, &video_events, v);
     }
 
@@ -326,14 +338,30 @@ void *pws_pw_video_start(int remote_fd, uint32_t node_id, uint32_t width, uint32
     const struct spa_pod *params[3];
     uint32_t n_params = 0;
 
-    struct spa_video_info_raw vi;
-    memset(&vi, 0, sizeof(vi));
-    vi.format = SPA_VIDEO_FORMAT_BGRx;
-    vi.size.width = width;
-    vi.size.height = height;
-    vi.framerate.num = fps ? fps : 60;
-    vi.framerate.denom = 1;
-    params[n_params++] = spa_format_video_raw_build(&b, SPA_PARAM_EnumFormat, &vi);
+    /* EnumFormat строим с choice-значениями: KWin/portal объявляет
+     * framerate фиксированным 0/1 (поток по damage-событиям) и size как
+     * range(defaultSize, defaultSize, defaultSize). Если попросить
+     * фиксированный 60/1, пересечение форматов пустое и PipeWire отвечает
+     * -22 «no more input formats». Поэтому перечисляем форматы, а размер и
+     * частоту задаём диапазонами. */
+    struct spa_rectangle size_def = SPA_RECTANGLE(width, height);
+    struct spa_rectangle size_min = SPA_RECTANGLE(1, 1);
+    struct spa_rectangle size_max = SPA_RECTANGLE(16384, 16384);
+    struct spa_fraction fr_def = SPA_FRACTION(fps ? fps : 60, 1);
+    struct spa_fraction fr_min = SPA_FRACTION(0, 1);
+    struct spa_fraction fr_max = SPA_FRACTION(240, 1);
+    struct spa_pod_frame fmt_frame;
+    spa_pod_builder_push_object(&b, &fmt_frame, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+    spa_pod_builder_add(&b,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(5,
+            SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size_def, &size_min, &size_max),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&fr_def, &fr_min, &fr_max),
+        0);
+    params[n_params++] = spa_pod_builder_pop(&b, &fmt_frame);
 
     uint32_t data_types = (1u << SPA_DATA_MemFd) | (1u << SPA_DATA_MemPtr);
     if (try_dmabuf) data_types |= (1u << SPA_DATA_DmaBuf);

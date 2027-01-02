@@ -12,6 +12,37 @@ use runtime::{RuntimeOptions, Script, run};
 /// в `Cargo.toml` — только метаданные сборки и источником не является.
 const APP_VERSION: &str = env!("PROTEWINE_VERSION");
 
+/// Логгер приложения: env_logger + проброс ошибок UI-хоста в журнал стриминга.
+struct UiLogBridge {
+    inner: env_logger::Logger,
+}
+
+impl log::Log for UiLogBridge {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        self.inner.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if record.level() <= log::Level::Warn && runtime::is_ui_log_target(record.target()) {
+            runtime::report_ui_log(record.level(), record.target(), &record.args().to_string());
+        }
+        self.inner.log(record);
+    }
+
+    fn flush(&self) {
+        self.inner.flush();
+    }
+}
+
+fn init_logging() {
+    let inner = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .build();
+    if log::set_boxed_logger(Box::new(UiLogBridge { inner })).is_ok() {
+        // Уровень фильтрует env_logger по RUST_LOG; глобальный максимум не режем.
+        log::set_max_level(log::LevelFilter::Trace);
+    }
+}
+
 fn main() {
     if std::env::args()
         .skip(1)
@@ -21,7 +52,7 @@ fn main() {
         return;
     }
 
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    init_logging();
 
     let started = Instant::now();
     let engine = Engine::new();

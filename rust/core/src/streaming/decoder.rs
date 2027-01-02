@@ -224,6 +224,7 @@ unsafe extern "C" {
     fn pws_va_decoder_available(display: *mut c_void) -> c_int;
     fn pws_va_decoder_create(display: *mut c_void, err: *mut c_char, err_len: usize) -> *mut c_void;
     fn pws_va_decoder_destroy(decoder: *mut c_void);
+    fn pws_va_decoder_download_info(decoder: *mut c_void) -> *const c_char;
     fn pws_va_decode_frame(
         decoder: *mut c_void,
         frame: *const PwsVaDecodeFrame,
@@ -467,6 +468,20 @@ impl VideoDecoder {
         self.backend
     }
 
+    /// Описание последнего пути VA-API download (derive/getimage, плоскости,
+    /// pitches, offsets) — для диагностики серого/пустого кадра.
+    pub fn download_info(&self) -> Option<String> {
+        if self.va_decoder.is_null() {
+            return None;
+        }
+        let ptr = unsafe { pws_va_decoder_download_info(self.va_decoder) };
+        if ptr.is_null() {
+            return None;
+        }
+        let text = unsafe { std::ffi::CStr::from_ptr(ptr) };
+        Some(text.to_string_lossy().into_owned())
+    }
+
     pub fn capabilities(&self) -> &DecoderCapabilities {
         &self.capabilities
     }
@@ -558,6 +573,40 @@ impl VideoDecoder {
             pps_annexb: std::ptr::null(),
             pps_annexb_len: 0,
         };
+        {
+            static FIRST_VA_DECODE_LOG: std::sync::Once = std::sync::Once::new();
+            FIRST_VA_DECODE_LOG.call_once(|| {
+                let preview: String = raw_nal
+                    .iter()
+                    .take(24)
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<Vec<String>>()
+                    .join(" ");
+                crate::streaming::diagnostics::stream_log(
+                    "decoder",
+                    &format!(
+                        "first VA decode: {}x{} mb={}x{} profile={} level={} slice_type={} nal_ref_idc={} idr={} frame_num={} poc_lsb={} poc={} cabac={} t8x8={} deblock={} max_ref={} slice_bytes={} slice_head=[{preview}]",
+                        sps.width,
+                        sps.height,
+                        sps.mb_width(),
+                        sps.mb_height(),
+                        sps.profile_idc,
+                        sps.level_idc,
+                        header.slice_type,
+                        slice.nal_ref_idc,
+                        u8::from(idr),
+                        header.frame_num,
+                        header.pic_order_cnt_lsb,
+                        slice.poc,
+                        u8::from(pps.entropy_coding_mode_flag),
+                        u8::from(pps.transform_8x8_mode_flag),
+                        u8::from(pps.deblocking_filter_control_present_flag),
+                        sps.max_num_ref_frames,
+                        raw_nal.len(),
+                    ),
+                );
+            });
+        }
         let mut out: PwsVaDecodedFrame = PwsVaDecodedFrame {
             width: 0,
             height: 0,

@@ -295,6 +295,122 @@ static void *open_lib(const char *a, const char *b, const char *c) {
     return h;
 }
 
+/* ─────────────── фиксированный диапазон локальных ICE-портов ─────────────── */
+/*
+ * webrtcbin (GstWebRTCNice) создаёт ICE-стрим через nice_agent_add_stream() и
+ * сразу после этого запускает сбор кандидатов. Своего API для диапазона портов
+ * у webrtcbin нет (GstWebRTCNice умеет только ice-tcp/ice-udp), а libnice
+ * задаёт диапазон через nice_agent_set_port_range(agent, stream_id, ...), где
+ * stream_id известен только после add_stream. Поэтому ProteWine экспортирует
+ * символ nice_agent_add_stream в своей таблице динамических символов
+ * (`--export-dynamic`, его понимают и GNU ld, и линкер zig), и динамический
+ * линкер направляет вызовы libgstwebrtcnice в нашу обёртку: сразу после
+ * создания стрима выставляем диапазон портов. Тогда локальные UDP/TCP-passive кандидаты, а значит и
+ * рекламируемые host/srflx-порты, попадают в известный диапазон, который
+ * можно пробросить на роутере.
+ */
+static pthread_mutex_t g_ice_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned int g_ice_port_min = 0;
+static unsigned int g_ice_port_max = 0;
+static void *g_libnice = NULL;
+static unsigned int (*g_real_nice_agent_add_stream)(void *, unsigned int) = NULL;
+static int (*g_real_nice_agent_set_port_range)(void *, unsigned int, unsigned int,
+                                               unsigned int, unsigned int) = NULL;
+static int g_ice_port_range_applied = 0;
+
+/* Загрузить libnice (тем же soname, что использует gstwebrtcnice) и разрешить
+ * настоящие функции. Вызывается до создания webrtcbin, чтобы плагин GStreamer
+ * получил уже загруженную библиотеку. */
+static void ice_port_range_init(void) {
+    pthread_mutex_lock(&g_ice_lock);
+    if (!g_libnice) {
+        g_libnice = dlopen("libnice.so.10", RTLD_NOW | RTLD_GLOBAL);
+        if (!g_libnice) g_libnice = dlopen("libnice.so", RTLD_NOW | RTLD_GLOBAL);
+    }
+    if (g_libnice) {
+        if (!g_real_nice_agent_add_stream) {
+            g_real_nice_agent_add_stream = (unsigned int (*)(void *, unsigned int))
+                dlsym(g_libnice, "nice_agent_add_stream");
+        }
+        if (!g_real_nice_agent_set_port_range) {
+            g_real_nice_agent_set_port_range =
+                (int (*)(void *, unsigned int, unsigned int, unsigned int, unsigned int))
+                dlsym(g_libnice, "nice_agent_set_port_range");
+        }
+    }
+    pthread_mutex_unlock(&g_ice_lock);
+}
+
+/* Диапазон локальных ICE-портов: min=0 или min>max выключает фиксацию (ОС
+ * выбирает эфемерные порты сама). */
+void pws_webrtc_set_ice_port_range(unsigned int min_port, unsigned int max_port) {
+    pthread_mutex_lock(&g_ice_lock);
+    if (min_port == 0 || max_port < min_port || max_port > 65535) {
+        g_ice_port_min = 0;
+        g_ice_port_max = 0;
+    } else {
+        g_ice_port_min = min_port;
+        g_ice_port_max = max_port;
+    }
+    /* Флаг относится к последней применённой настройке: после смены диапазона
+     * его нельзя считать подтверждённым старым стримом. */
+    g_ice_port_range_applied = 0;
+    pthread_mutex_unlock(&g_ice_lock);
+}
+
+/* Есть ли в системе libnice с нужным API (используется для диагностики). */
+int pws_webrtc_ice_port_range_supported(void) {
+    ice_port_range_init();
+    return (g_real_nice_agent_add_stream && g_real_nice_agent_set_port_range) ? 1 : 0;
+}
+
+/* Перехватчик libnice: символ экспортируется бинарём ProteWine и перекрывает
+ * одноимённый символ libnice для всех, кто грузит libnice позже. Реализация
+ * достаётся через dlsym по хендлу libnice (минуя перехват). */
+__attribute__((visibility("default"), used))
+unsigned int nice_agent_add_stream(void *agent, unsigned int n_components) {
+    unsigned int (*real_add_stream)(void *, unsigned int);
+    int (*real_set_port_range)(void *, unsigned int, unsigned int,
+                               unsigned int, unsigned int);
+    unsigned int min_port;
+    unsigned int max_port;
+
+    pthread_mutex_lock(&g_ice_lock);
+    real_add_stream = g_real_nice_agent_add_stream;
+    real_set_port_range = g_real_nice_agent_set_port_range;
+    min_port = g_ice_port_min;
+    max_port = g_ice_port_max;
+    pthread_mutex_unlock(&g_ice_lock);
+
+    if (!real_add_stream) {
+        ice_port_range_init();
+        pthread_mutex_lock(&g_ice_lock);
+        real_add_stream = g_real_nice_agent_add_stream;
+        real_set_port_range = g_real_nice_agent_set_port_range;
+        pthread_mutex_unlock(&g_ice_lock);
+    }
+    if (!real_add_stream) return 0;
+
+    unsigned int stream_id = real_add_stream(agent, n_components);
+    if (stream_id > 0 && real_set_port_range && min_port > 0 && max_port >= min_port) {
+        for (unsigned int component = 1; component <= n_components; component++) {
+            real_set_port_range(agent, stream_id, component, min_port, max_port);
+        }
+        pthread_mutex_lock(&g_ice_lock);
+        g_ice_port_range_applied = 1;
+        pthread_mutex_unlock(&g_ice_lock);
+    }
+    return stream_id;
+}
+
+/* Применился ли диапазон хотя бы к одному стриму (диагностика). */
+int pws_webrtc_ice_port_range_applied(void) {
+    pthread_mutex_lock(&g_ice_lock);
+    int applied = g_ice_port_range_applied;
+    pthread_mutex_unlock(&g_ice_lock);
+    return applied;
+}
+
 /* Элементы, без которых webrtcbin неработоспособен: часть из них он создаёт
  * сам внутри себя (rtpbin в gst_webrtc_bin_init, rtpfunnel для max-bundle,
  * dtls/sctp/nice для транспорта) и при их отсутствии не проверяет NULL, а
@@ -444,6 +560,7 @@ static int webrtc_api_load(char *err, size_t len) {
     REQ(g_api.lib_glib, g_quark_to_string, "g_quark_to_string");
 #undef REQ
     g_api.gst_init(NULL, NULL);
+    ice_port_range_init();
     if (check_required_elements() != 0) goto fail;
     g_api.loaded = 2;
     pthread_mutex_unlock(&g_api_lock);
